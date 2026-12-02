@@ -44,6 +44,8 @@ def line_counts(root: Path) -> dict[str, int]:
             root / "pyproject.toml",
             root / ".wtp.yml",
             root / ".github/workflows/check.yml",
+            root / ".github/workflows/release.yml",
+            *list((root / "packaging").glob("*")),
         ],
         "tests": list((root / "tests").rglob("*.py")),
         "user_docs": [
@@ -80,7 +82,7 @@ def inventory(root: Path, directory: Path) -> None:
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
         for path in directory.iterdir()
-        if path.name.endswith((".whl", ".tar.gz", ".sh"))
+        if path.name.endswith((".whl", ".tar.gz", ".zip", ".sh", ".deb", ".rpm"))
     }
     payload = {
         "created": datetime.now(UTC).isoformat(),
@@ -115,15 +117,80 @@ def inventory(root: Path, directory: Path) -> None:
     )
 
 
+PLATFORMS = {
+    "macos-arm64": ("on_macos", "on_arm"),
+    "linux-x86_64": ("on_linux", "on_intel"),
+    "linux-aarch64": ("on_linux", "on_arm"),
+}
+
+
+def manifests(directory: Path, base_url: str) -> None:
+    """Homebrew formula and Scoop manifest for the tested archives, pinned by SHA-256."""
+    current = version("onetool-mcp")
+    digests = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in directory.glob(f"onetool-{current}-*")
+    }
+    if not digests:
+        raise SystemExit(f"No onetool-{current}-* archives in {directory}")
+    blocks: dict[str, list[str]] = {}
+    for target, (system, cpu) in PLATFORMS.items():
+        name = f"onetool-{current}-{target}.tar.gz"
+        if name in digests:
+            blocks.setdefault(system, []).append(
+                f'    {cpu} do\n      url "{base_url}/{name}"\n'
+                f'      sha256 "{digests[name]}"\n    end'
+            )
+    stanzas = "\n".join(
+        f"  {system} do\n" + "\n".join(cpus) + "\n  end" for system, cpus in blocks.items()
+    )
+    formula = f"""class Onetool < Formula
+  desc "MCP gateway with Python orchestration"
+  homepage "https://github.com/beycom/onetool-mcp"
+  version "{current}"
+  license "GPL-3.0-only"
+{stanzas}
+
+  def install
+    libexec.install Dir["*"]
+    bin.install_symlink libexec/"onetool"
+  end
+
+  test do
+    assert_equal version.to_s, shell_output("#{{bin}}/onetool --version").strip
+  end
+end
+"""
+    (directory / "onetool.rb").write_text(formula)
+    windows = f"onetool-{current}-windows-x86_64.zip"
+    if windows in digests:
+        scoop = {
+            "version": current,
+            "description": "MCP gateway with Python orchestration",
+            "homepage": "https://github.com/beycom/onetool-mcp",
+            "license": "GPL-3.0-only",
+            "architecture": {"64bit": {"url": f"{base_url}/{windows}", "hash": digests[windows]}},
+            "extract_dir": "onetool",
+            "bin": "onetool.exe",
+        }
+        (directory / "onetool.json").write_text(json.dumps(scoop, indent=2) + "\n")
+    print(json.dumps({"formula": "onetool.rb", "scoop": windows in digests, "archives": digests}))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("version").add_argument("value")
     commands.add_parser("inventory").add_argument("directory", type=Path)
+    manifest = commands.add_parser("manifests")
+    manifest.add_argument("directory", type=Path)
+    manifest.add_argument("--base-url", required=True)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     if args.command == "version":
         set_version(root, args.value)
+    elif args.command == "manifests":
+        manifests(args.directory, args.base_url.rstrip("/"))
     else:
         inventory(root, args.directory)
 

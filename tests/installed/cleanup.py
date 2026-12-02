@@ -14,6 +14,8 @@ import yaml
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
+MODE = os.environ.get("ONETOOL_TEST_MODE", "auto")
+
 
 def alive(pid: int) -> bool:
     try:
@@ -52,7 +54,7 @@ async def run_case(python: str, fixture: Path, sigint: bool) -> None:
         unrelated = await asyncio.create_subprocess_exec("/bin/sleep", "30")
         call = None
         try:
-            async with Client(transport, timeout=15) as client:
+            async with Client(transport, timeout=15, mode=MODE) as client:
                 status = (await client.call_tool("onetool_status", {})).data
                 gateway_pid = status["runtime"]["pid"]
                 value = await client.call_tool(
