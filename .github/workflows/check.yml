@@ -1,5 +1,6 @@
+# Manual only. Development tests run on macOS; this Linux run is for release testing.
 name: check
-on: [push, pull_request]
+on: workflow_dispatch
 jobs:
   check:
     runs-on: ubuntu-latest
