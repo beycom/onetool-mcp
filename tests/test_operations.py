@@ -119,6 +119,9 @@ async def test_execution_and_backend_deadlines_cancel_without_replay(tmp_path: P
         start = time.monotonic()
         failed = await execute(client, "while True:\n    pass", raise_on_error=False)
         assert failed.is_error and time.monotonic() - start < 2
+        # The time limit discarded the Python session. Rebuild it outside the timed call, so a
+        # slow machine spends the next deadline on the upstream call and not on the rebuild.
+        await execute(client, "return 1", raise_on_error=False)
         start = time.monotonic()
         failed = await execute(
             client, 'return await call_tool("alpha_delay", {"seconds":10})', raise_on_error=False
