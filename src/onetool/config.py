@@ -114,7 +114,7 @@ class SessionConfig(StrictModel):
     enabled: bool = True
     idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
     max_memory_bytes: Annotated[int, Field(ge=1_000_000, le=4_000_000_000)] = 100_000_000
-    max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 1000
+    max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 100_000
 
 
 class LoggingConfig(StrictModel):

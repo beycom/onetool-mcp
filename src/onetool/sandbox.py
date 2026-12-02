@@ -131,6 +131,10 @@ RESULT_ARGUMENTS = {
 }
 
 
+# Monty's message when ResourceLimits.max_suspensions is exhausted.
+HOST_CALL_LIMIT = "suspension limit"
+
+
 def advice(message: str) -> str:
     """One corrective sentence for a Monty error that has a known fix, else ''."""
     for feature in UNSUPPORTED.values():
@@ -150,6 +154,11 @@ def advice(message: str) -> str:
         return (
             "If this dict came from a tool, its value is wrapped: a typed scalar, string or "
             'list arrives as {"result": value}, so take ["result"] first.'
+        )
+    if HOST_CALL_LIMIT in message:
+        return (
+            "The run stopped at its limit on tool and helper calls. A name that is not "
+            "defined counts each time it is looked up, even inside try/except."
         )
     if "KeyError: value" in message or "KeyError: 'value'" in message:
         return (
@@ -696,6 +705,10 @@ class OneToolSandbox:
                     # Monty: after a time or memory limit the heap has no guarantees.
                     if isinstance(exc.exception(), TimeoutError | MemoryError | RecursionError):
                         await self.discard("an execution hit a time or memory limit")
+                    elif HOST_CALL_LIMIT in str(exc.exception()):
+                        # The count is for the session's life: without a discard, every
+                        # later tool call in this session would fail the same way.
+                        await self.discard("it reached session.max_host_calls")
                     raise
                 except BaseException:
                     await self.discard("an execution was cancelled or timed out")

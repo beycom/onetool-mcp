@@ -77,7 +77,7 @@ Use environment references for credentials. A value becomes a mask, removed from
 | `session.enabled` | `true` | Keep one Python session for the gateway process |
 | `session.idle_timeout_seconds` | `1800` | Finite, greater than 0, at most 86,400 |
 | `session.max_memory_bytes` | `100000000` | 1,000,000 through 4,000,000,000 |
-| `session.max_host_calls` | `1000` | Tool and helper calls over the session's life, 1 through 100,000 |
+| `session.max_host_calls` | `100000` | Tool and helper calls over the session's life, 1 through 100,000. Reaching it discards the session. A lookup of an undefined name counts |
 
 Session settings need a gateway restart, like execution settings. See [the Python session](python.md#the-python-session).
 

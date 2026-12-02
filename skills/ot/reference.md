@@ -206,4 +206,4 @@ Defaults; the user's config can change them.
 | `session.enabled` | True |
 | `session.idle_timeout_seconds` | 1800 |
 | `session.max_memory_bytes` | 100000000 |
-| `session.max_host_calls` | 1000 |
+| `session.max_host_calls` | 100000 |

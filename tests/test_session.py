@@ -150,3 +150,18 @@ async def test_later_executions_reach_new_and_slow_tools(tmp_path: Path) -> None
         saved = await execute(client, 'return await results.write({"k": 1})')
         read = await execute(client, f'return await results.query("{saved.data["handle"]}", "k")')
         assert read.data["value"] == 1
+
+
+async def test_host_call_cap_discards_the_session(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio()}, "session": {"max_host_calls": 6}}
+    async with connected(tmp_path, data) as (client, _, _):
+        await execute(client, "kept = 1")
+        # An undefined name is looked up on the host each time, even inside try/except.
+        burn = "for i in range(20):\n    try:\n        nope.x\n    except Exception:\n        pass"
+        capped = await execute(client, burn, raise_on_error=False)
+        assert capped.is_error and "even inside try/except" in str(capped.content)
+        after = await execute(client, "return (await alpha.add(a=1, b=2))['value']")
+        assert "it reached session.max_host_calls" in str(after.content)
+        assert after.content[-1].text == "3"
+        gone_name = await execute(client, "return kept", raise_on_error=False)
+        assert gone_name.is_error and "NameError" in str(gone_name.content)

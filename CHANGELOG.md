@@ -6,6 +6,8 @@ OneTool is now a YAML-configured MCP gateway using FastMCP CodeMode. Native sear
 
 V4 removes bundled packs, extension loading, direct HTTP ingress, dashboards, snippets, aliases and the old config/API. One persistent Python session per gateway process keeps names between executions; `session.enabled: false` restores fresh executions.
 
+Reaching `session.max_host_calls` now discards the session instead of failing every later call.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code. One `search` now returns parameters and return shapes.
 
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
