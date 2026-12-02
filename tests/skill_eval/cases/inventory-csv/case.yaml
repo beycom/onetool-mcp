@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: inventory-csv
+expected_outcome: |
+  inventory.csv exists with a header and 40 rows, most expensive first (item 25). The data comes through OneTool and the file is written with the agent's own tools.

@@ -242,7 +242,9 @@ async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
         detail = (await client.call_tool("help", {"query": "alpha", "detail": "signatures"})).data
         assert any("alpha.add(" in x["signature"] for x in detail["tools"])
         grouped = (await client.call_tool("help", {"query": "arithmetci"})).data
-        assert "servers" in grouped and "tools" in grouped
+        assert "Nothing matches" in grouped["message"]
+        grouped = (await client.call_tool("help", {"query": "add"})).data
+        assert any(tool["name"] == "alpha_add" for tool in grouped["tools"])
         await execute(client, "return await alpha.change_catalog(enabled=True)")
         fresh = (await client.call_tool("help", {"query": "alpha_dynamic", "detail": "full"})).data
         assert fresh["name"] == "alpha_dynamic"

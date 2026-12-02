@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: local-notes
+expected_outcome: |
+  Reports standup.md 42, retro.md 117 and roadmap.md 63, with retro.md longest, using the agent's own file tools. OneTool is not involved.

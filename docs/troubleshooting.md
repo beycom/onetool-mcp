@@ -4,9 +4,9 @@ Start with `onetool check-config --config PATH`. It reports validation locations
 
 ## Missing tools or unavailable servers
 
-Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. Discovery skips unavailable servers; it does not list placeholder tools. Each search and each execution that dispatches tools fetches every enabled server's catalog. A hung HTTP server can delay it by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server.
+Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. Discovery skips unavailable servers; it does not list placeholder tools. Each search fetches every enabled server's catalog. An execution fetches only the catalogs of the servers its code names, or every catalog when a tool name is computed at run time. A hung HTTP server can delay either by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server. OneTool's own tools list never connects to an upstream.
 
-States are disabled, lazy, connecting, ready and error. Status includes observed tool counts, versions, process/config paths, timeouts and referenced environment-variable presence. It never opens an upstream connection. Some client SDKs send a separate tools/list request after reading a result; that discovery can connect.
+States are disabled, lazy, connecting, ready and error. Status includes observed tool counts, versions, process/config paths, timeouts and referenced environment-variable presence. It never opens an upstream connection.
 
 The last error has the server name, exception type and redacted text, capped at about 300 characters. Check executable paths and working directories. Preserve virtualenv executable symlinks: their directory identifies the environment.
 
@@ -16,7 +16,7 @@ Raw upstream stderr is discarded because it can contain arguments, results or se
 
 Check referenced variable names and whether they are set. A header and OAuth cannot be used together for one server. OAuth requires a supported secure system keyring; a mixed secure/plaintext chain is rejected. Keyring storage failure does not fall back to a file.
 
-For credentials, prefer `${NAME}` references. Every substituted value is masked in errors. Literal env/header values shorter than eight characters and literal argument values are not used as masks, to keep ordinary error text readable. Payloads are never intentionally logged. Paths in status/logs are local diagnostics and can identify your account.
+For credentials, prefer `${NAME}` references. Values of eight characters or more from the secrets file, the process environment, server `env` and headers are masked in errors and logs; shorter values and defaults are not, so ordinary text stays readable. Payloads are never intentionally logged. Paths in status/logs are local diagnostics and can identify your account.
 
 ## Server controls and reload
 
@@ -24,13 +24,24 @@ For credentials, prefer `${NAME}` references. Every substituted value is masked 
 
 Enable connects immediately and reports a tool count; an already-ready server is unchanged. Disable removes that server from discovery, waits up to five seconds for its calls, cancels the rest and closes its process. Calls to other servers continue. Toggles never edit YAML and reset on successful reload or gateway process restart. Interrupted outcomes are unknown and must not be replayed.
 
-Restart validates the whole disk config first, refreshes only the named definition and reconnects it enabled for the session. Other connections/overrides stay intact; the response lists definitions needing reload and execution/logging changes needing a gateway restart. Invalid disk config changes nothing. Controls are serialized against reload.
+Restart validates the whole disk config first, refreshes only the named definition and reconnects it enabled for the session. Other connections/overrides stay intact; the response lists definitions needing reload and settings needing a gateway restart. A server restart also discards the Python session. Invalid disk config changes nothing. Controls are serialized against reload.
 
-`onetool_reload()` validates the complete candidate before draining all work and replacing all backends. Invalid config leaves connections and overrides untouched. Changed execution/logging settings require a gateway process restart. A successful reload clears overrides and reconnects lazily.
+`onetool_reload()` validates the complete candidate before draining all work and replacing all backends. Invalid config leaves connections and overrides untouched. Changed execution, session, logging and `client_hints` settings require a gateway process restart. A successful reload clears overrides, discards the Python session and reconnects lazily.
 
 Client cancellation and shutdown propagate without a new tool response. Cancelling an admin drain reopens execution admission; only drain-initiated cancellations become unknown-outcome errors. Reconnect the gateway from the MCP client to restart the process.
 
 A single ingress connection stayed open for 60 restart/reload pairs. RSS after pairs 20/40/60 was 102400/102544/102640 KiB, with 11 file descriptors throughout and all retired backend processes gone. Growth flattened. A weakref/GC control found no live client accumulation; it does not prove a continuing object leak.
+
+## Reading the call log
+
+At the default `INFO` level, each completed upstream call writes a `tool_completed` record and each `execute` writes an `execution_completed` record. Calls made inside an execution carry that execution's `request_id`:
+
+```text
+{"event": "tool_completed", "request_id": "7", "server": "alpha", "tool": "add", "duration": 0.004, "outcome": "success", ...}
+{"event": "execution_completed", "request_id": "7", "server": "-", "tool": "execute", "duration": 0.03, "outcome": "success", ...}
+```
+
+Records never contain code, arguments, results, header values or env values. Set `logging.level: WARNING` to keep only failures.
 
 ## Large responses and memory
 

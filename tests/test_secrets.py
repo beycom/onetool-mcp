@@ -11,9 +11,20 @@ import keyring
 import pytest
 import yaml
 from fixtures.keyring_backend import MemoryKeyring
-from test_gateway import execute, stdio
+from test_gateway import MODE, execute, stdio
 
-from onetool.secrets import IDENTITY, SERVICE, SecretManager, SecretUnavailable, decrypt, encrypt
+from onetool.secrets import (
+    FILE_ID,
+    SERVICE,
+    SecretManager,
+    SecretUnavailable,
+    Variables,
+    account,
+    decrypt,
+    encrypt,
+)
+
+FIXED_ID = "0" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -30,11 +41,7 @@ def forbid_platform_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")
 
 
-def test_secret_commands_roundtrip_and_rotation_rollback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import pyrage
-
+def memory_keyring(monkeypatch: pytest.MonkeyPatch) -> MemoryKeyring:
     backend = MemoryKeyring()
     monkeypatch.setattr(keyring, "get_keyring", lambda: backend)
     monkeypatch.setattr(
@@ -45,20 +52,36 @@ def test_secret_commands_roundtrip_and_rotation_rollback(
         "set_password",
         lambda service, user, value: backend.set_password(service, user, value),
     )
+    monkeypatch.setattr(
+        keyring, "delete_password", lambda service, user: backend.delete_password(service, user)
+    )
+    monkeypatch.delenv("ONETOOL_TEST_IDENTITY", raising=False)
+    return backend
+
+
+def file_identity(manager: SecretManager, backend: MemoryKeyring):
+    import pyrage
+
+    file_id = yaml.safe_load(manager.path.read_text())[FILE_ID]
+    return pyrage.x25519.Identity.from_str(backend.get_password(SERVICE, account(file_id)))
+
+
+def test_secret_commands_roundtrip_and_rotation_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = memory_keyring(monkeypatch)
     manager = SecretManager(tmp_path / "secrets.yaml")
-    manager.run("init")
     manager.path.write_text("PLAIN: owned-encrypt-command-sentinel\n")
+    manager.run("init")
     manager.run("encrypt")
     assert yaml.safe_load(manager.path.read_text())["PLAIN"].startswith("age1enc:")
     secret = "owned-file-crypto-sentinel"
     manager.run("set", "TOKEN", secret)
     original = manager.path.read_bytes()
-    old_identity = backend.get_password(SERVICE, IDENTITY)
-    assert secret not in original.decode() and not manager.path.stat().st_mode & 0o077
-    assert (
-        decrypt(yaml.safe_load(original)["TOKEN"], pyrage.x25519.Identity.from_str(old_identity))
-        == secret
-    )
+    old_key = file_identity(manager, backend)
+    assert secret not in original.decode()
+    assert manager.owner_only() is (None if sys.platform == "win32" else True)
+    assert decrypt(yaml.safe_load(original)["TOKEN"], old_key) == secret
     original_set = backend.set_password
     failed = False
 
@@ -72,24 +95,87 @@ def test_secret_commands_roundtrip_and_rotation_rollback(
     monkeypatch.setattr(backend, "set_password", fail_once)
     with pytest.raises(SecretUnavailable):
         manager.run("rotate")
-    assert (
-        manager.path.read_bytes() == original
-        and backend.get_password(SERVICE, IDENTITY) == old_identity
-    )
+    assert manager.path.read_bytes() == original
+    assert str(file_identity(manager, backend)) == str(old_key)
     monkeypatch.setattr(backend, "set_password", original_set)
     manager.run("rotate")
-    new_identity = backend.get_password(SERVICE, IDENTITY)
-    assert new_identity != old_identity
-    assert (
-        decrypt(
-            yaml.safe_load(manager.path.read_text())["TOKEN"],
-            pyrage.x25519.Identity.from_str(new_identity),
-        )
-        == secret
-    )
+    new_key = file_identity(manager, backend)
+    assert str(new_key) != str(old_key)
+    assert decrypt(yaml.safe_load(manager.path.read_text())["TOKEN"], new_key) == secret
+    assert len(backend.values) == 1, "the old identity is removed after a rotation"
     assert manager.run("status")["keys"] == {"PLAIN": "encrypted", "TOKEN": "encrypted"}
     assert secret not in str(manager.run("audit"))
     assert not list(tmp_path.glob("*.bak*"))
+
+
+def test_rotating_one_file_leaves_another_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = memory_keyring(monkeypatch)
+    first, second = SecretManager(tmp_path / "a.yaml"), SecretManager(tmp_path / "b.yaml")
+    for manager, value in [(first, "first-file-secret"), (second, "second-file-secret")]:
+        manager.run("init")
+        manager.run("set", "TOKEN", value)
+    copy = tmp_path / "a-copy.yaml"
+    copy.write_bytes(first.path.read_bytes())
+    first.run("rotate")
+    for path, value in [(first.path, "first-file-secret"), (second.path, "second-file-secret")]:
+        variables = Variables(path, {})
+        assert variables.text("${TOKEN}", runtime=True) == value
+    with pytest.raises(SecretUnavailable, match="copy made before a rotation"):
+        Variables(copy, {}).text("${TOKEN}", runtime=True)
+    with pytest.raises(SecretUnavailable, match="cannot be recovered"):
+        SecretManager(copy).run("init")
+    assert len(backend.values) == 2
+
+
+class Killed(BaseException):
+    """Stands in for the process being killed between two rotation steps."""
+
+
+@pytest.mark.parametrize("step", ["store", "write", "forget"])
+def test_interrupted_rotation_always_leaves_a_decryptable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    backend = memory_keyring(monkeypatch)
+    manager = SecretManager(tmp_path / "secrets.yaml")
+    manager.run("init")
+    manager.run("set", "TOKEN", "survives-every-interruption")
+    target = {"store": "_store", "write": "_write", "forget": "_forget"}[step]
+    original = getattr(SecretManager, target)
+
+    def interrupted(*args, **kwargs):
+        if step != "store":
+            original(*args, **kwargs)
+        raise Killed
+
+    monkeypatch.setattr(
+        SecretManager, target, staticmethod(interrupted) if step != "write" else interrupted
+    )
+    with pytest.raises(Killed):
+        manager.run("rotate")
+    monkeypatch.setattr(SecretManager, target, original)
+    assert (
+        Variables(manager.path, {}).text("${TOKEN}", runtime=True) == "survives-every-interruption"
+    )
+    assert backend.values
+
+
+def test_set_refuses_without_an_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    memory_keyring(monkeypatch)
+    manager = SecretManager(tmp_path / "secrets.yaml")
+    with pytest.raises(SecretUnavailable, match="run onetool secrets init"):
+        manager.run("set", "TOKEN", "never-written-in-plaintext")
+    assert not manager.path.exists()
+    manager.path.write_text("PLAIN: hand-written-plain-value\n")
+    with pytest.raises(SecretUnavailable, match="run onetool secrets init"):
+        manager.run("set", "TOKEN", "never-written-in-plaintext")
+    assert manager.path.read_text() == "PLAIN: hand-written-plain-value\n"
+    assert Variables(manager.path, {}).text("${PLAIN}", runtime=True) == "hand-written-plain-value"
+    manager.run("init")
+    assert manager.run("set", "SHORT", "abc")["warning"].startswith("Values shorter than 8")
+    manager.path.write_text(manager.path.read_text() + "PIN: '1234'\n")
+    assert manager.run("audit")["too_short_to_redact"] == ["PIN"]
 
 
 async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path) -> None:
@@ -101,7 +187,14 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
     hidden = "owned-encrypted-file-secret"
     path = tmp_path / "secrets.yaml"
     path.write_text(
-        yaml.safe_dump({"PLAIN": plain, "ENC": encrypt(hidden, identity), "WIN": "file-wins"})
+        yaml.safe_dump(
+            {
+                FILE_ID: FIXED_ID,
+                "PLAIN": plain,
+                "ENC": encrypt(hidden, identity),
+                "WIN": "file-wins",
+            }
+        )
     )
     path.chmod(0o600)
     marker = tmp_path / "keyring-access"
@@ -156,7 +249,7 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
         log_file=tmp_path / "stderr.log",
     )
     try:
-        async with Client(transport) as client:
+        async with Client(transport, mode=MODE) as client:
             from mcp import types as mt
 
             status = await client.session.send_request(
@@ -203,7 +296,7 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
     from fastmcp.client.transports import StdioTransport
 
     key = pyrage.x25519.Identity.generate()
-    values = {"ENC": encrypt("never-expose-this-secret", key)}
+    values = {FILE_ID: FIXED_ID, "ENC": encrypt("never-expose-this-secret", key)}
     if problem == "malformed":
         values["ENC"] = "age1enc:not-valid-ciphertext"
     path = tmp_path / "secrets.yaml"
@@ -237,8 +330,9 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
         log_file=tmp_path / "stderr.log",
     )
     try:
-        async with Client(transport) as client:
+        async with Client(transport, mode=MODE) as client:
             assert (await execute(client, "return await alpha.add(a=1,b=2)")).data == {"value": 3}
+            await execute(client, "return await bad.add(a=1,b=2)", raise_on_error=False)
             status = (await client.call_tool("onetool_status", {})).data
             assert status["servers"]["bad"]["state"] == "error"
             expected = "config" if problem == "unresolved" else "authentication"

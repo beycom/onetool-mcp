@@ -20,9 +20,9 @@ OneTool V4 is a small MCP gateway: one YAML file, upstream MCP servers proxied t
 
 The plan is the source of truth. Read it before changing anything:
 
-- `planning/features/ready/[gateway]-v4/summary.md` first, then `design.md`, `operations.md`, `tasks.md` and `validation.md`.
-- `planning/features/ready/[gateway]-v4/reviews/stress-test-review.md` explains why the plan is small. Approved scope revisions in `planning/plans/v4-follow-ups.md` supersede its removal decisions for the promoted iter-1 records.
-- Log task evidence in `planning/features/ready/[gateway]-v4/evidence.md`. Keep POC scripts in `planning/features/ready/[gateway]-v4/pocs/`.
+- `planning/features/done/[gateway]-v4/summary.md` first, then `design.md`, `operations.md`, `tasks.md` and `validation.md`.
+- `planning/features/done/[gateway]-v4/reviews/stress-test-review.md` explains why the plan is small. Approved scope revisions in `planning/plans/v4-follow-ups.md` supersede its removal decisions for the promoted iter-1 records.
+- Open work lives in `planning/features/backlog/` and `planning/issues/backlog/`. Log evidence in each record's `evidence.md`. Keep POC scripts in ignored `planning/tmp/`.
 
 T03 removed the V3 source, tests, docs and OpenSpec. The preserved V3 source is readable at `archive/pre-v4-main`; do not restore it into V4.
 
@@ -47,7 +47,7 @@ Developer guidance: [dev-guides/index.md](dev-guides/index.md).
 ## Workspace
 
 - `planning` is a symlink to the private sibling repository `../onetool-mcp-planning`. It is ignored here. Never `git add` planning content in this repository. Commit planning only inside that repository, with `just planning-commit`, and only when asked.
-- `.codex` is shared from the main checkout and `.claude` links to it. Skills live in `planning/skills`.
+- `.codex` is shared from the main checkout and `.claude` links to it. Development skills live in `planning/skills`; the public `ot` skill users install lives in `skills/ot`.
 - Work on `feature/v4` or a child branch created with `just worktree-new <branch> feature/v4`. Never commit on `main`. Push only when asked.
 - The old checkout at `/Users/gavin/01-work-thor/projects/group-hobby/onetool-mcp` and its worktrees are preserved. Never modify, clean or delete them.
 

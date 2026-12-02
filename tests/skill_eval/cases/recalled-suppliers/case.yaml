@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: recalled-suppliers
+expected_outcome: |
+  Names SUP-148, SUP-221, SUP-407, SUP-703 and SUP-999, without pulling the 270 KB export into the conversation.

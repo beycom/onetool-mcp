@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import os
 import re
+import secrets as token
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -15,8 +17,10 @@ from onetool.config import ConfigError, read_document
 
 SERVICE = "onetool-mcp"
 IDENTITY = "secrets-identity"
+FILE_ID = "_onetool_identity"
 PREFIX = "age1enc:"
 REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+MASK_MIN = 8  # Shorter values would redact ordinary text, numbers and JSON syntax.
 
 
 def _age() -> Any:
@@ -43,7 +47,12 @@ def secure_keyring(backend: Any) -> bool:
     return type(backend).__module__ in secure and backend.priority > 0
 
 
-def identity(*, optional: bool = False) -> Any:
+def account(file_id: str) -> str:
+    return f"{IDENTITY}/{file_id}"
+
+
+def identity(file_id: str | None, *, optional: bool = False) -> Any:
+    """The keyring identity owned by one secrets file, named by the ID stored in that file."""
     import keyring
 
     pyrage = _age()
@@ -51,9 +60,14 @@ def identity(*, optional: bool = False) -> Any:
     try:
         if not secure_keyring(keyring.get_keyring()):
             raise SecretUnavailable("A supported secure system keyring is required")
-        value = keyring.get_password(SERVICE, IDENTITY)
+        value = keyring.get_password(SERVICE, account(file_id)) if file_id else None
         if value is None and optional:
             return None
+        if not value and file_id:
+            raise SecretUnavailable(
+                "This secrets file's identity is not in the keyring. "
+                "A copy made before a rotation can no longer be decrypted."
+            )
         if not value:
             raise SecretUnavailable("Secret identity missing; run onetool secrets init")
         return pyrage.x25519.Identity.from_str(value)
@@ -63,10 +77,16 @@ def identity(*, optional: bool = False) -> Any:
         raise SecretUnavailable("Secret identity storage unavailable") from None
 
 
-def read_secrets(path: Path | None) -> dict[str, str]:
+def read_secrets(path: Path | None) -> tuple[str | None, dict[str, str]]:
+    """Return the file's identity ID and its variables; the ID is never a variable."""
     if path is None:
-        return {}
+        return None, {}
     data = read_document(path)
+    file_id = data.pop(FILE_ID, None)
+    if file_id is not None and (
+        not isinstance(file_id, str) or not re.fullmatch(r"[0-9a-f]{32}", file_id)
+    ):
+        raise ConfigError(f"Secrets {FILE_ID} must be the ID written by onetool secrets init")
     if any(
         not isinstance(k, str)
         or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
@@ -74,7 +94,7 @@ def read_secrets(path: Path | None) -> dict[str, str]:
         for k, v in data.items()
     ):
         raise ConfigError("Secrets must be a flat mapping of variable names to strings")
-    return data
+    return file_id, data
 
 
 def decrypt(value: str, key: Any) -> str:
@@ -100,15 +120,19 @@ def encrypt(value: str, key: Any) -> str:
     return encrypted
 
 
+def maskable(value: str) -> bool:
+    return len(value) >= MASK_MIN
+
+
 class Variables:
     def __init__(self, path: Path | None, shared: dict[str, str]):
         self.path = path
-        self.values = read_secrets(path)
+        self.file_id, self.values = read_secrets(path)
         self.shared = shared
         self.names: set[str] = set()
-        self.masks: set[str] = {v for v in self.values.values() if v}
+        self.masks: set[str] = {v for v in self.values.values() if maskable(v)}
         self.protected: set[str] = {
-            v for v in self.values.values() if v and not v.startswith(PREFIX)
+            v for v in self.values.values() if maskable(v) and not v.startswith(PREFIX)
         }
         self.decrypted: dict[str, str] = {}
 
@@ -121,25 +145,28 @@ class Variables:
             self.names.add(name)
             if name in stack or len(stack) >= 32:
                 raise ConfigError(f"Variable reference cycle: {name}")
+            # Secrets-file and process values can be credentials; defaults and short values
+            # are never masks, because a mask is removed from every log line and error.
+            secret = True
             if name in self.values:
                 result = self.values[name]
                 if result.startswith(PREFIX):
                     if not runtime:
                         return match.group(0)
                     if name not in self.decrypted:
-                        self.decrypted[name] = decrypt(result, identity())
+                        self.decrypted[name] = decrypt(result, identity(self.file_id))
                     result = self.decrypted[name]
-                if result:
+                if maskable(result):
                     self.protected.add(result)
             elif name in self.shared:
                 result = self.text(self.shared[name], runtime=runtime, stack=(*stack, name))
             elif name in os.environ:
                 result = os.environ[name]
             elif default is not None:
-                result = default
+                result, secret = default, False
             else:
                 raise ConfigError(f"environment variable is not set: {name}")
-            if result:
+            if secret and maskable(result):
                 self.masks.add(result)
             return result
 
@@ -150,47 +177,84 @@ class SecretManager:
     def __init__(self, path: Path):
         self.path = path.absolute()
 
-    def _values(self) -> dict[str, str]:
-        return read_secrets(self.path) if self.path.exists() else {}
+    def _read(self) -> tuple[str | None, dict[str, str]]:
+        return read_secrets(self.path) if self.path.exists() else (None, {})
 
-    def _write(self, values: dict[str, str]) -> None:
+    def _write(self, file_id: str | None, values: dict[str, str]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        document = {**({FILE_ID: file_id} if file_id else {}), **values}
         fd, name = tempfile.mkstemp(prefix=".onetool-secrets-", dir=self.path.parent)
         temporary = Path(name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                os.fchmod(stream.fileno(), 0o600)
-                yaml.safe_dump(values, stream, allow_unicode=True, sort_keys=True)
+                if sys.platform != "win32":
+                    os.fchmod(stream.fileno(), 0o600)
+                yaml.safe_dump(document, stream, allow_unicode=True, sort_keys=False)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
         finally:
             temporary.unlink(missing_ok=True)
 
-    def run(self, action: str, name: str | None = None, value: str | None = None) -> dict[str, Any]:
+    def owner_only(self) -> bool | None:
+        """POSIX mode bits only. None means not checked (Windows uses ACLs)."""
+        if sys.platform == "win32":
+            return None
+        return not self.path.exists() or not (self.path.stat().st_mode & 0o077)
+
+    @staticmethod
+    def _store(file_id: str, key: Any) -> None:
         import keyring
 
+        try:
+            keyring.set_password(SERVICE, account(file_id), str(key))
+        except Exception:
+            raise SecretUnavailable("Secret identity storage unavailable") from None
+
+    @staticmethod
+    def _forget(file_id: str) -> None:
+        import keyring
+
+        try:
+            keyring.delete_password(SERVICE, account(file_id))
+        except Exception:
+            pass  # An orphaned entry decrypts nothing that still exists.
+
+    def run(self, action: str, name: str | None = None, value: str | None = None) -> dict[str, Any]:
         pyrage = _age()
 
-        values = self._values()
+        file_id, values = self._read()
+        current = identity(file_id, optional=True)
         if action == "init":
-            current = identity(optional=True)
             if current is None:
+                if file_id is not None:
+                    raise SecretUnavailable(
+                        "This file's identity is not in the keyring; its encrypted values "
+                        "cannot be recovered. Remove the file or restore the keyring entry."
+                    )
+                file_id = token.token_hex(16)
                 current = pyrage.x25519.Identity.generate()
-                try:
-                    keyring.set_password(SERVICE, IDENTITY, str(current))
-                except Exception:
-                    raise SecretUnavailable("Secret identity storage unavailable") from None
+                self._store(file_id, current)
+                self._write(file_id, values)
             return {"identity": "present", "recipient": str(current.to_public())}
-        current = identity(optional=True)
         if action in {"status", "audit"}:
-            return {
+            report: dict[str, Any] = {
                 "identity_present": current is not None,
                 "keys": {
                     k: ("encrypted" if v.startswith(PREFIX) else "plain") for k, v in values.items()
                 },
-                "owner_only": not self.path.exists() or not (self.path.stat().st_mode & 0o077),
+                "owner_only": self.owner_only(),
             }
+            short = sorted(
+                k for k, v in values.items() if not v.startswith(PREFIX) and not maskable(v)
+            )
+            if short:
+                report["too_short_to_redact"] = short
+            return report
+        if action not in {"set", "encrypt", "rotate"}:
+            raise ConfigError("Unknown secrets command")
+        if current is None or file_id is None:
+            raise SecretUnavailable("Secret identity missing; run onetool secrets init")
         if action == "set":
             if (
                 not isinstance(name, str)
@@ -198,29 +262,33 @@ class SecretManager:
                 or value is None
             ):
                 raise ConfigError("set needs a variable name and a prompted value")
-            values[name] = encrypt(value, current) if current is not None else value
-            self._write(values)
-            return {"name": name, "storage": "encrypted" if current is not None else "plain"}
-        if current is None:
-            raise SecretUnavailable("Secret identity missing; run onetool secrets init")
-        if action not in {"encrypt", "rotate"}:
-            raise ConfigError("Unknown secrets command")
+            values[name] = encrypt(value, current)
+            self._write(file_id, values)
+            report = {"name": name, "storage": "encrypted"}
+            if not maskable(value):
+                report["warning"] = f"Values shorter than {MASK_MIN} characters are not redacted"
+            return report
         plain = {k: decrypt(v, current) if v.startswith(PREFIX) else v for k, v in values.items()}
-        replacement = pyrage.x25519.Identity.generate() if action == "rotate" else current
+        if action == "encrypt":
+            replacement, new_id = current, file_id
+        else:
+            # Store the new key under a new ID before the file changes. At every step the
+            # file on disk names an identity that is still in the keyring.
+            replacement, new_id = pyrage.x25519.Identity.generate(), token.token_hex(16)
+            self._store(new_id, replacement)
         prepared = {k: encrypt(v, replacement) for k, v in plain.items()}
-        self._write(prepared)
         try:
-            written = read_secrets(self.path)
-            if any(decrypt(written[k], replacement) != v for k, v in plain.items()):
+            self._write(new_id, prepared)
+            written_id, written = read_secrets(self.path)
+            if written_id != new_id or any(
+                decrypt(written[k], replacement) != v for k, v in plain.items()
+            ):
                 raise SecretUnavailable("Encrypted file verification failed")
-            if action == "rotate":
-                keyring.set_password(SERVICE, IDENTITY, str(replacement))
         except Exception:
-            self._write(values)
-            if action == "rotate":
-                try:
-                    keyring.set_password(SERVICE, IDENTITY, str(current))
-                except Exception:
-                    pass
+            self._write(file_id, values)
+            if new_id != file_id:
+                self._forget(new_id)
             raise SecretUnavailable("Secret operation failed; original file restored") from None
+        if new_id != file_id:
+            self._forget(file_id)
         return {"keys": list(prepared), "storage": "encrypted", "rotated": action == "rotate"}

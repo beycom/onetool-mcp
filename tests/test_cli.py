@@ -59,7 +59,6 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
     import shlex
 
     from onetool.config import load_config
-    from onetool.initialize import STARTER
 
     path = tmp_path / "nested dir" / "config with spaces.yaml"
     command = [sys.executable, "-m", "onetool", "init", "--config", str(path)]
@@ -78,8 +77,10 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
     forced = subprocess.run([*command, "--force"], capture_output=True, text=True)
     assert forced.returncode == 0 and str(path) + ".bak1" in forced.stderr
     assert Path(str(path) + ".bak1").read_text() == "old configuration"
-    for number, block in enumerate(re.split(r"# --- .* example ---\n", STARTER)[1:]):
-        sample = tmp_path / f"sample{number}.yaml"
+    examples = re.split(r"^# --- (.+) example ---\n", path.read_text(), flags=re.M)[1:]
+    assert examples[::2] == ["stdio", "HTTP"]
+    for name, block in zip(examples[::2], examples[1::2], strict=True):
+        sample = tmp_path / f"{name}.yaml"
         sample.write_text(
             "\n".join(line[2:] for line in block.splitlines() if line.startswith("# "))
         )

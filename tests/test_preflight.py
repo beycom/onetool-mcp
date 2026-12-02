@@ -33,7 +33,7 @@ async def test_static_third_call_stops_before_first_business_call(
         assert result.is_error and "line 3" in str(result.content)
         assert "Preflight" in str(result.content)
         observed = [json.loads(line)["event"] for line in events.read_text().splitlines()]
-        assert set(observed) <= {"start", "list-tools"}
+        assert set(observed) <= {"start", "handshake", "list-tools"}
         assert "alpha_typo" not in stderr.read_text() and "wrong=1" not in stderr.read_text()
 
 
@@ -93,3 +93,27 @@ async def test_native_syntax_failure_has_no_upstream_activity(tmp_path: Path) ->
 def test_static_walk_leaves_computed_and_shadowed_names_unresolved() -> None:
     calls = references(ast.parse('alpha={}\nalpha.get("a")\ncall_tool(name, args)'), {"alpha"})
     assert len(calls) == 2 and all(name is None for _, name, _ in calls)
+
+
+async def test_valid_python_is_never_reported_as_an_unknown_tool(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        # Monty itself lacks with_traceback; the point is that preflight lets it run.
+        caught = await execute(
+            client,
+            "try:\n    1 / 0\nexcept Exception as e:\n    return e.with_traceback(None) is e",
+            raise_on_error=False,
+        )
+        assert "Preflight" not in str(caught.content) and "Unknown tool" not in str(caught.content)
+        assert "with_traceback" in str(caught.content)
+        matched = await execute(
+            client,
+            'match {"k": "text"}:\n    case {"k": value}:\n        return value.upper()',
+        )
+        assert "TEXT" in str(matched.content)
+        missing = await execute(client, 'return json.dumps({"a": 1})', raise_on_error=False)
+        text = str(missing.content)
+        assert missing.is_error and "NameError" in text and "json" in text
+        assert "Unknown tool" not in text and "Preflight" not in text
+        typo = await execute(client, "return await alhpa.add(a=1, b=2)", raise_on_error=False)
+        assert typo.is_error and "Unknown tool alhpa_add" in str(typo.content)
+        assert "alpha_add" in str(typo.content)

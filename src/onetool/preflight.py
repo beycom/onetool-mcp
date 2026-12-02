@@ -35,6 +35,10 @@ def references(
     for node in ast.walk(tree):
         if isinstance(node, ast.Import | ast.ImportFrom):
             bound.update(item.asname or item.name.split(".")[0] for item in node.names)
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bound.add(node.rest)
     found: list[tuple[ast.Call, str | None, list[str] | None]] = []
 
     def keys(node: ast.AST | None) -> list[str] | None:
@@ -100,7 +104,14 @@ def references(
                     else [kw.arg for kw in node.keywords if kw.arg]
                 )
                 found.append((node, name, arguments))
-            elif server not in bound and server not in HELPERS and not hasattr(builtins, server):
+            elif (
+                server not in bound
+                and server not in HELPERS
+                and not hasattr(builtins, server)
+                and difflib.get_close_matches(server, servers, n=1, cutoff=0.75)
+            ):
+                # A near-miss of a configured server is a misspelled tool call. Any other
+                # name is ordinary Python, and Monty reports it with its own NameError.
                 found.append((node, server + "_" + function.attr, None))
     return found
 
@@ -145,6 +156,7 @@ def analyze(
                         "suggestions": difflib.get_close_matches(
                             key, list(schema["properties"]), n=3
                         ),
+                        "parameters": list(schema["properties"]),
                     }
                 )
     return {"errors": errors, "warnings": warnings}
@@ -175,12 +187,21 @@ class Preflight:
             category = failure.get("category", "unavailable" if unavailable else "config")
             raise InvalidCall(
                 f"Preflight line {first['line']}, column {first['column']}: "
-                f"{first['message']}; exact suggestions: {first.get('suggestions', [])}",
+                f"{first['message']}; exact suggestions: {first.get('suggestions', [])}. "
+                + (
+                    f"Parameters: {', '.join(first['parameters'])}. get_schema shows their types"
+                    if "parameters" in first
+                    else "Find exact names with help(query) or search"
+                )
+                + "; nothing was run.",
                 category,
             )
 
     async def check(self, code: str) -> dict[str, Any]:
-        """Inspect cached schemas without running code/connecting; syntax is provisional."""
+        """Check Python against the already-seen tool schemas without running it or connecting.
+
+        Reports unknown tools and arguments. Syntax is checked as CPython, so it is provisional.
+        """
         from onetool.sandbox import prepare
 
         gateway = self.gateway

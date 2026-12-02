@@ -18,8 +18,9 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
+import anyio
 from fastmcp import FastMCP
 from fastmcp.client.auth import OAuth
 from fastmcp.client.transports import StdioTransport
@@ -33,18 +34,25 @@ from fastmcp.server.providers import FastMCPProvider, Provider
 from fastmcp.server.providers.proxy import ProxyProvider, StatefulProxyClient
 from fastmcp.server.transforms import Namespace, ToolTransform, Transform
 from fastmcp.tools import Tool, ToolResult
-from fastmcp.tools.tool_transform import ToolTransformConfig
+from fastmcp.tools.tool_transform import ToolTransformConfig, forward
 from fastmcp.utilities.versions import VersionSpec
 from key_value.aio.stores.keyring import KeyringStore
 from mcp import types as mt
 from mcp.shared.exceptions import MCPError
+from pydantic import Field
 
 from onetool import __version__
 from onetool.config import HttpServer, LoadedConfig, StdioServer
 from onetool.diagnostics import Redactor, event, failure_details, logging_context
-from onetool.operations import Operations, UnknownOutcome
-from onetool.results import ResultFiles, encoded
-from onetool.sandbox import OneToolSandbox, Presentation
+from onetool.operations import SERVER_ACTIONS, Operations, UnknownOutcome
+from onetool.results import ACTIONS, ResultFiles, encoded
+from onetool.sandbox import (
+    EXECUTE_DESCRIPTION,
+    PROBED,
+    UNSUPPORTED,
+    OneToolSandbox,
+    Presentation,
+)
 from onetool.secrets import secure_keyring
 
 
@@ -112,9 +120,73 @@ class CurationWarnings(Transform):
         self.backend = backend
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
-        unknown = set(self.backend.config.tools) - {tool.name for tool in tools}
+        names = {tool.name for tool in tools}
+        config = self.backend.config
+        unknown = set(config.tools) - names
         self.backend.warnings = [f"Unknown curation target: {name}" for name in sorted(unknown)]
+        self.backend.warnings += [
+            f"Unknown allow_tools name: {name}"
+            for name in sorted(set(config.allow_tools or ()) - names)
+        ]
         return tools
+
+
+READ_ONLY = {"search", "get_schema", "help", "check", "onetool_status"}
+LARGE_RESULTS = {"execute", "onetool_results"}
+
+
+def client_hints(config: LoadedConfig, name: str) -> dict[str, Any]:
+    """Claude Code hints: load OneTool's few tools eagerly; keep bounded results inline."""
+    if not config.model.client_hints:
+        return {}
+    meta: dict[str, Any] = {"anthropic/alwaysLoad": True}
+    if name in LARGE_RESULTS:
+        meta["anthropic/maxResultSizeChars"] = min(config.model.execution.max_output_bytes, 500_000)
+    return meta
+
+
+class ClientHints(Transform):
+    """Client hints and read-only annotations on the tools CodeMode synthesizes."""
+
+    def __init__(self, gateway: Gateway):
+        self.gateway = gateway
+        self.execute: tuple[Tool, Tool] | None = None
+
+    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
+        return [self.decorate(tool) for tool in tools]
+
+    def with_reset(self, tool: Tool) -> Tool:
+        """Add `reset` to execute's arguments; GatewayCalls acts on it before the call."""
+        if self.execute is None or self.execute[0] is not tool:
+
+            async def execute(
+                code: Annotated[str, Field(description="Python async code to run")],
+                reset: Annotated[
+                    bool,
+                    Field(description="Discard the persistent Python session before running"),
+                ] = False,
+            ) -> Any:
+                return await forward(code=code)
+
+            self.execute = (tool, Tool.from_tool(tool, transform_fn=execute))
+        return self.execute[1]
+
+    async def get_tool(
+        self, name: str, call_next: Callable[..., Awaitable[Tool | None]], *, version: Any = None
+    ) -> Tool | None:
+        tool = await call_next(name, version=version)
+        return self.decorate(tool) if tool is not None else None
+
+    def decorate(self, tool: Tool) -> Tool:
+        if tool.name == "execute" and self.gateway.config.model.session.enabled:
+            tool = self.with_reset(tool)
+        meta = client_hints(self.gateway.config, tool.name)
+        update: dict[str, Any] = {}
+        if meta:
+            update["meta"] = {**(tool.meta or {}), **meta}
+        if tool.name in READ_ONLY:
+            update["annotations"] = mt.ToolAnnotations(read_only_hint=True)
+        return tool.model_copy(update=update) if update else tool
 
 
 class Backend:
@@ -164,6 +236,11 @@ class Backend:
             proxy.enable(tags=set(config.include_tags), only=True)
         if config.exclude_tags is not None:
             proxy.disable(tags=set(config.exclude_tags))
+        if config.allow_tools is not None:
+            # Public visibility API: hide every tool, then show the named ones. Unlike
+            # enable(only=True), this keeps the server's resources and prompts visible.
+            proxy.disable(components={"tool"})
+            proxy.enable(names=set(config.allow_tools), components={"tool"})
         self.provider = FastMCPProvider(proxy).wrap_transform(Namespace(name))
 
     @property
@@ -205,7 +282,12 @@ class Backend:
             client = MetadataClient(transport, timeout=config.timeout_seconds, mode="auto")
             client.observe = self.observe_metadata
             self.client = client
-        return self.client.new_stateful()
+        # Stand-in for an upstream FastMCP gap: new_stateful() keys sessions by the front
+        # connection, which changes per request on 2026-07-28 connections, so an HTTP
+        # upstream re-handshaked on every request and lost its session state. OneTool serves
+        # one client per process, so the persistent client itself is the one session.
+        # Upstream issue draft: planning [tooling]-test-both-protocol-eras evidence.
+        return self.client
 
     def observe_metadata(self, client: Any) -> None:
         raw = self.gateway.redact(client.instructions or "").encode("utf-8", errors="replace")
@@ -227,12 +309,21 @@ class Backend:
         self.observed_tools = list(tools)
         self.observed_at = time.monotonic()
 
+    async def drop_connection(self) -> None:
+        """Forget a lost connection so the next explicit operation reconnects; never replays."""
+        client, self.client = self.client, None
+        if client is not None:
+            with anyio.CancelScope(shield=True):
+                try:
+                    async with asyncio.timeout(2):
+                        await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
+                except Exception:
+                    pass  # The connection is already gone.
+
     async def close(self) -> None:
         if self.client:
-            # The public upstream method has no return annotation.
-            await self.client.clear()  # type: ignore[no-untyped-call]
-            await self.client.transport.close()
-            self.client = None
+            client, self.client = self.client, None
+            await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
         self.state = "lazy" if self.config.enabled else "disabled"
         self.tool_count = None
         self.last_error = None
@@ -288,7 +379,7 @@ class BackendCalls(Middleware):
         backend = self.backend
         gateway = backend.gateway
         start = time.monotonic()
-        fields = {
+        fields: dict[str, Any] = {
             "request_id": gateway.request_id.get(),
             "server": backend.name,
             "tool": context.message.name,
@@ -305,7 +396,6 @@ class BackendCalls(Middleware):
             event(
                 gateway.logger,
                 "tool_completed",
-                level=logging.DEBUG,
                 **fields,
                 duration=time.monotonic() - start,
                 outcome="error" if result.is_error else "success",
@@ -350,6 +440,8 @@ class BackendCalls(Middleware):
             category = interruption(exc)
             if category:
                 backend.failure(exc)
+                if category == "connection_lost":
+                    await backend.drop_connection()
                 gateway.note_failure(
                     UnknownOutcome(
                         "Interrupted dispatched call",
@@ -431,7 +523,12 @@ class Catalog(Provider):
         memo = self.gateway.catalog_memo.get()
         if memo is not None and "tools" in memo:
             return memo["tools"]
-        backends = [backend for backend in self.gateway.backends.values() if backend.enabled]
+        scope = self.gateway.catalog_scope.get()
+        backends = [
+            backend
+            for backend in self.gateway.backends.values()
+            if backend.enabled and (scope is None or backend.name in scope)
+        ]
         results = await asyncio.gather(
             *(backend.provider.list_tools() for backend in backends), return_exceptions=True
         )
@@ -497,8 +594,9 @@ class GatewayCalls(Middleware):
             if isinstance(context.message, dict)
             else getattr(context.message, "name", "")
         )
+        # OneTool's own tools/list is fixed (CodeMode replaces the catalog), so listing it
+        # never needs, or connects, an upstream catalog.
         allowed = context.method in {
-            "tools/list",
             "tools/call",
             "resources/list",
             "resources/templates/list",
@@ -534,9 +632,12 @@ class GatewayCalls(Middleware):
                     duration=time.monotonic() - start,
                 )
                 return gateway.protect_result(gateway.sanitize_error(result))
+            if (context.message.arguments or {}).get("reset") is True:
+                await gateway.sandbox.reset("reset was requested")
             deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
             deadline_token = gateway.deadline.set(deadline)
             memo_token = gateway.catalog_memo.set({})
+            scope_token = gateway.catalog_scope.set(None)
             presentation = Presentation(gateway.config.model.execution.max_output_bytes)
             presentation_token = gateway.sandbox.presentation.set(presentation)
             try:
@@ -585,11 +686,11 @@ class GatewayCalls(Middleware):
             finally:
                 gateway.deadline.reset(deadline_token)
                 gateway.catalog_memo.reset(memo_token)
+                gateway.catalog_scope.reset(scope_token)
                 gateway.sandbox.presentation.reset(presentation_token)
             event(
                 gateway.logger,
                 "execution_completed",
-                level=logging.DEBUG,
                 request_id=request_id,
                 tool="execute",
                 duration=time.monotonic() - start,
@@ -633,6 +734,8 @@ class Gateway:
         self.catalog_memo: ContextVar[dict[str, Sequence[Tool]] | None] = ContextVar(
             "catalog_memo", default=None
         )
+        # The servers one execution's code names; None lists every enabled server.
+        self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
         self.results = ResultFiles(
             logger, config.model.execution.max_output_bytes, protect=self.protect_value
         )
@@ -653,14 +756,17 @@ class Gateway:
                 CodeMode(
                     sandbox_provider=self.sandbox,
                     discovery_tools=[
-                        Search(),
+                        # One search answers with parameters and return shapes, bounded.
+                        Search(default_detail="detailed", default_limit=8),
                         GetSchemas(),
                         self.discovery.factory,
                         self.preflight.factory,
                     ],
+                    execute_description=EXECUTE_DESCRIPTION,
                     max_tool_calls=execution.max_tool_calls,
                     wall_clock_timeout_secs=execution.timeout_seconds,
-                )
+                ),
+                ClientHints(self),
             ],
         )
         code.provider_error_strategy = "raise"
@@ -673,10 +779,24 @@ class Gateway:
         )
         self.server.provider_error_strategy = "raise"
         self.server.mount(code)
-        self.server.tool(self.status, name="onetool_status")
-        self.server.tool(self.reload, name="onetool_reload")
-        self.server.tool(self.servers, name="onetool_servers")
-        self.server.tool(self.result_action, name="onetool_results")
+        admin: list[tuple[Callable[..., Any], str]] = [
+            (self.status, "onetool_status"),
+            (self.reload, "onetool_reload"),
+            (self.servers, "onetool_servers"),
+            (self.result_action, "onetool_results"),
+        ]
+        for function, name in admin:
+            self.server.tool(
+                function,
+                name=name,
+                meta=client_hints(config, name) or None,
+                annotations=mt.ToolAnnotations(read_only_hint=True) if name in READ_ONLY else None,
+            )
+
+    def server_of(self, tool: str) -> str | None:
+        """The configured server whose namespace prefixes this tool name, longest first."""
+        owners = [name for name in self.backends if tool.startswith(name + "_")]
+        return max(owners, key=len) if owners else None
 
     def note_failure(self, exc: BaseException, *, fallback: str = "unavailable") -> dict[str, str]:
         data = failure_details(exc, fallback=fallback)
@@ -760,6 +880,7 @@ class Gateway:
     @asynccontextmanager
     async def lifespan(self, server: FastMCP[Any]) -> AsyncIterator[None]:
         event(self.logger, "gateway_started")
+        await self.sandbox.open()
         try:
             yield
         finally:
@@ -768,6 +889,7 @@ class Gateway:
                 async with asyncio.timeout(5):
                     await self.close_backends()
             finally:
+                await self.sandbox.close()
                 self.results.close()
                 event(self.logger, "gateway_stopped")
 
@@ -802,44 +924,17 @@ class Gateway:
             }
         )
 
-    async def status(self, check: str | None = None) -> dict[str, Any]:
-        """Report runtime/config/availability and lazy cached sandbox import probes."""
-        imports = await self.sandbox.probe_imports(
-            [check]
-            if check
-            else [
-                "json",
-                "re",
-                "datetime",
-                "csv",
-                "collections",
-                "itertools",
-                "math",
-                "statistics",
-                "base64",
-                "hashlib",
-                "difflib",
-                "textwrap",
-                "html",
-                "urllib.parse",
-                "uuid",
-                "functools",
-                "operator",
-                "string",
-                "typing",
-                "dataclasses",
-                "decimal",
-                "random",
-                "time",
-                "zoneinfo",
-                "copy",
-                "heapq",
-                "bisect",
-                "enum",
-                "fractions",
-                "asyncio",
-            ]
-        )
+    async def status(
+        self,
+        check: Annotated[
+            str | None, Field(description="A module name to test importing in the sandbox")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Gateway and server state, last failure, sandbox limits and which modules import.
+
+        Connects to no server.
+        """
+        imports = await self.sandbox.probe_imports([check] if check else PROBED)
         return self.status_snapshot(imports)
 
     def status_snapshot(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
@@ -860,8 +955,9 @@ class Gateway:
             "warnings": warnings,
             "last_failure": self.last_failure,
             "sandbox": {
+                "session": self.sandbox.session_status(),
                 "imports": imports or dict(self.sandbox.import_cache),
-                "unsupported_syntax": ["generators/yield"],
+                "unsupported": sorted(UNSUPPORTED),
                 "limits": {**self.config.model.execution.model_dump(), "max_memory": 100_000_000},
             },
             "runtime": {
@@ -913,27 +1009,36 @@ class Gateway:
         return cast(dict[str, Any], self.protect_value(data))
 
     async def reload(self) -> dict[str, object]:
-        """Validate config and reset all upstream state. Execution/logging require restart."""
+        """Reread the config file, then reset every server and the Python session.
+
+        Changed execution, session, logging or client_hints settings need a process restart.
+        """
         return await self.operations.reload()
 
     async def result_action(
         self,
-        action: str,
+        action: Annotated[str, Field(json_schema_extra={"enum": list(ACTIONS)})],
         handle: str | None = None,
         *,
-        value: Any = None,
-        source: str | None = None,
+        value: Annotated[Any, Field(description="write, append: what to store")] = None,
+        source: Annotated[str | None, Field(description="write: a label for the result")] = None,
         offset: int = 0,
         limit: int = 100,
         tail: bool = False,
-        pattern: str | None = None,
-        context: int = 0,
+        pattern: Annotated[str | None, Field(description="grep: a regular expression")] = None,
+        context: Annotated[int, Field(description="grep: lines around each match")] = 0,
         case_sensitive: bool = False,
         timeout_seconds: float = 1,
-        expression: str | None = None,
-        select: str | None = None,
+        expression: Annotated[str | None, Field(description="query: a JMESPath expression")] = None,
+        select: Annotated[
+            str | None, Field(description='slice: "N:M" lines, "#N" section, or heading text')
+        ] = None,
     ) -> dict[str, Any]:
-        """Read/search/query or manage only this process's owned result handles."""
+        """Read, search or manage results stored by this gateway process, by handle.
+
+        A result over the inline cap arrives as a receipt with a handle; never rerun the call
+        that produced it.
+        """
         data = await self.results.action(
             action,
             handle,
@@ -952,8 +1057,15 @@ class Gateway:
 
         return self.results.fit(cast(dict[str, Any], self.protect_value(data)))
 
-    async def servers(self, action: str, name: str | None = None) -> dict[str, Any]:
-        """List/status configured servers or enable/disable/restart one for this session."""
+    async def servers(
+        self,
+        action: Annotated[str, Field(json_schema_extra={"enum": list(SERVER_ACTIONS)})],
+        name: Annotated[str | None, Field(description="Server name; not needed for list")] = None,
+    ) -> dict[str, Any]:
+        """List servers or show one's status; enable, disable or restart one for this session.
+
+        Disable and restart interrupt that server's running calls. The config file is not edited.
+        """
         return await self.operations.servers(action, name)
 
 

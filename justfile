@@ -17,14 +17,83 @@ lint:
     uv run ruff format --check src tests scripts
 
 typecheck:
-    uv run mypy src scripts/release.py
+    uv run mypy src scripts/release.py scripts/skill_reference.py
 
+# All tests, in parallel. Pass pytest arguments to pick files or tests.
 test *args:
-    uv run pytest {{ args }}
+    uv run pytest -n auto {{ args }}
+
+# Only the tests that start no gateway or MCP client: config, secrets, CLI and docs checks
+test-quick *args:
+    uv run pytest -m "not mcp" {{ args }}
+
+# Run the real-client tests on the 2025-11-25 handshake era as well as the default
+test-eras *args:
+    uv run pytest -n auto {{ args }}
+    ONETOOL_TEST_MODE=legacy uv run pytest -n auto {{ args }}
+
+# Install the built wheel outside the checkout and run the installed-artifact tests
+test-installed python="3.12":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just build
+    root="$(mktemp -d)/onetool installed proof"
+    mkdir -p "$root"
+    cp -R tests "$root/tests"
+    printf '[pytest]\nasyncio_mode = auto\nasyncio_default_fixture_loop_scope = function\n' > "$root/pytest.ini"
+    uv venv -q --python {{ quote(python) }} "$root/venv"
+    py="$root/venv/bin/python"
+    [[ -x "$py" ]] || py="$root/venv/Scripts/python.exe"
+    uv pip install -q --python "$py" dist/*.whl pytest pytest-asyncio
+    (cd "$root" && ONETOOL_INSTALLED_ROOT="$root/venv" "$py" -m pytest -q tests/installed)
+    if [[ "$(uname -s)" != MINGW* && "$(uname -s)" != MSYS* ]]; then
+        (cd "$root" && "$py" tests/installed/cleanup.py --python "$py" --fixture tests/fixtures/fixture_server.py)
+    fi
+
+# Run real Claude Code sessions with and without the ot skill and grade them (spends usage)
+skill-eval *args:
+    uv run python tests/skill_eval/run.py {{ args }}
+
+# Regenerate skills/ot/reference.md from the code; tests fail when it is stale
+skill-reference:
+    uv run python scripts/skill_reference.py
 
 build:
     uv build
     cp scripts/install.sh dist/install.sh
+
+# Build this platform's self-contained executable folder and archive it in dist/
+package:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    uv sync -q --locked --group dev --group package
+    uv run pyinstaller --noconfirm --clean --log-level WARN \
+        --distpath build/package --workpath build/pyinstaller packaging/onetool.spec
+    version="$(uv run python -c 'import onetool; print(onetool.__version__)')"
+    case "$(uname -s)" in
+        Darwin) os=macos ;;
+        Linux) os=linux ;;
+        MINGW*|MSYS*|CYGWIN*) os=windows ;;
+        *) echo "unsupported OS" >&2; exit 1 ;;
+    esac
+    case "$(uname -m)" in
+        arm64|aarch64) arch=$([[ $os == linux ]] && echo aarch64 || echo arm64) ;;
+        x86_64|AMD64) arch=x86_64 ;;
+        *) echo "unsupported architecture" >&2; exit 1 ;;
+    esac
+    name="onetool-$version-$os-$arch"
+    mkdir -p dist
+    cd build/package
+    if [[ $os == windows ]]; then
+        uv run python -m zipfile -c "../../dist/$name.zip" onetool
+    else
+        uv run python -m tarfile -c "../../dist/$name.tar.gz" onetool
+    fi
+    echo "dist/$name"
+
+# Run the packaged executable with no Python or uv on PATH, against the fixture servers
+test-package:
+    ONETOOL_PACKAGE="$PWD/build/package/onetool" uv run pytest -q tests/installed/test_executable.py
 
 # Create a new branch in a flat, fully bootstrapped WTP worktree
 worktree-new branch base="main":

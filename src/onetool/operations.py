@@ -22,6 +22,16 @@ if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
 
+# Every onetool_servers action.
+SERVER_ACTIONS = {
+    "list": "Every configured server with its state; connects to nothing",
+    "status": "One server's state, tool count and last sanitized error; connects to nothing",
+    "enable": "Connect a server now for this session and report its tool count",
+    "disable": "Remove a server from discovery for this session and close it",
+    "restart": "Reread one server's definition from disk and reconnect it",
+}
+
+
 class UnknownOutcome(ToolError):
     """A dispatched operation was interrupted; automatic replay is forbidden."""
 
@@ -72,11 +82,14 @@ class Operations:
                 )
             except ConfigError as exc:
                 raise ToolError(str(exc)) from None
-            if (
-                candidate.model.execution != gateway.config.model.execution
-                or candidate.model.logging != gateway.config.model.logging
+            fixed = ("execution", "session", "logging", "client_hints")
+            if any(
+                getattr(candidate.model, key) != getattr(gateway.config.model, key) for key in fixed
             ):
-                raise ToolError("execution or logging changes require a gateway process restart")
+                raise ToolError(
+                    "execution, session, logging or client_hints changes require a gateway "
+                    "process restart"
+                )
             try:
                 old_instructions = gateway.instructions()
                 await self.drain()
@@ -86,6 +99,7 @@ class Operations:
                 gateway.backends = gateway.build_backends(candidate)
                 gateway.server.instructions = gateway.instructions()
                 gateway.revision += 1
+                await gateway.sandbox.restart("the config was reloaded")
             finally:
                 self.accepting = True
             event(gateway.logger, "config_reloaded", outcome="success")
@@ -100,8 +114,8 @@ class Operations:
 
     async def servers(self, action: str, name: str | None) -> dict[str, Any]:
         gateway = self.gateway
-        if action not in {"list", "status", "enable", "disable", "restart"}:
-            raise ToolError("action must be list, status, enable, disable or restart")
+        if action not in SERVER_ACTIONS:
+            raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))
         if action == "list":
             return {"servers": gateway.status_snapshot()["servers"]}
         if name not in gateway.backends:
@@ -128,6 +142,8 @@ class Operations:
                     raise ToolError("Server absent from disk config; use reload to apply removals")
             if action == "disable":
                 backend.session_enabled = False
+            if action == "restart":
+                await gateway.sandbox.reset(f"server {name} was restarted")
             if action in {"disable", "restart"}:
                 backend.accepting = False
                 try:
@@ -153,7 +169,7 @@ class Operations:
                 ]
                 restart_required = [
                     key
-                    for key in ("execution", "logging")
+                    for key in ("execution", "session", "logging", "client_hints")
                     if getattr(candidate.model, key) != getattr(gateway.config.model, key)
                 ]
                 configs = {**gateway.config.model.servers, name: candidate.model.servers[name]}

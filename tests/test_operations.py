@@ -3,13 +3,12 @@
 import asyncio
 import hashlib
 import json
-import os
+import sys
 import time
 from pathlib import Path
 
-import pytest
 import yaml
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, gone, stdio
 
 
 async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
@@ -96,8 +95,9 @@ async def test_large_result_and_error_are_retained_once(tmp_path: Path) -> None:
             raw = path.read_bytes()
             assert len(raw) == receipt["size"]
             assert hashlib.sha256(raw).hexdigest() == receipt["sha256"]
-            assert path.stat().st_mode & 0o777 == 0o600
-            assert path.parent.stat().st_mode & 0o777 == 0o700
+            if sys.platform != "win32":  # Windows protects these by ACL, not mode bits.
+                assert path.stat().st_mode & 0o777 == 0o600
+                assert path.parent.stat().st_mode & 0o777 == 0o700
             assert len(result.content[0].text.encode()) < 1024
             saved = json.loads(raw)
             assert saved["is_error"] == error
@@ -115,7 +115,7 @@ async def test_execution_and_backend_deadlines_cancel_without_replay(tmp_path: P
             "execution": {"timeout_seconds": 0.6},
         },
     ) as (client, _, stderr):
-        await client.list_tools()
+        await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
         start = time.monotonic()
         failed = await execute(client, "while True:\n    pass", raise_on_error=False)
         assert failed.is_error and time.monotonic() - start < 2
@@ -126,7 +126,7 @@ async def test_execution_and_backend_deadlines_cancel_without_replay(tmp_path: P
         assert failed.is_error and time.monotonic() - start < 1.5
         assert "unknown" in str(failed.content).lower() and "replay" in str(failed.content).lower()
         assert failed.meta["onetool"]["category"] == "timeout"
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
     assert recorded.count("delay-start") == 1 and "delay-cancelled" in recorded
     assert "delay-complete" not in recorded
@@ -204,6 +204,8 @@ async def test_auth_storage_unavailable_does_not_break_healthy_server(tmp_path: 
         assert (
             await execute(client, 'return await call_tool("alpha_add", {"a":2,"b":3})')
         ).data == {"value": 5}
+        # Only code that names a server contacts it.
+        await execute(client, 'return await call_tool("auth_any", {})', raise_on_error=False)
         status = (await client.call_tool("onetool_status", {})).data
         assert status["servers"]["auth"]["state"] == "error"
         error = status["servers"]["auth"]["last_error"]
@@ -219,7 +221,7 @@ async def test_one_execution_deadline_covers_the_chain(tmp_path: Path) -> None:
             "execution": {"timeout_seconds": 1},
         },
     ) as (client, _, _):
-        await client.list_tools()
+        await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
         start = time.monotonic()
         result = await execute(
             client,
@@ -258,7 +260,7 @@ async def test_reload_drains_then_cancels_and_blocks_new_execution(tmp_path: Pat
         await asyncio.wait_for(reload, 7)
         interrupted = await asyncio.wait_for(call, 2)
         assert interrupted.is_error and "unknown" in str(interrupted.content).lower()
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
     assert recorded.count("delay-start") == 1 and recorded.count("delay-cancelled") == 1
 
@@ -290,7 +292,7 @@ async def test_client_cancellation_has_no_result_and_next_request_works(tmp_path
             raise AssertionError("client cancellation became a result")
         status = (await client.call_tool("onetool_status", {})).data
         assert status["last_failure"]["category"] == "cancelled"
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
     assert recorded.count("delay-cancelled") == 1 and "delay-complete" not in recorded
     assert "execution_cancelled" in stderr.read_text()
@@ -319,7 +321,9 @@ async def test_status_retains_redacted_error_text(tmp_path: Path) -> None:
 
 async def test_cancelled_admin_drain_reopens_execution(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    # Without a session, executions run side by side; with one they queue on it.
+    data = {"servers": {"alpha": stdio(events)}, "session": {"enabled": False}}
+    async with connected(tmp_path, data) as (client, _, _):
         work = asyncio.create_task(
             execute(
                 client,
@@ -346,7 +350,7 @@ async def test_cancelled_admin_drain_reopens_execution(tmp_path: Path) -> None:
                 pass
             else:
                 raise AssertionError("admin cancellation returned a result")
-            assert (await execute(client, "return 42")).content[0].text == "42"
+            assert (await execute(client, "return 42")).content[-1].text == "42"
         work.cancel()
         await asyncio.gather(work, return_exceptions=True)
 
@@ -364,8 +368,7 @@ async def test_session_controls_and_disk_restart(tmp_path: Path) -> None:
         disabled = await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
         assert disabled.data["state"] == "disabled" and not disabled.data["session_enabled"]
         assert config.read_text() == original
-        with pytest.raises(ProcessLookupError):
-            os.kill(first["pid"], 0)
+        assert gone(first["pid"])
         assert "alpha_add" not in str((await client.call_tool("search", {"query": "add"})).content)
         assert (await execute(client, "return await beta.counter()")).data["pid"] == beta["pid"]
         await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
@@ -448,5 +451,4 @@ async def test_concurrent_controls_leave_consistent_state_and_no_processes(tmp_p
         assert status["state"] == "disabled" and not status["session_enabled"]
         assert "alpha_" not in str((await client.call_tool("search", {"query": "add"})).content)
     for pid in {json.loads(line)["pid"] for line in events.read_text().splitlines()}:
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        assert gone(pid)

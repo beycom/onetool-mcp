@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,6 +15,9 @@ from fastmcp.client.transports import StdioTransport
 from mcp import types as mt
 
 FIXTURE = Path(__file__).parent / "fixtures/fixture_server.py"
+# One place picks the MCP protocol era for every real-client test:
+# "auto" negotiates 2026-07-28 against OneTool, "legacy" pins the 2025-11-25 handshake.
+MODE: Any = os.environ.get("ONETOOL_TEST_MODE", "auto")
 
 
 def stdio(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
@@ -38,10 +42,26 @@ async def connected(
         log_file=stderr,
     )
     try:
-        async with Client(transport, timeout=20) as client:
+        async with Client(transport, timeout=20, mode=MODE) as client:
             yield client, config, stderr
     finally:
         await transport.close()
+
+
+def gone(pid: int) -> bool:
+    """True when no process has this PID. Never signals on Windows, where kill terminates."""
+    if sys.platform == "win32":
+        import subprocess
+
+        listed = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True
+        )
+        return str(pid) not in listed.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
 
 
 async def execute(client: Client[Any], code: str, **kwargs: Any) -> Any:
@@ -103,8 +123,8 @@ async def test_native_contract_chain_projection_and_callbacks(tmp_path: Path) ->
         )
         assert result.data == {"values": [4, 6]}
         await execute(client, "saved = 123\nreturn saved")
-        failure = await execute(client, "return saved", raise_on_error=False)
-        assert failure.is_error and "saved" in str(failure.content)
+        persisted = await execute(client, 'return {"saved": saved}')  # Session is on by default.
+        assert persisted.data == {"saved": 123}
         failure = await execute(
             client, 'return await call_tool("alpha_fail", {})', raise_on_error=False
         )
@@ -224,8 +244,9 @@ async def test_execute_memo_lists_each_backend_once_and_expires(tmp_path: Path) 
     beta = stdio(events)
     beta["args"] += ["--catalog-delay", "0.05"]
     async with connected(tmp_path, {"servers": {"alpha": stdio(), "beta": beta}}) as (client, _, _):
+        # The never-taken branch names beta, so this execution's catalog includes it.
         code = (
-            "values = []\nfor x in [1,2,3]:\n"
+            "if False:\n    await beta.counter()\nvalues = []\nfor x in [1,2,3]:\n"
             '    item = await call_tool("alpha_counter", {})\n'
             '    values.append(item["count"])\nreturn {"values":values}'
         )
@@ -255,3 +276,99 @@ async def test_native_call_rejects_namespaced_collision(tmp_path: Path) -> None:
         assert result.is_error
         text = str(result.content)
         assert "collision" in text.lower() and "alpha/beta_add" in text and "alpha_beta/add" in text
+
+
+async def test_upstream_notifications_reach_the_client_on_every_request(tmp_path: Path) -> None:
+    """Upstream logs and tools/list_changed are forwarded on every request, on both eras.
+
+    With FastMCP's per-connection client, a 2026-07-28 front connection got a new upstream
+    session per request and lost these after the first; one persistent session keeps them.
+    """
+    from fastmcp.client.messages import MessageHandler
+
+    seen = {"log": 0, "changed": 0}
+
+    class Handler(MessageHandler):
+        async def on_tool_list_changed(self, message: mt.ToolListChangedNotification) -> None:
+            seen["changed"] += 1
+
+    async def on_log(message: Any) -> None:
+        seen["log"] += 1
+
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    transport = StdioTransport(
+        sys.executable,
+        ["-m", "onetool", "serve", "--config", str(config)],
+        log_file=tmp_path / "stderr.log",
+    )
+    try:
+        async with Client(
+            transport, timeout=20, mode=MODE, message_handler=Handler(), log_handler=on_log
+        ) as client:
+            for request in range(1, 3):
+                await client.call_tool("alpha_notify", {})
+                await asyncio.sleep(0.5)
+                assert seen == {"log": request, "changed": request}
+    finally:
+        await transport.close()
+
+
+async def test_http_upstream_keeps_one_session_across_requests(tmp_path: Path) -> None:
+    """One upstream handshake per backend, on either protocol era (FastMCP stand-in)."""
+    import socket
+    import subprocess
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    events = tmp_path / "remote.jsonl"
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(FIXTURE),
+        "--transport",
+        "http",
+        "--port",
+        str(port),
+        "--events",
+        str(events),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(100):
+            try:
+                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
+                writer.close()
+                await writer.wait_closed()
+                break
+            except (OSError, TimeoutError):
+                await asyncio.sleep(0.05)
+        servers = {"remote": {"transport": "http", "url": f"http://127.0.0.1:{port}/mcp"}}
+        async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+            for _ in range(4):
+                await execute(client, "return await remote.add(a=1, b=1)")
+        handshakes = [line for line in events.read_text().splitlines() if "handshake" in line]
+        assert len(handshakes) == 1
+    finally:
+        process.terminate()
+        await asyncio.wait_for(process.wait(), 5)
+
+
+async def test_execute_lists_only_the_servers_its_code_names(tmp_path: Path) -> None:
+    alpha_events, beta_events = tmp_path / "alpha.jsonl", tmp_path / "beta.jsonl"
+    servers = {"alpha": stdio(alpha_events), "beta": stdio(beta_events)}
+    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+        await execute(client, "a = await alpha.add(a=1, b=2)\nreturn await beta.add(a=1, b=2)")
+
+        def listings(path: Path) -> int:
+            return sum("list-tools" in line for line in path.read_text().splitlines())
+
+        beta_before = listings(beta_events)
+        for _ in range(3):
+            assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}
+        assert listings(beta_events) == beta_before, "alpha-only code must not list beta"
+        alpha_before = listings(alpha_events)
+        computed = 'name = "beta" + "_add"\nreturn await call_tool(name, {"a": 1, "b": 2})'
+        assert (await execute(client, computed)).data == {"value": 3}
+        assert listings(alpha_events) > alpha_before, "a computed name lists every server"

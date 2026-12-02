@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import difflib
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.tools import Tool
+from pydantic import Field
 
 from onetool.sandbox import dot_callable
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
+
+
+def compact(value: Any) -> Any:
+    """Drop nulls and empty containers, so help costs the reader no tokens for nothing."""
+    if isinstance(value, dict):
+        cleaned = {key: compact(item) for key, item in value.items()}
+        return {key: item for key, item in cleaned.items() if item not in (None, [], {}, "")}
+    if isinstance(value, list):
+        return [compact(item) for item in value]
+    return value
 
 
 class Discovery:
@@ -23,10 +34,17 @@ class Discovery:
 
     async def help(
         self,
-        query: str | None = None,
+        query: Annotated[
+            str | None,
+            Field(description="Empty for the overview; a server name, a tool name, or words"),
+        ] = None,
         detail: Literal["names", "default", "signatures", "full"] = "default",
     ) -> dict[str, Any]:
-        """Overview, exact tool/server detail, or grouped discovery matches; never dispatch."""
+        """Show servers, state and rules; or one server's tools; or one tool with what it returns.
+
+        Other words list matching servers and tools. Use detail="signatures" for compact call
+        forms with return shapes. Never calls a tool or connects a server.
+        """
         gateway = self.gateway
         for backend in gateway.backends.values():
             if backend.enabled and backend.state == "ready":
@@ -46,6 +64,12 @@ class Discovery:
             data = {
                 "servers": servers,
                 "usage": ("await server.tool(**kwargs) or await call_tool(exact_name, arguments)"),
+                "rules": [
+                    "return selects the answer; print is for diagnostics, captured and bounded",
+                    "help(tool) shows what Python receives from each tool",
+                    "Python here is the Monty subset; onetool_status lists what is unsupported",
+                    "never replay a call whose outcome is unknown",
+                ],
                 "admin": ["onetool_status", "onetool_servers", "onetool_reload", "onetool_results"],
                 "hint": "Enable a lazy server for discovery; inspect get_schema before calling.",
             }
@@ -104,6 +128,12 @@ class Discovery:
                     for tool in sorted(tool_matches, key=lambda t: t.name)
                 ],
             }
+        data = compact(data)
+        if not data:
+            data = {
+                "message": "Nothing matches. Call help with no query to see the servers, "
+                "or search to find tools by task."
+            }
         return gateway.results.fit(data)
 
     @staticmethod
@@ -119,9 +149,11 @@ class Discovery:
         member = tool.name[len(server) + 1 :]
         properties = tool.parameters.get("properties", {})
         required = set(tool.parameters.get("required", []))
-        params = [
-            name if name in required else name + "=" + repr(schema.get("default", None))
+        # Required parameters first, so the signature is valid Python; call with keywords.
+        params = [name for name in properties if name in required] + [
+            name + "=" + repr(schema.get("default", None))
             for name, schema in properties.items()
+            if name not in required
         ]
         dotted = dot_callable(server, member)
         signature = (
@@ -129,14 +161,41 @@ class Discovery:
             if dotted
             else f"call_tool({tool.name!r}, arguments)"
         )
+        returns = self.return_shape(tool)
         data: dict[str, Any] = {
             "name": tool.name,
             "signature": signature,
+            "returns": returns,
             "description": tool.description,
         }
         if detail == "signatures":
-            return {"signature": signature + "  # " + (tool.description or "").split("\n")[0]}
+            line = (tool.description or "").split("\n")[0]
+            shape = returns.partition(": ")[2] if returns.startswith("dict: {") else returns[:4]
+            return {"signature": f"{signature} -> {shape.rstrip(':')}  # {line}"}
         if detail == "full":
             data["parameters"] = tool.parameters
+            if tool.output_schema:
+                data["output_schema"] = tool.output_schema
             data["call_tool"] = f'await call_tool("{tool.name}", arguments)'
         return data
+
+    @staticmethod
+    def return_shape(tool: Tool) -> str:
+        """What Python receives: structured content with an output schema, otherwise text."""
+        schema = tool.output_schema
+        if not schema:
+            return "str: the tool's text output; parse JSON yourself if it is JSON"
+
+        def kind(item: dict[str, Any]) -> str:
+            value = item.get("type")
+            if value == "array":
+                return kind(item.get("items") or {}) + "[]"
+            return "|".join(value) if isinstance(value, list) else str(value or "any")
+
+        properties = schema.get("properties") or {}
+        if schema.get("x-fastmcp-wrap-result"):
+            return f'dict: {{"result": {kind(properties.get("result", {}))}}}'
+        if properties:
+            keys = ", ".join(f"{key}: {kind(value)}" for key, value in properties.items())
+            return f"dict: {{{keys}}}"
+        return "dict: structured content with keys the schema does not declare"

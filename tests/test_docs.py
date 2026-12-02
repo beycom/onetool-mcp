@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
-from test_gateway import connected, execute, stdio
+from test_gateway import MODE, connected, execute, stdio
 
 from onetool.config import load_config
 
@@ -24,10 +24,7 @@ def documents() -> list[Path]:
         *sorted((ROOT / "docs").glob("*.md")),
         *sorted((ROOT / "dev-guides").rglob("*.md")),
     ]
-    skill = ROOT / "planning/skills/ot-ref/SKILL.md"
-    if skill.is_file():
-        paths.append(skill)
-    return paths
+    return [*paths, ROOT / "skills/ot/SKILL.md"]
 
 
 async def test_python_and_native_request_examples(tmp_path: Path) -> None:
@@ -46,7 +43,7 @@ async def test_python_and_native_request_examples(tmp_path: Path) -> None:
                     result = await client.call_tool(request["tool"], request["arguments"])
                 assert not result.is_error, (path, result)
                 count += 1
-    assert count >= 5  # Packaged source excludes the private skill's extra example.
+    assert count >= 10
 
 
 def test_yaml_examples_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -85,7 +82,7 @@ async def test_documented_fixture_config_runs(name: str) -> None:
         sys.executable, ["-m", "onetool", "serve", "--config", str(config)], env=env
     )
     try:
-        async with Client(transport) as client:
+        async with Client(transport, mode=MODE) as client:
             assert (
                 await execute(client, 'return await call_tool("alpha_add", {"a":2,"b":3})')
             ).data == {"value": 5}

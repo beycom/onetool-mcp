@@ -2,6 +2,8 @@
 
 Ingress is stdio. Upstreams use stdio or Streamable HTTP. OneTool does not provide a remote ingress listener or a multi-user service.
 
+Install OneTool as described in the [README](../README.md#install-the-candidate): the self-contained executable needs no Python, while the wheel route uses uv. Point your MCP client at `onetool serve --config PATH`.
+
 Copy a server's documented command/args or URL/headers into a named YAML entry. The keys follow common `mcpServers` conventions; OneTool validates them before handing them to FastMCP's canonical config conversion. See the [configuration reference](config.md).
 
 Connections are lazy. Discovery or an authenticated tool operation can connect; status and config validation do not. An unavailable server does not disable healthy servers. When tools are missing from search, inspect `onetool_status`.
@@ -32,19 +34,10 @@ Upstream KeyringStore has a 2,560-byte value limit on Windows. Oversized token r
 
 Use per-server descriptions and instructions to explain intended use. Tool descriptions, hidden defaults and tag filters use native FastMCP transforms, before namespace collision checks. Curation is descriptive and does not grant authorization. Call `help(query="alpha", detail="full")` for connected native instructions followed by configured guidance, tools, resources and prompts. Lazy and disabled servers remain visible; help suggests `onetool_servers(action="enable", name="alpha")` rather than connecting them implicitly.
 
-## Older OneTool packs
+## Client hints
 
-The last published release before V4 is `onetool-mcp==2.2.2`. Its executable is `onetool`. Run it as an ordinary upstream:
+OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded instead of deferred behind tool search; together they cost about 1,400 tokens. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` equals `execution.max_output_bytes`, capped at 500,000, so a result OneTool has already bounded stays inline instead of being written to a file by the client. `search`, `get_schema`, `help`, `check` and `onetool_status` carry `readOnlyHint`. Upstream tools keep their own metadata. Set `client_hints: false` to omit the hints; a client's own server-level `alwaysLoad` setting still wins.
 
-```yaml
-version: 4
-servers:
-  v3:
-    transport: stdio
-    command: uvx
-    args: [--from, onetool-mcp==2.2.2, onetool, --config, /absolute/path/to/v3.yaml]
-```
+## Image and binary output
 
-That upstream owns its old config and pack API. V4 owns neither. Native discovery returns `v3_run`; inspect its schema before calling. The bridge proof uses a separate temporary V3 config with `version: 2` and `tools_dir: []`, then calls its timer pack through CodeMode. Backend clients explicitly negotiate with `mode="auto"`; no protocol setting is needed in YAML.
-
-Use a direct client connection for servers whose value is image/binary output, or when a client needs callback behavior beyond the locally tested progress forwarding. See [FastMCP proxy behavior](https://gofastmcp.com/docs/servers/providers/proxy).
+OneTool lists only its own tools, so clients such as Claude Code and Codex reach upstream tools only through `execute`. Inside `execute` an image or binary result becomes a base64 string, and on 2026-07-28 connections an upstream tool that asks the user a question (elicitation) or asks the client's model (sampling) cannot do so, because that protocol asks by ending the tool call and a running Python program cannot do that without replaying. Connect a server that depends on images, elicitation or sampling directly to the client instead. See [FastMCP proxy behavior](https://gofastmcp.com/docs/servers/providers/proxy).

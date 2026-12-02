@@ -42,24 +42,29 @@ class EventFormatter(logging.Formatter):
         self.redact = redact
 
     def format(self, record: logging.LogRecord) -> str:
+        # Redact each value before serialization; redacting the serialized line could
+        # remove JSON syntax and break every record that follows.
+        def clean(value: Any) -> Any:
+            return self.redact(value) if isinstance(value, str) else value
+
         event: dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "severity": record.levelname,
-            "event": self.redact(record.getMessage()),
-            "request_id": getattr(record, "request_id", "-"),
-            "server": getattr(record, "server", "-"),
-            "tool": getattr(record, "tool", "-"),
+            "event": clean(record.getMessage()),
+            "request_id": clean(getattr(record, "request_id", "-")),
+            "server": clean(getattr(record, "server", "-")),
+            "tool": clean(getattr(record, "tool", "-")),
             "duration": getattr(record, "duration", None),
-            "outcome": getattr(record, "outcome", "-"),
-            "error_category": getattr(record, "error_category", None),
+            "outcome": clean(getattr(record, "outcome", "-")),
+            "error_category": clean(getattr(record, "error_category", None)),
         }
-        text = self.redact(json.dumps(event, ensure_ascii=False))
+        text = json.dumps(event, ensure_ascii=False, default=str)
         if len(text.encode()) > 8192:
             # Retain valid JSON even for a pathological external log record.
             event["event"] = "message_too_large"
             for key in ("request_id", "server", "tool", "outcome", "error_category"):
-                event[key] = self.redact(str(event[key]))[:128]
-            text = json.dumps(event, ensure_ascii=True)
+                event[key] = str(event[key])[:128]
+            text = json.dumps(event, ensure_ascii=True, default=str)
         return text
 
 
@@ -107,28 +112,33 @@ def event(logger: logging.Logger, name: str, *, level: int = logging.INFO, **fie
     logger.log(level, name, extra=fields)
 
 
+# Failure categories and what to do next; recovery instructions never imply replay.
+NEXT_ACTIONS = {
+    "unavailable": "Check executable/endpoint availability, then enable the server.",
+    "authentication": "Check the configured credentials and secure keyring; enable when ready.",
+    "timeout": (
+        "Check target state for dispatched calls; review timeout limits before a new operation."
+    ),
+    "cancelled": "Inspect target state for dispatched calls. Do not replay.",
+    "outcome_unknown": "Verify target state before another operation. Do not replay.",
+    "sandbox_limit": "Reduce work or review execution limits before a new operation.",
+    "config": "Validate config and exact tool/schema names before a new operation.",
+}
+
+
 def failure_details(exc: BaseException, *, fallback: str = "unavailable") -> dict[str, str]:
     """Classify typed causes only; recovery instructions never imply replay."""
     import asyncio
 
     from onetool.config import ConfigError
 
-    categories = {
-        "unavailable",
-        "authentication",
-        "timeout",
-        "cancelled",
-        "outcome_unknown",
-        "sandbox_limit",
-        "config",
-    }
     category = fallback
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         declared = getattr(current, "category", None)
-        if declared in categories:
+        if declared in NEXT_ACTIONS:
             category = declared
             break
         if isinstance(current, asyncio.CancelledError):
@@ -140,15 +150,4 @@ def failure_details(exc: BaseException, *, fallback: str = "unavailable") -> dic
         elif isinstance(current, ConfigError):
             category = "config"
         current = current.__cause__ or current.__context__
-    actions = {
-        "unavailable": "Check executable/endpoint availability, then enable the server.",
-        "authentication": "Check the configured credentials and secure keyring; enable when ready.",
-        "timeout": (
-            "Check target state for dispatched calls; review timeout limits before a new operation."
-        ),
-        "cancelled": "Inspect target state for dispatched calls. Do not replay.",
-        "outcome_unknown": "Verify target state before another operation. Do not replay.",
-        "sandbox_limit": "Reduce work or review execution limits before a new operation.",
-        "config": "Validate config and exact tool/schema names before a new operation.",
-    }
-    return {"category": category, "next_action": actions[category]}
+    return {"category": category, "next_action": NEXT_ACTIONS[category]}

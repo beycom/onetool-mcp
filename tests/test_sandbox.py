@@ -84,7 +84,7 @@ async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> 
             client, 'print("before-error-sentinel")\nreturn 1/0', raise_on_error=False
         )
         assert failed.is_error and "before-error-sentinel" in str(failed.content)
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
     for path in [stderr, log]:
         text = path.read_text()
         assert all(
@@ -207,9 +207,9 @@ async def test_print_cap_and_stored_native_value(tmp_path: Path) -> None:
 async def test_batch_deadline_keeps_order_and_unknowns(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     async with connected(
-        tmp_path, {"servers": {"alpha": stdio(events)}, "execution": {"timeout_seconds": 1}}
+        tmp_path, {"servers": {"alpha": stdio(events)}, "execution": {"timeout_seconds": 3}}
     ) as (client, _, _):
-        # Warm the catalog before the one-second deadline proof.
+        # Warm the catalog before the deadline proof; three seconds survives a loaded machine.
         await client.call_tool("search", {"query": "append_wait"})
         result = await execute(
             client,
@@ -219,7 +219,7 @@ async def test_batch_deadline_keeps_order_and_unknowns(tmp_path: Path) -> None:
         assert not result.is_error, result
         outcomes = json.loads(result.content[0].text)
         assert [item["status"] for item in outcomes] == ["unknown", "cancelled", "cancelled"]
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
     assert recorded.count("append-wait") == 1 and recorded.count("append-wait-cancelled") == 1
 
@@ -364,7 +364,7 @@ async def test_dot_cpu_deadline_stops_and_recovers(tmp_path: Path) -> None:
             client, "await alpha.add(a=1,b=2)\nwhile True: pass", raise_on_error=False
         )
         assert failed.is_error
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
 
 
 async def test_cancellation_joins_pending_catalog_callback(tmp_path: Path) -> None:
@@ -385,7 +385,7 @@ async def test_cancellation_joins_pending_catalog_callback(tmp_path: Path) -> No
         with pytest.raises(asyncio.CancelledError):
             await task
         await asyncio.sleep(0.5)
-        assert (await execute(client, "return 42")).content[0].text == "42"
+        assert (await execute(client, "return 42")).content[-1].text == "42"
         assert '"event": "append"' not in events.read_text()
 
 

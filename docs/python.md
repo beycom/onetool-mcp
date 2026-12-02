@@ -4,7 +4,7 @@ OneTool exposes FastMCP's native `search`, `get_schema` and `execute`, plus OneT
 
 ## Find and inspect tools
 
-Start with `help()` for the server overview. An exact tool name shows its signature and description; an exact server shows state, instructions and observed tools. Other queries return grouped server/tool matches, with close spellings for discovery only. Detail levels are `names`, `default`, `signatures` and `full`. Help never calls a business tool or connects a lazy/disabled server. Enable a lazy server explicitly or use search to discover it.
+One `search` call returns matching tools with their parameters and return shapes, at most eight by default (`detail` and `limit` change that), so a search followed by one `execute` is the usual path. `help()` gives the server overview, with empty fields left out. An exact tool name shows its signature, description and what Python receives; an exact server shows state, instructions and observed tools. Other queries return grouped server/tool matches, with close spellings for discovery only. Detail levels are `names`, `default`, `signatures` and `full`. Help never calls a business tool or connects a lazy/disabled server. Enable a lazy server explicitly or use search to discover it.
 
 The following MCP requests use the repository fixtures:
 
@@ -31,11 +31,26 @@ for number in [1, 2, 3]:
 return {"values": values}
 ```
 
-The result is `{"values": [12, 13]}`. Surrounding python/py/plain Markdown fences and common indentation are accepted. Source line numbers retain the submitted layout. Empty code is an error. Unknown names/parameters suggest exact spellings without dispatching those suggestions. Intermediate tool results remain inside the sandbox. Python variables are fresh on the next execution. A stateful upstream connection can persist across executions until shutdown, restart, reload or connection loss.
+The result is `{"values": [12, 13]}`. Surrounding python/py/plain Markdown fences and common indentation are accepted. Source line numbers retain the submitted layout. Empty code is an error. Unknown names/parameters suggest exact spellings without dispatching those suggestions. Intermediate tool results remain inside the sandbox. Names you define persist into the next execution; see [the Python session](#the-python-session). A stateful upstream connection can persist across executions until shutdown, restart, reload or connection loss.
 
 ## Supported behavior
 
-Loops, conditionals, lists, dictionaries, ordinary expressions and tool chaining are tested. Monty is a sandbox, not unrestricted CPython. Generators/yield are unsupported. A final expression returns its value; an expression inside a branch is not a final top-level expression. Explicit `None` and a block without a selected value both produce native empty output. A subprocess import fails. Some standard-library functions have virtual implementations, so do not assume every import fails or provides host filesystem access. Read the [upstream CodeMode documentation](https://gofastmcp.com/docs/servers/transforms/code-mode) for its evolving subset.
+`return` selects the answer. `print` is for diagnostics only: it is captured, bounded and shown ahead of the answer. A final expression returns its value; an expression inside a branch is not a final top-level expression. Explicit `None` and a block without a selected value both produce native empty output.
+
+Python here is Monty, a separate interpreter for a subset of Python, not CPython. Functions, closures, lambdas, comprehensions, classes and inheritance between your own classes, dunder methods, `@dataclass`, `try`/`except`, `with`, `match`, f-strings, top-level `await` and `asyncio.gather` work. These do not, measured with pydantic-monty 1.7.0 and listed by `onetool_status` under `sandbox.unsupported`:
+
+| Unsupported | Use instead |
+| --- | --- |
+| subclassing built-in types, including `class MyError(Exception)` | Raise a built-in such as `ValueError("message")` |
+| super() | Call the base method directly: `Base.method(self, ...)` |
+| method decorators: `@property`, `@staticmethod`, `@classmethod` | A plain method or a module-level function |
+| yield | Build and return a list |
+| del | `dict.pop()`, `list.pop()` or rebuild the value |
+| dir | Explicit attribute names |
+| collections.OrderedDict | A plain `dict`, which keeps insertion order |
+| files, environment variables, network, subprocesses | Call an upstream tool that owns that access |
+
+Errors for these name the alternative. Third-party packages are never available. Read the [upstream CodeMode documentation](https://gofastmcp.com/docs/servers/transforms/code-mode) for its evolving subset.
 
 Native projection follows the upstream tool's schema. A dictionary with an output schema stays a dictionary. A schema-backed string or number can arrive in a `result` dictionary. Plain text without an output schema remains a string, including `007`:
 
@@ -44,9 +59,25 @@ value = await call_tool("alpha_echo", {"value": "007"})
 return {"literal": value}
 ```
 
-Tool failures interrupt the chain and remain errors. Image content currently becomes a string representation with base64 inside Python. Connect image-heavy tools directly to the client. OneTool adds no image adapter. Resources and prompts use native MCP methods rather than Python tool aliases.
+Tool failures interrupt the chain and remain errors. Image content becomes a string with base64 inside Python, and returning it gives the client text, not an image. OneTool lists only its own tools, so a client such as Claude Code or Codex cannot call an upstream tool except through `execute`. Connect a server whose value is screenshots or other images directly to the client. OneTool adds no image adapter. Resources and prompts use native MCP methods rather than Python tool aliases.
 
 Two concurrent executions have separate progress callbacks in the fixture proof. Sampling, elicitation and roots use upstream proxy handling; those callback families are not claimed tested inside Python here.
+
+## The Python session
+
+One Python session lasts for the gateway process, so variables, functions and imports defined in one `execute` are there in the next:
+
+```python
+totals = {"seen": 0}
+return totals
+```
+
+```python
+totals["seen"] += 1
+return totals
+```
+
+Concurrent executions queue on the session and share its names. The session is discarded, and the next execution starts with a line saying why, after a time or memory limit, a cancelled or timed-out execution, an idle period longer than `session.idle_timeout_seconds`, `onetool_reload`, or a restart of any server. Pass `"reset": true` to `execute` to discard it on purpose. `onetool_status` shows whether a session exists and its age, never its values. Set `session.enabled: false` for a fresh namespace on every execution; see [configuration](config.md#python-session).
 
 ## Deadlines and uncertain outcomes
 
@@ -106,7 +137,7 @@ Slice accepts `select="1:10"` (one-based inclusive lines), `"#2"` (Markdown sect
 
 ## Measured imports
 
-`onetool_status(check="json")` probes one module; ordinary status lazily probes the standard set and caches results for this process. Working in Monty 1.6.0: json, re, datetime, csv, collections, itertools, math, base64, hashlib, functools, typing, dataclasses, decimal, random, time, copy, bisect and asyncio. Missing: statistics, difflib, textwrap, html, urllib.parse, uuid, operator, string, zoneinfo, heapq, enum and fractions. Ask status on your installed version rather than assuming CPython's modules are available.
+`onetool_status(check="json")` probes one module; ordinary status lazily probes the standard set and caches results for this process. Working in Monty 1.7.0: json, re, datetime, csv, collections, itertools, math, statistics, base64, hashlib, functools, typing, dataclasses, decimal, random, time, copy, bisect, unicodedata and asyncio. Missing: difflib, textwrap, html, urllib.parse, uuid, operator, string, zoneinfo, heapq, enum, fractions, io and every third-party package. Ask status on your installed version rather than assuming CPython's modules are available.
 
 ## Preflight validation
 

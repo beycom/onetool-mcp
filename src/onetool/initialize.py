@@ -23,19 +23,6 @@ servers: {}
 #   remote:
 #     transport: http
 #     url: http://127.0.0.1:8765/mcp
-
-# --- V3 bridge example ---
-# version: 4
-# servers:
-#   v3:
-#     transport: stdio
-#     command: uvx
-#     args:
-#       - --from
-#       - "onetool-mcp==<pinned-v3-version>"
-#       - onetool
-#       - --config
-#       - /absolute/path/to/v3.yaml
 """
 
 

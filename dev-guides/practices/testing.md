@@ -4,12 +4,23 @@ Install locked dependencies, then use the project recipes:
 
 ```sh
 just install-locked
-just test
-just lint
-just check
+just test-quick                      # about 6 s: no gateway or MCP client
+just test tests/test_session.py      # one file, in parallel
+just test                            # everything, in parallel, about 30 s
+just check                           # lint, types and every test
 ```
 
-`just check` runs ruff/format, strict mypy and the tests. During a batch, run the focused files first, then one full check. Rerun a full gate after a failure or relevant change. Keep inputs fixed while it runs.
+`just test` runs pytest with xdist (`-n auto`); pass any pytest selection after it. Async tests start a real gateway and MCP client, and `tests/conftest.py` marks them `mcp`; `just test-quick` runs only the rest. During a batch, run the focused files first, then one full check. Rerun a full gate after a failure or relevant change. Keep inputs fixed while it runs: tests start `python -m onetool` from the source tree, so an edit during a run changes later tests.
+
+The public skill lives in `skills/ot`. `SKILL.md` is hand-written; its Python and JSON examples run against alpha/beta in `tests/test_docs.py`. `reference.md` is generated from the code by `just skill-reference` (tools and arguments, the Python subset, result and server actions, failure categories, limits), and `tests/test_skill.py` fails when it is stale. The tables it reads are single-source constants: `UNSUPPORTED`, `MODULES` and `PROBED` in `src/onetool/sandbox.py`, `ACTIONS` in `results.py`, `SERVER_ACTIONS` in `operations.py` and `NEXT_ACTIONS` in `diagnostics.py`.
+
+`just skill-eval` checks that the skill steers an agent well. It runs real Claude Code sessions, with and without the skill, against a gateway in front of the fixture servers in `tests/skill_eval`, and grades each trace: correct answer, number of OneTool calls, failed executes, size of the largest tool result, and whether local work stayed local. It needs a logged-in `claude` CLI and spends model usage, so it is not part of `just check`; run it after changing the skill, OneTool's tool descriptions or its error messages. Results go to `build/skill-eval/latest` in the layout the skill-creator review page reads. Runs vary, so read the traces before trusting a one-check difference.
+
+The executable is never built by these recipes. `just package` and `just test-package` build and test it, and the release workflow runs them; run them locally only when changing packaging or before a release.
+
+Every real-client test takes its MCP protocol era from `ONETOOL_TEST_MODE` (`MODE` in `tests/test_gateway.py`): `auto`, the default, negotiates 2026-07-28; `legacy` pins the 2025-11-25 handshake. `just test-eras` runs both. Behaviour that differs by era is asserted, or marked as a strict expected failure that names the upstream defect.
+
+CI runs `just check` and `just test-installed` on Blacksmith runners for Linux x64, Linux ARM, Windows x64 and macOS Apple Silicon, plus one Linux run on the legacy era. Tests never signal a process to probe it (`os.kill` terminates on Windows); use `gone(pid)` from `tests/test_gateway.py`. Mode-bit assertions are POSIX-only.
 
 `tests/fixtures/fixture_server.py` is the same module used in the private POCs. It serves stdio or loopback HTTP. Tools cover typed/text/image/error results, state, progress, delay/cancellation events, catalog changes, oversized output and a side effect followed by connection loss. Tests observe PIDs and append events.
 
@@ -21,6 +32,6 @@ For no-connect status proof, send the raw typed tools/call with public Client.se
 
 Documentation Python/JSON examples run against alpha/beta. Config examples are parsed with explicit fixture environment values. Local links are checked without contacting public servers.
 
-Run installed tests in a copied directory outside the checkout, using a fresh environment containing the built wheel. Use paths with spaces. Assert that `onetool.__file__` comes from that environment's site-packages. Run Python 3.12 once to cover the declared floor. Repeat the uv installer proof with no Python on PATH.
+`just test-installed` builds the wheel, installs it into a fresh Python 3.12 environment in a temporary path with spaces, copies the tests there and runs `tests/installed`. The tests assert that `onetool.__file__` comes from that environment's site-packages. On macOS and Linux it then runs the cleanup probe, which checks EOF, SIGINT during blocked work, result-directory removal, owned PIDs and an unrelated process. Repeat the uv installer proof with no Python on PATH by hand.
 
-The installed cleanup probe checks EOF, SIGINT during blocked work, result-directory removal, owned PIDs and an unrelated process. Publication, main merge, real browser OAuth and the owner's week of daily use are separate owner actions.
+Publication, main merge and a real browser OAuth login are separate owner actions.

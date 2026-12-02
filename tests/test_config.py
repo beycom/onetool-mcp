@@ -245,10 +245,11 @@ def test_executable_symlink_is_preserved(tmp_path: Path) -> None:
     assert config.model.servers["fixture"].command == str(link)
 
 
-def test_short_literal_values_are_not_masks_but_substitutions_are(
+def test_only_values_of_eight_or_more_characters_are_masks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SHORT", "2")
+    monkeypatch.setenv("LONG", "long-environment-secret")
     config = load_config(
         write(
             tmp_path,
@@ -258,7 +259,13 @@ def test_short_literal_values_are_not_masks_but_substitutions_are(
                     "fixture": {
                         "transport": "stdio",
                         "command": "python",
-                        "env": {"DEBUG": "1", "LEVEL": "info", "SHORT": "${SHORT}"},
+                        "env": {
+                            "DEBUG": "1",
+                            "LEVEL": "info",
+                            "SHORT": "${SHORT}",
+                            "LONG": "${LONG}",
+                            "DEFAULTED": "${UNSET_ONETOOL_VALUE:-default-not-a-secret}",
+                        },
                     },
                     "remote": {
                         "transport": "http",
@@ -269,7 +276,12 @@ def test_short_literal_values_are_not_masks_but_substitutions_are(
             },
         )
     )
-    assert set(config.secret_values) == {"2", "long-literal-secret"}
+    # A short mask would be removed from every log line and error, so it is never one.
+    assert set(config.secret_values) == {
+        "long-environment-secret",
+        "long-literal-secret",
+        "default-not-a-secret",
+    }
 
 
 @pytest.mark.parametrize("value", [0, 1001, True, "50"])

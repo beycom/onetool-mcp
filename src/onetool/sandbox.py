@@ -12,12 +12,14 @@ import difflib
 import json
 import keyword
 import math
+import sys
 import textwrap
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from types import SimpleNamespace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import anyio
@@ -25,14 +27,136 @@ import yaml
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
-from pydantic_monty import AsyncMonty, ClassInstance, MontyRuntimeError, MontySyntaxError
+from pydantic_monty import (
+    AsyncMonty,
+    AsyncMontySession,
+    ClassInstance,
+    MontyCrashedError,
+    MontyRuntimeError,
+    MontySyntaxError,
+    ResourceLimits,
+)
 
 from onetool.operations import UnknownOutcome
+from onetool.results import ACTIONS
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
 FORMATS = frozenset({"json", "json-indent", "yaml", "yaml-block", "text"})
+
+EXECUTE_DESCRIPTION = (
+    "Run Python that calls the configured MCP servers' tools: `await server.tool(**kwargs)`, "
+    "`await call_tool(name, arguments)` for names that are not identifiers, and "
+    "`await call_tools([...])` for a batch. One `search` call first gives exact names, "
+    "parameters and return shapes; a typed scalar, string or list comes back wrapped as "
+    '{"result": value}. `return` selects the answer, so loop, join and filter here '
+    "and return only what is needed; `print` is for diagnostics. Names persist between calls "
+    "unless `reset` is true. This is Monty, a Python subset: no files, environment, network, "
+    "subprocesses or third-party packages; no subclassing of built-in types, super(), method "
+    "decorators, yield or del."
+)
+
+
+@dataclass(frozen=True)
+class Unsupported:
+    """One Python feature Monty lacks: a snippet that proves it, and what to write instead."""
+
+    snippet: str
+    instead: str
+    marker: str | None = None  # Text in Monty's error that identifies this feature.
+
+
+# Measured with pydantic-monty 1.7 through the gateway. tests/test_guidance.py runs every
+# snippet and import, so this table, onetool_status, docs/python.md and the generated
+# skills/ot/reference.md stay in step with the installed Monty.
+UNSUPPORTED = {
+    "subclassing built-in types": Unsupported(
+        "class MyError(Exception): pass",
+        "Subclass only your own classes. To fail, raise a built-in such as ValueError('message').",
+        "does not support subclassing",
+    ),
+    "super()": Unsupported(
+        "class A:\n    def f(self): return 1\n"
+        "class B(A):\n    def f(self): return super().f()\nreturn B().f()",
+        "Call the base method directly: Base.method(self, ...).",
+        "name 'super' is not defined",
+    ),
+    "method decorators": Unsupported(
+        "class A:\n    @staticmethod\n    def f(): return 1\nreturn A.f()",
+        "Use a plain method, or a module-level function.",
+        "method decorators",
+    ),
+    "yield": Unsupported(
+        "def g():\n    yield 1\nreturn list(g())",
+        "Build and return a list instead of a generator.",
+        "yield",
+    ),
+    "del": Unsupported(
+        'd = {"a": 1}\ndel d["a"]\nreturn d',
+        "Rebuild the value without the item, or use dict.pop() or list.pop().",
+        "'del' statement",
+    ),
+    "dir": Unsupported("return dir([])", "Name the attributes you need."),
+    "collections.OrderedDict": Unsupported(
+        "from collections import OrderedDict\nreturn 1", "Use a plain dict; it keeps order."
+    ),
+    "files": Unsupported(
+        'return open("/etc/hosts").read()',
+        "Call an upstream tool that reads files, or use your own shell.",
+    ),
+    "environment variables": Unsupported(
+        'import os\nreturn os.environ.get("HOME")',
+        "Not available; pass the value in as a literal.",
+    ),
+}
+# The modules onetool_status probes. MODULES import in Monty; the rest of PROBED do not.
+MODULES = (
+    "json re datetime math statistics collections itertools functools dataclasses typing "
+    "random time base64 hashlib csv bisect copy decimal unicodedata asyncio"
+).split()
+PROBED = (
+    MODULES
+    + (
+        "difflib textwrap html urllib.parse uuid operator string zoneinfo heapq enum fractions io"
+    ).split()
+)
+# Positional arguments of each `results.<action>(...)` call inside Python.
+RESULT_ARGUMENTS = {
+    "write": ("value",),
+    "append": ("handle", "value"),
+    "query": ("handle", "expression"),
+    "grep": ("handle", "pattern"),
+    "slice": ("handle", "select"),
+}
+
+
+def advice(message: str) -> str:
+    """One corrective sentence for a Monty error that has a known fix, else ''."""
+    for feature in UNSUPPORTED.values():
+        if feature.marker and feature.marker in message:
+            return feature.instead
+    if "does not yet support" in message:
+        return "Monty supports a subset of Python; docs/python.md lists what works."
+    if "ModuleNotFoundError" in message:
+        return (
+            "Modules that import: " + ", ".join(MODULES) + ". Third-party packages, files, "
+            "network and subprocesses are never available."
+        )
+    if "ImportError" in message:
+        return "Monty implements only part of this module; use what onetool_status reports."
+    # The two return-shape mistakes seen most often in real agent runs.
+    if "'dict' object" in message and ("AttributeError" in message or "TypeError" in message):
+        return (
+            "If this dict came from a tool, its value is wrapped: a typed scalar, string or "
+            'list arrives as {"result": value}, so take ["result"] first.'
+        )
+    if "KeyError: value" in message or "KeyError: 'value'" in message:
+        return (
+            "If this came from a tool whose Returns reads `value` (object), the call returns "
+            "the dict itself; there is no `value` key."
+        )
+    return ""
 
 
 def dot_callable(server: str, member: str) -> bool:
@@ -105,7 +229,72 @@ class CallBudgetExceeded(ToolError):
     category = "sandbox_limit"
 
 
+class Dispatch(ClassInstance):
+    """A sandbox namespace whose methods resolve against the current execution.
+
+    A persistent Monty session keeps the first object bound to a name, so a namespace must
+    not close over one execution's state. Overriding call_method is Monty's public
+    extension point; methods come from a ContextVar, which host callbacks inherit.
+    """
+
+    def __init__(self, name: str, methods: ContextVar[dict[str, dict[str, Any]] | None]):
+        super().__init__(name, allowed_methods="all")
+        self.methods = methods
+
+    def call_method(self, name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        method = (self.methods.get() or {}).get(self.value, {}).get(name)
+        if method is None:
+            raise AttributeError(f"{self.value!r} has no attribute {name!r}")
+        return method(*args, **kwargs)
+
+
+async def hold[T](
+    manager: AbstractAsyncContextManager[T],
+) -> tuple[T, Callable[[], Awaitable[None]]]:
+    """Keep an async context open in its own task until released.
+
+    Monty runs host callbacks inside the task that entered a pool or session. A context
+    entered by one execution would cancel a later execution's slow tool call once the first
+    execution's task ended, so the long-lived pool and session each get an owner task.
+    """
+    entered: asyncio.Future[T] = asyncio.get_running_loop().create_future()
+    release = asyncio.Event()
+
+    async def owner() -> None:
+        try:
+            async with manager as value:
+                entered.set_result(value)
+                await release.wait()
+        except BaseException as exc:
+            if not entered.done():
+                entered.set_exception(exc)
+
+    task = asyncio.create_task(owner())
+
+    async def close() -> None:
+        release.set()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(task, return_exceptions=True)
+
+    try:
+        return await entered, close
+    except BaseException:
+        await close()
+        raise
+
+
+def monty_binary() -> str | None:
+    """The bundled worker when frozen; otherwise Monty finds its own (MONTY_BIN, scripts, PATH)."""
+    if not getattr(sys, "frozen", False):
+        return None
+    name = "monty.exe" if sys.platform == "win32" else "monty"
+    # PyInstaller one-folder layout: the bundle's data directory beside the executable.
+    return str(Path(sys.executable).parent / "_internal" / name)
+
+
 class OneToolSandbox:
+    """Owns one Monty pool for the runtime and, when enabled, one persistent Python session."""
+
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
         self.presentation: ContextVar[Presentation | None] = ContextVar(
@@ -113,6 +302,93 @@ class OneToolSandbox:
         )
         self.import_cache: dict[str, bool] = {}
         self.probe_lock = asyncio.Lock()
+        self.methods: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar(
+            "namespace_methods", default=None
+        )
+        self.pool: AsyncMonty | None = None
+        self.pool_close: Callable[[], Awaitable[None]] | None = None
+        self.session: AsyncMontySession | None = None
+        self.session_close: Callable[[], Awaitable[None]] | None = None
+        self.session_started: float | None = None
+        self.session_used: float | None = None
+        self.session_lock = asyncio.Lock()
+        self.notice: str | None = None
+
+    def limits(self, *, persistent: bool) -> ResourceLimits:
+        model = self.gateway.config.model
+        limits: ResourceLimits = {
+            "max_feed_duration_secs": model.execution.timeout_seconds,
+            "max_memory": model.session.max_memory_bytes if persistent else 100_000_000,
+        }
+        if persistent:
+            limits["max_suspensions"] = model.session.max_host_calls
+        return limits
+
+    async def open(self) -> AsyncMonty:
+        if self.pool is None:
+            pool, self.pool_close = await hold(
+                AsyncMonty(
+                    binary_path=monty_binary(),
+                    min_processes=1,
+                    # Backstop: a worker unresponsive past the deadline is killed and replaced.
+                    request_timeout=self.gateway.config.model.execution.timeout_seconds + 5,
+                )
+            )
+            self.pool = pool
+        return self.pool
+
+    async def close(self) -> None:
+        await self.discard(None)
+        close, self.pool_close, self.pool = self.pool_close, None, None
+        if close is not None:
+            await close()
+
+    async def discard(self, reason: str | None) -> None:
+        """Drop the persistent session; the next execution reports why, once."""
+        close, self.session_close, self.session = self.session_close, None, None
+        self.session_started = self.session_used = None
+        if close is not None:
+            # Record why first: a cancellation can arrive as the close finishes.
+            if reason:
+                self.notice = reason
+            await close()
+
+    async def reset(self, reason: str) -> None:
+        async with self.session_lock:
+            await self.discard(reason)
+
+    async def restart(self, reason: str) -> None:
+        """Reload: discard the session and replace the pool's workers."""
+        async with self.session_lock:
+            had_session = self.session is not None
+            await self.close()
+            if had_session:
+                self.notice = reason
+            await self.open()
+
+    async def current(self) -> AsyncMontySession:
+        idle = self.gateway.config.model.session.idle_timeout_seconds
+        if self.session_used is not None and time.monotonic() - self.session_used > idle:
+            await self.discard(f"it was idle for more than {idle:g} seconds")
+        session = self.session
+        if session is None:
+            pool = await self.open()
+            entered, self.session_close = await hold(
+                pool.checkout(limits=self.limits(persistent=True), script_name="submitted.py")
+            )
+            self.session = session = entered
+            self.session_started = time.monotonic()
+        self.session_used = time.monotonic()
+        return session
+
+    def session_status(self) -> dict[str, Any]:
+        now = time.monotonic()
+        return {
+            "enabled": self.gateway.config.model.session.enabled,
+            "active": self.session is not None,
+            "age_seconds": now - self.session_started if self.session_started else None,
+            "idle_seconds": now - self.session_used if self.session_used else None,
+        }
 
     async def run(
         self,
@@ -156,10 +432,29 @@ class OneToolSandbox:
         if tree:
             from onetool.preflight import references
 
-            if references(tree, set(gateway.backends)) or any(
-                isinstance(node, ast.Name) and node.id in gateway.backends
+            found = references(tree, set(gateway.backends))
+            named = {
+                node.id
                 for node in ast.walk(tree)
-            ):
+                if isinstance(node, ast.Name) and node.id in gateway.backends
+            }
+            if found or named:
+                # List only the servers the code names, so a call to one server does not
+                # wait for every other server's catalog. Any computed or unknown name
+                # needs the full catalog, for dispatch and for suggestions.
+                servers = [gateway.server_of(name) if name else None for _, name, _ in found]
+                if all(servers):
+                    scope = {server for server in servers if server} | named
+                    gateway.catalog_scope.set(
+                        {
+                            other
+                            for other in gateway.backends
+                            for server in scope
+                            if other == server
+                            or other.startswith(server + "_")
+                            or server.startswith(other + "_")
+                        }
+                    )
                 await ensure_catalog()
                 gateway.preflight.validate(tree, tools)
         original = (external_functions or {})["call_tool"]
@@ -186,7 +481,10 @@ class OneToolSandbox:
                 await ensure_catalog()
                 if name not in tools:
                     suggestions = difflib.get_close_matches(name, list(tools), n=3)
-                    raise ToolError(f"Unknown tool {name}; exact suggestions: {suggestions}")
+                    raise ToolError(
+                        f"Unknown tool {name}; exact suggestions: {suggestions}. "
+                        "Find exact names with help(query) or search."
+                    )
                 schema = tools[name].parameters
                 properties = schema.get("properties", {})
                 # Open/free-form schemas belong to the upstream validator (G003).
@@ -200,10 +498,16 @@ class OneToolSandbox:
                         sorted(unknown)[0], list(properties), n=3
                     )
                     raise ToolError(
-                        f"Unknown parameter {sorted(unknown)}; exact suggestions: {suggestions}"
+                        f"Unknown parameter {sorted(unknown)} for {name}; exact suggestions: "
+                        f"{suggestions}. Parameters: {', '.join(properties)}. "
+                        "get_schema shows their types."
                     )
                 if count >= execution.max_tool_calls:
-                    raise CallBudgetExceeded("Tool call limit exceeded; call was not dispatched")
+                    raise CallBudgetExceeded(
+                        f"Tool call limit of {execution.max_tool_calls} reached; this call was "
+                        "not dispatched. Split the work across executions, or raise "
+                        "execution.max_tool_calls in the config."
+                    )
                 count += 1
                 return await original(name, arguments)
             except Exception as exc:
@@ -337,13 +641,7 @@ class OneToolSandbox:
             async def invoke(*args: Any, **kwargs: Any) -> Any:
                 if finished:
                     raise asyncio.CancelledError
-                names = {
-                    "write": ("value",),
-                    "append": ("handle", "value"),
-                    "query": ("handle", "expression"),
-                    "grep": ("handle", "pattern"),
-                    "slice": ("handle", "select"),
-                }.get(action, ("handle",))
+                names = RESULT_ARGUMENTS.get(action, ("handle",))
                 if len(args) > len(names) or any(key in kwargs for key in names[: len(args)]):
                     raise ToolError("Invalid results arguments")
                 arguments = {**dict(zip(names, args, strict=False)), **kwargs}
@@ -357,66 +655,51 @@ class OneToolSandbox:
 
             return invoke
 
+        self.methods.set(
+            {**namespaces, "results": {action: result_method(action) for action in ACTIONS}}
+        )
         lookup: dict[str, Any] = {
             **(external_functions or {}),
             "call_tool": call_tool,
             "call_tools": guarded_batch,
             "set_format": set_format,
-            "results": ClassInstance(
-                SimpleNamespace(
-                    **{
-                        action: result_method(action)
-                        for action in (
-                            "read",
-                            "grep",
-                            "slice",
-                            "toc",
-                            "query",
-                            "write",
-                            "append",
-                            "list",
-                            "inspect",
-                            "delete",
-                            "purge",
-                        )
-                    }
-                ),
-                allowed_methods={
-                    "read",
-                    "grep",
-                    "slice",
-                    "toc",
-                    "query",
-                    "write",
-                    "append",
-                    "list",
-                    "inspect",
-                    "delete",
-                    "purge",
-                },
-            ),
+            "results": Dispatch("results", self.methods),
+            **{name: Dispatch(name, self.methods) for name in namespaces},
         }
-        lookup.update(
-            {
-                name: ClassInstance(SimpleNamespace(**attrs), allowed_methods=set(attrs))
-                for name, attrs in namespaces.items()
-            }
-        )
 
         async def feed() -> Any:
-            async with (
-                AsyncMonty() as pool,
-                pool.checkout(
-                    limits={
-                        "max_feed_duration_secs": execution.timeout_seconds,
-                        "max_memory": 100_000_000,
-                    },
-                    script_name="submitted.py",
-                ) as session,
-            ):
-                return await session.feed_run(
-                    source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
-                )
+            if not gateway.config.model.session.enabled:
+                pool = await self.open()
+                async with pool.checkout(
+                    limits=self.limits(persistent=False), script_name="submitted.py"
+                ) as session:
+                    return await session.feed_run(
+                        source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
+                    )
+            # Concurrent executions queue on the one session and share its names.
+            async with self.session_lock:
+                session = await self.current()
+                if self.notice:
+                    state.capture(
+                        "stdout",
+                        f"[Python session reset: {self.notice}. Earlier names are gone.]\n",
+                    )
+                    self.notice = None
+                try:
+                    return await session.feed_run(
+                        source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
+                    )
+                except MontyCrashedError:
+                    await self.discard("its worker stopped")
+                    raise
+                except MontyRuntimeError as exc:
+                    # Monty: after a time or memory limit the heap has no guarantees.
+                    if isinstance(exc.exception(), TimeoutError | MemoryError | RecursionError):
+                        await self.discard("an execution hit a time or memory limit")
+                    raise
+                except BaseException:
+                    await self.discard("an execution was cancelled or timed out")
+                    raise
 
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.
         # https://github.com/pydantic/monty/issues/821
@@ -440,33 +723,37 @@ class OneToolSandbox:
             message = (
                 exc.display() if isinstance(exc, MontyRuntimeError | MontySyntaxError) else str(exc)
             )
-            if isinstance(exc, MontyRuntimeError) and isinstance(
+            fix = advice(message)
+            if fix:
+                message += "\n" + fix
+            elif isinstance(exc, MontyRuntimeError) and isinstance(
                 exc.exception(), NameError | AttributeError
             ):
-                candidates = (
-                    list(gateway.backends)
-                    if isinstance(exc.exception(), NameError)
-                    else list(tools)
-                )
+                # Tool advice only when the missing name is a server or one of its members;
+                # any other NameError or AttributeError keeps Python's own message.
                 requested = ""
-                if tree:
-                    for node in ast.walk(tree):
-                        if (
-                            isinstance(node, ast.Call)
-                            and isinstance(node.func, ast.Attribute)
-                            and isinstance(node.func.value, ast.Name)
+                server = ""
+                for node in ast.walk(tree) if tree else ():
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name)
+                    ):
+                        name = node.func.value.id
+                        if isinstance(exc.exception(), NameError) and difflib.get_close_matches(
+                            name, list(gateway.backends), n=1, cutoff=0.75
                         ):
-                            requested = (
-                                node.func.value.id
-                                if isinstance(exc.exception(), NameError)
-                                else node.func.value.id + "_" + node.func.attr
-                            )
-                suggestions = difflib.get_close_matches(requested, candidates, n=3)
-                message += (
-                    "\nExact suggestions: " + ", ".join(suggestions)
-                    if suggestions
-                    else "\nNo close exact names. Use search/get_schema."
-                )
+                            requested = name
+                        elif name in gateway.backends and f"'{name}' has no" in message:
+                            requested, server = name + "_" + node.func.attr, name
+                if requested:
+                    candidates = list(gateway.backends) if not server else list(tools)
+                    suggestions = difflib.get_close_matches(requested, candidates, n=3)
+                    message += (
+                        "\nExact suggestions: " + ", ".join(suggestions)
+                        if suggestions
+                        else "\nNo close exact names. Use help or search."
+                    )
             return ToolResult(content=safe_value(message), is_error=True)
         finally:
             finished = True
@@ -489,17 +776,8 @@ class OneToolSandbox:
             missing = [name for name in names if name not in self.import_cache]
             measured: dict[str, bool] = {}
             if missing:
-                async with (
-                    AsyncMonty() as pool,
-                    pool.checkout(
-                        limits={
-                            "max_feed_duration_secs": (
-                                self.gateway.config.model.execution.timeout_seconds
-                            ),
-                            "max_memory": 100_000_000,
-                        }
-                    ) as session,
-                ):
+                pool = await self.open()
+                async with pool.checkout(limits=self.limits(persistent=False)) as session:
                     for name in missing:
                         try:
                             await session.feed_run(

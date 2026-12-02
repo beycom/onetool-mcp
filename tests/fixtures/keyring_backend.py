@@ -20,7 +20,10 @@ class MemoryKeyring(KeyringBackend):
         value = self.values.get((service, username))
         if value is not None:
             return value
-        return os.environ.get("ONETOOL_TEST_IDENTITY") if username == "secrets-identity" else None
+        # Any secrets file's identity resolves to the one supplied by the test.
+        if username.startswith("secrets-identity/"):
+            return os.environ.get("ONETOOL_TEST_IDENTITY")
+        return None
 
     def set_password(self, service, username, value):
         self.values[service, username] = value

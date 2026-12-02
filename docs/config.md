@@ -16,6 +16,7 @@ Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate key
 | `logging` | Optional operational logging |
 | `instructions` | Gateway guidance; built-in discovery/execution guidance by default |
 | `env` | Shared string values, also passed to every stdio server |
+| `client_hints` | `true` by default; `false` omits the client hints in [servers.md](servers.md#client-hints) |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool` and sandbox helper names `call_tool`, `call_tools`, `set_format`, `results` are reserved. Native namespaces normally produce `server_tool` names. If two server/tool combinations produce the same name, discovery/execution fails with both source names.
 
@@ -67,7 +68,18 @@ servers:
       X-Fixture-Token: ${FIXTURE_TOKEN}
 ```
 
-Use environment references for credentials. Values supplied by substitution are masked in diagnostic text even when short. Literal env/header values are masked only at eight characters or more, to avoid corrupting messages containing values such as `1` or `info`. Literal argument values are not masks. Payloads are never intentionally logged.
+Use environment references for credentials. A value becomes a mask, removed from logs, errors and status, when it is at least eight characters long and it is a server `env` or header value, a URL query value, or a value a reference pulls from the secrets file or the process environment. A `${NAME:-default}` default used in an argument is not a mask. Shorter values are never masks, because a mask such as `1` would be removed from every timestamp and line number. Literal argument values are not masks. Payloads are never intentionally logged.
+
+## Python session
+
+| Key | Default | Range |
+| --- | --- | --- |
+| `session.enabled` | `true` | Keep one Python session for the gateway process |
+| `session.idle_timeout_seconds` | `1800` | Finite, greater than 0, at most 86,400 |
+| `session.max_memory_bytes` | `100000000` | 1,000,000 through 4,000,000,000 |
+| `session.max_host_calls` | `1000` | Tool and helper calls over the session's life, 1 through 100,000 |
+
+Session settings need a gateway restart, like execution settings. See [the Python session](python.md#the-python-session).
 
 ## Execution and logging
 
@@ -83,11 +95,13 @@ Every execution has one deadline, including discovery needed by that execution. 
 
 Logs go to stderr. A requested file also receives JSON event records and rotates at 10 MiB with three backups. Failure to open it is a startup error. Records omit code, arguments, results and credential values; wire logs and raw upstream stderr are suppressed.
 
-`onetool_reload()` validates the file, then replaces all upstreams. It rejects changed execution/logging settings; restart the gateway process for those. Set `enabled: false` in YAML for a persistent setting, or use `onetool_servers(action="disable", name=...)` for a session override. See [operations](troubleshooting.md#server-controls-and-reload).
+`onetool_reload()` validates the file, then replaces all upstreams. It rejects changed execution, session, logging and `client_hints` settings; restart the gateway process for those. Set `enabled: false` in YAML for a persistent setting, or use `onetool_servers(action="disable", name=...)` for a session override. See [operations](troubleshooting.md#server-controls-and-reload).
 
 ## Curation
 
 Both server transports accept `description`, `source` and `instructions`. Configured instructions appear beneath `MCP Server Instructions` and a `## server` heading in the initialize response. Native upstream instructions appear in status/help after connection, redacted and capped at 8 KiB per server. Changed gateway instructions require client reconnection after reload.
+
+`allow_tools: [add, echo]` exposes only the named upstream tools. Every other tool, including one the upstream adds later, is hidden from discovery and refused by dot call, `call_tool` and a direct MCP call; nothing is sent upstream. The server's resources and prompts stay visible. A name the upstream does not offer appears as a status warning.
 
 Per-server `tools` keys are upstream names, without the server prefix. Allowed tool fields are `description`, `enabled`, `tags`, `meta` and `arguments`. Each argument accepts `description`, scalar `default`, `hide`, `required: true` and `examples`. Native FastMCP fills hidden defaults and rejects caller overrides. Renames are unsupported. Unknown targets produce catalog-time status warnings. `include_tags` and `exclude_tags` use native filters; a disabled tool cannot be called.
 
@@ -110,15 +124,25 @@ servers:
             hide: true
 ```
 
+## Security
+
+Python in the sandbox reaches only the tools the config exposes. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes with `allow_tools`, or hide one tool with `tools: {name: {enabled: false}}`.
+
+Tool output can still steer the model. The risk is highest when one session combines untrusted input, such as fetched web pages or issue text, with private data and a tool that writes or sends externally. Keep those apart, or expose only the tools a task needs. Redaction removes known credential values; it is not a defence against prompt injection.
+
+The keyring protects secrets at rest only. On Windows Credential Manager and Linux Secret Service, any process running as you can read the identity without a prompt. Keep the config and secrets files where your agent's file tools cannot write, because `onetool_reload` applies whatever the file says.
+
 ## Secrets
 
 Pass `--secrets PATH` explicitly to `serve` or `check-config`. The file is a flat mapping of variable names to strings, using the same strict one-document, 1 MiB YAML limits. No file is discovered automatically. `check-config` checks references and shape without decrypting or accessing the keychain. Serve decrypts an `age1enc:` value only when a connection references it. A missing identity, insecure keyring or malformed value fails that server only, with no plaintext fallback.
 
-Owner commands are `onetool secrets init|encrypt|status|rotate|audit --secrets PATH` and `onetool secrets set NAME --secrets PATH`. Set prompts without echo; never put values in arguments. Init creates an age X25519 identity in the supported system keyring. Set encrypts when an identity exists; encrypt converts plaintext entries. Writes are atomic and owner-only. Rotate verifies the new file before replacing the identity and restores the prior file on failure. No plaintext backup is made. Status/audit show key names, storage form, permissions and identity presence, never values.
+Owner commands are `onetool secrets init|encrypt|status|rotate|audit --secrets PATH` and `onetool secrets set NAME --secrets PATH`. Set prompts without echo; never put values in arguments.
 
-Secrets-file values, including short values and decrypted values, are masked in diagnostics and returned/stored results. Avoid names or values so broad that masking makes useful output unreadable. Real platform keychain prompts remain an owner check.
+Each secrets file has its own age X25519 identity. `init` creates it in the supported system keyring and writes a random `_onetool_identity` ID into the file; the keyring account is `secrets-identity/<ID>` under service `onetool-mcp`. Run `init` before `set`: `set` refuses without an identity and never writes plaintext. A file you write by hand may still hold plain values, and `encrypt` converts them. Writes are atomic and owner-only on macOS and Linux; Windows does not use mode bits, so status reports `owner_only: null` there.
 
-V4 uses its own keyring item: service `onetool-mcp`, account `secrets-identity`. It never reads V3's `onetool/age_identity`. Existing V3 `age1enc:` ciphertext cannot decrypt with the V4 identity. Keep the V3 file unchanged: prepare a separate V4 file from the original plaintext, run V4 `secrets init`, then `secrets encrypt`; or use the non-echoing `secrets set NAME` prompt after init. Copying V3 ciphertext into the new file is insufficient. V4 rotation therefore does not change the V3 bridge's identity.
+`rotate` re-encrypts one file under a new identity and a new ID, then removes the old keyring entry. Other secrets files are unaffected. At every step the file on disk names an identity that is in the keyring; on failure the prior file is restored. A copy of the file made before a rotation, such as a backup or another worktree's copy, can no longer be decrypted afterwards. No plaintext backup is made. Status and audit show key names, storage form, permissions and identity presence, never values; audit also names plain values too short to redact.
+
+Secrets-file values of eight characters or more, including decrypted values, are masked in diagnostics and in returned and stored results. `set` warns when a value is shorter. Real platform keychain prompts remain an owner check.
 
 ## Includes
 

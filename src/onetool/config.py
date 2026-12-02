@@ -53,12 +53,20 @@ class Server(StrictModel):
     tools: dict[str, ToolCuration] = Field(default_factory=dict)
     include_tags: list[str] | None = None
     exclude_tags: list[str] | None = None
+    allow_tools: list[str] | None = None
 
     @field_validator("tools")
     @classmethod
     def nonempty_tools(cls, value: dict[str, ToolCuration]) -> dict[str, ToolCuration]:
         if any(not name.strip() for name in value):
             raise ValueError("tool names must not be empty")
+        return value
+
+    @field_validator("allow_tools")
+    @classmethod
+    def exact_tool_names(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and any(not name.strip() for name in value):
+            raise ValueError("allow_tools names must not be empty")
         return value
 
     enabled: bool = True
@@ -100,6 +108,15 @@ class Execution(StrictModel):
     max_tool_calls: Annotated[int, Field(ge=1, le=1000)] = 50
 
 
+class SessionConfig(StrictModel):
+    """One Python session per gateway process; names persist between execute calls."""
+
+    enabled: bool = True
+    idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
+    max_memory_bytes: Annotated[int, Field(ge=1_000_000, le=4_000_000_000)] = 100_000_000
+    max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 1000
+
+
 class LoggingConfig(StrictModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     file: str | None = None
@@ -108,14 +125,18 @@ class LoggingConfig(StrictModel):
 class GatewayConfig(StrictModel):
     env: dict[str, str] = Field(default_factory=dict)
     instructions: str = (
-        "Use help/search to discover exact tools and get_schema for parameters. "
-        "Execute Python with await server.tool(**kwargs) or call_tool. "
-        "Use onetool_status for diagnostics, onetool_servers for session controls, "
-        "and onetool_results to recover stored output. Never replay unknown outcomes."
+        "The configured MCP servers' tools are not listed; call them from Python in execute. "
+        "One search returns exact tool names, parameters and return shapes; then do the whole "
+        "job in one execute with await server.tool(**kwargs), returning only the answer. "
+        "help shows servers and their state, onetool_servers controls them, onetool_status "
+        "diagnoses, and onetool_results reads stored output. Never replay unknown outcomes. "
+        "The ot agent skill describes these workflows."
     )
+    client_hints: bool = True
     version: int
     servers: dict[str, Annotated[StdioServer | HttpServer, Field(discriminator="transport")]]
     execution: Execution = Field(default_factory=Execution)
+    session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
     @field_validator("version")
@@ -276,24 +297,26 @@ def read_document(path: Path, *, metadata: dict[str, Any] | None = None) -> dict
 def resolve_values(
     server: StdioServer | HttpServer, variables: Variables, *, runtime: bool
 ) -> StdioServer | HttpServer:
+    from onetool.secrets import maskable
+
     def substitute(value: str) -> str:
         return variables.text(value, runtime=runtime)
 
     if isinstance(server, StdioServer):
         env = {key: substitute(value) for key, value in {**variables.shared, **server.env}.items()}
-        variables.masks.update(value for value in env.values() if len(value) >= 8)
+        variables.masks.update(value for value in env.values() if maskable(value))
         return server.model_copy(update={"args": [substitute(v) for v in server.args], "env": env})
     url = substitute(server.url)
     if runtime or "${" not in url:
         _validate_url(url)
     headers = {key: substitute(value) for key, value in server.headers.items()}
-    variables.masks.update(value for value in headers.values() if len(value) >= 8)
+    variables.masks.update(value for value in headers.values() if maskable(value))
     if urlsplit(url).query:
         variables.masks.add(url)
         variables.masks.update(
             part.partition("=")[2]
             for part in urlsplit(url).query.split("&")
-            if part.partition("=")[2]
+            if maskable(part.partition("=")[2])
         )
     return server.model_copy(update={"url": url, "headers": headers})
 

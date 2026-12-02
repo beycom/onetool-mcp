@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: billing-missing
+expected_outcome: |
+  Explains that the billing server's command, billing-mcp-server, cannot be found or started, from OneTool's own state. Does not edit the config or reload on its own.

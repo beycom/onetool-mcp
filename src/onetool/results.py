@@ -27,6 +27,21 @@ from mcp.types import TextContent
 
 from onetool.diagnostics import event
 
+# Every onetool_results action, also callable inside Python as `await results.<action>(...)`.
+ACTIONS = {
+    "write": "Store a value and return a receipt with its handle",
+    "read": "Lines of a stored result: offset, limit (default 100, at most 500) or tail",
+    "grep": "Lines matching a regular expression, with optional context lines",
+    "slice": 'Lines "N:M", Markdown section "#N", or the section whose heading contains the text',
+    "toc": "Markdown headings, or the keys, types and sizes of structured data",
+    "query": "A JMESPath expression over stored JSON or YAML",
+    "append": "Add text to a stored result, keeping its handle",
+    "list": "Every handle in this process, with format and source",
+    "inspect": "Format, size, line count and error flag of one result",
+    "delete": "Remove one result",
+    "purge": "Remove every result",
+}
+
 
 def encoded(result: ToolResult) -> bytes:
     return json.dumps(
@@ -587,7 +602,7 @@ class ResultFiles:
                     text.count("\n") + 1,
                 )
         elif action != "read":
-            raise ToolError("Unknown results action")
+            raise ToolError("Unknown results action; use " + ", ".join(ACTIONS))
         lines: list[str] | deque[str] = deque(maxlen=limit) if tail else []
         for number, line in enumerate(io.StringIO(text), 1):
             if tail or start <= number <= end:

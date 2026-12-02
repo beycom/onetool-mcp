@@ -1,0 +1,152 @@
+"""One runtime Monty pool and one persistent Python session, through a real MCP client."""
+
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from test_gateway import connected, execute, gone, stdio
+
+
+def monty_workers(gateway_pid: int) -> list[int]:
+    """Live `monty` worker processes that are children of the gateway."""
+    if sys.platform == "win32":
+        pytest.skip("process tree inspection uses ps")
+    listed = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, check=True
+    )
+    workers = []
+    for line in listed.stdout.splitlines():
+        pid, ppid, command = line.split(None, 2)
+        if int(ppid) == gateway_pid and Path(command).name.startswith("monty"):
+            workers.append(int(pid))
+    return workers
+
+
+async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> None:
+    config = {
+        "servers": {"alpha": stdio()},
+        "execution": {"timeout_seconds": 2},
+        "session": {"max_memory_bytes": 5_000_000},
+    }
+    async with connected(tmp_path, config) as (client, path, _):
+        await execute(client, "x = 41")
+        assert (await execute(client, 'return {"v": x + 1}')).data == {"v": 42}
+        await execute(client, "def double(v):\n    return v * 2")
+        assert (await execute(client, 'return {"v": double(21)}')).data == {"v": 42}
+
+        reset = await client.call_tool("execute", {"code": "return 1", "reset": True})
+        assert "reset was requested" in str(reset.content)
+        missing = await execute(client, "return x", raise_on_error=False)
+        assert missing.is_error and "NameError" in str(missing.content)
+
+        await execute(client, "y = 1")
+        limited = await execute(client, "while True:\n    pass", raise_on_error=False)
+        assert limited.is_error
+        after = await execute(client, 'return {"v": 2}')
+        assert "cancelled or timed out" in str(after.content) and after.data == {"v": 2}
+
+        await execute(client, "y = 1")
+        grown = "a = []\nwhile True:\n    a.append('x' * 100000)"
+        assert (await execute(client, grown, raise_on_error=False)).is_error
+        after = await execute(client, 'return {"v": 3}')
+        assert "time or memory limit" in str(after.content) and after.data == {"v": 3}
+
+        await execute(client, "z = 1")
+        await client.call_tool("onetool_reload", {})
+        reloaded = await execute(client, "return 3")
+        assert "the config was reloaded" in str(reloaded.content)
+
+        await execute(client, "w = 1")
+        await client.call_tool("onetool_servers", {"action": "restart", "name": "alpha"})
+        restarted = await execute(client, "return 4")
+        assert "server alpha was restarted" in str(restarted.content)
+
+        status = (await client.call_tool("onetool_status", {})).data["sandbox"]["session"]
+        assert status["enabled"] and status["active"] and status["age_seconds"] >= 0
+        assert set(status) == {"enabled", "active", "age_seconds", "idle_seconds"}
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        assert "reset" in tools["execute"].input_schema["properties"]
+
+
+async def test_concurrent_executions_queue_and_share_names(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        await execute(client, "return await alpha.add(a=1, b=1)")  # Connect first.
+        first = asyncio.create_task(
+            execute(client, "shared = 7\nreturn await alpha.delay(seconds=0.5)")
+        )
+        await asyncio.sleep(0.2)  # The first execution holds the session while it waits.
+        second = await execute(client, 'return {"v": shared * 6}')
+        await first
+        assert second.data == {"v": 42}
+
+
+async def test_idle_expiry_and_host_call_cap(tmp_path: Path) -> None:
+    session = {"idle_timeout_seconds": 0.5, "max_host_calls": 3}
+    data = {"servers": {"alpha": stdio()}, "session": session}
+    async with connected(tmp_path, data) as (client, _, _):
+        await execute(client, "v = 1")
+        await asyncio.sleep(0.8)
+        idle = await execute(client, "return 5")
+        assert "idle for more than 0.5 seconds" in str(idle.content)
+        capped = await execute(
+            client, "for i in range(5):\n    await alpha.add(a=i, b=1)", raise_on_error=False
+        )
+        assert capped.is_error
+
+
+async def test_disabled_session_keeps_each_execution_fresh(tmp_path: Path) -> None:
+    data = {"servers": {}, "session": {"enabled": False}}
+    async with connected(tmp_path, data) as (client, _, _):
+        await execute(client, "x = 41")
+        missing = await execute(client, "return x + 1", raise_on_error=False)
+        assert missing.is_error and "NameError" in str(missing.content)
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        assert "reset" not in tools["execute"].input_schema["properties"]
+
+
+async def test_pool_is_reused_replaced_and_cleaned_up(tmp_path: Path) -> None:
+    data = {"servers": {}, "session": {"enabled": False}}
+    async with connected(tmp_path, data) as (client, _, _):
+        pid = (await client.call_tool("onetool_status", {})).data["runtime"]["pid"]
+        await execute(client, "return 1")
+        before = monty_workers(pid)
+        for value in range(5):
+            assert (await execute(client, f'return {{"v": {value}}}')).data == {"v": value}
+        assert monty_workers(pid) == before, "a warm execute must not start a new worker"
+        os.kill(before[0], 9)
+        await asyncio.sleep(0.3)
+        assert (await execute(client, 'return {"v": 6}')).data == {"v": 6}
+        assert gone(before[0])
+        await client.call_tool("onetool_reload", {})
+        await asyncio.sleep(0.3)
+        assert len(monty_workers(pid)) == 1
+        workers = monty_workers(pid)
+    await asyncio.sleep(0.5)
+    assert all(gone(worker) for worker in workers)
+    assert gone(pid)
+
+
+def test_session_settings_are_validated(tmp_path: Path) -> None:
+    from onetool.config import ConfigError, load_config
+
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"version": 4, "servers": {}, "session": {"max_host_calls": 0}}))
+    with pytest.raises(ConfigError, match="session.max_host_calls"):
+        load_config(path)
+
+
+async def test_later_executions_reach_new_and_slow_tools(tmp_path: Path) -> None:
+    """A persistent session keeps the first namespace object; calls must still dispatch."""
+    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        await execute(client, "return await alpha.add(a=1, b=1)")
+        slow = await execute(client, "return await alpha.delay(seconds=0.3)")
+        assert "completed" in str(slow.content)
+        await execute(client, "return await alpha.change_catalog(enabled=True)")
+        assert "dynamic" in str((await execute(client, "return await alpha.dynamic()")).content)
+        saved = await execute(client, 'return await results.write({"k": 1})')
+        read = await execute(client, f'return await results.query("{saved.data["handle"]}", "k")')
+        assert read.data["value"] == 1

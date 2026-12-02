@@ -25,7 +25,7 @@
           "description": "Filter to tools with any of these tags before searching"
         },
         "detail": {
-          "default": "brief",
+          "default": "detailed",
           "description": "'brief' for names and descriptions, 'detailed' for parameter schemas as markdown, 'full' for complete JSON schemas",
           "enum": [
             "brief",
@@ -43,7 +43,7 @@
               "type": "null"
             }
           ],
-          "default": null,
+          "default": 8,
           "description": "Maximum number of results to return"
         }
       },
@@ -96,7 +96,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Empty for the overview; a server name, a tool name, or words"
         },
         "detail": {
           "default": "default",
@@ -130,16 +131,21 @@
     "name": "execute",
     "input_schema": {
       "type": "object",
-      "additionalProperties": false,
       "properties": {
         "code": {
           "description": "Python async code to execute tool calls via call_tool(name, arguments)",
           "type": "string"
+        },
+        "reset": {
+          "default": false,
+          "description": "Discard the persistent Python session before running",
+          "type": "boolean"
         }
       },
       "required": [
         "code"
-      ]
+      ],
+      "additionalProperties": false
     }
   }
 ]

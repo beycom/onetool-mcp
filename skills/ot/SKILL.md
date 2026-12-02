@@ -1,0 +1,121 @@
+---
+name: ot
+description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, get_schema, help, execute, onetool_status, onetool_servers, onetool_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
+---
+
+# OneTool
+
+OneTool is a gateway in front of the user's MCP servers. You see only its own tools: `search`, `get_schema`, `help`, `check`, `execute`, and `onetool_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. The servers' own tools are not listed; you reach them from Python inside `execute`.
+
+## Where it fits
+
+OneTool adds to your own tools; it does not replace them. Its Python can call the configured servers and nothing else: no files, packages, shell or network. Your shell, Python, Node and CLIs keep doing everything they already do.
+
+| Task | Use |
+| --- | --- |
+| Anything on a configured MCP server, from one call to a long chain | `execute` |
+| Local files, git, builds, tests, packages, HTTP requests | Your own tools. Don't route these through OneTool. |
+| Server data that needs real libraries or must be saved to a file | Fetch it with `execute`, then finish with your own tools |
+
+## The fast path: one search, one execute
+
+Each call costs a turn, so don't chain `help`, `search` and `get_schema`. One `search` returns exact names, parameters and return shapes:
+
+```json
+{"tool": "search", "arguments": {"query": "add two numbers"}}
+```
+
+Then do the whole job in one `execute`. A tool is named `server_tool`; call it as `await server.tool(**kwargs)` with keyword arguments:
+
+```python
+left = await alpha.add(a=2, b=3)
+right = await beta.add(a=4, b=5)
+return await alpha.add(a=left["value"], b=right["value"])
+```
+
+If you already know the call, skip the search. If a name or argument is wrong, nothing runs and the error lists the right ones; fix it and run again.
+
+## Writing the Python
+
+- **Return only the answer.** `return` selects what comes back; intermediate values stay out of your context. Loop, join, filter and total inside the code instead of making one call per item. `print` is for diagnostics. To look at unfamiliar data first, cap every piece you return, as in `text[:300]` or `[line[:200] for line in lines[:3]]`: one row or field can be tens of kilobytes. Then keep working on the variable in the next call.
+- **Run independent calls together:**
+
+  ```python
+  import asyncio
+  first, second = await asyncio.gather(alpha.add(a=1, b=2), beta.add(a=3, b=4))
+  batch = await call_tools([("alpha_add", {"a": n, "b": 1}) for n in range(5)])
+  return {"gathered": [first["value"], second["value"]], "batch": [item["value"]["value"] for item in batch]}
+  ```
+
+- **Get the return shape right; it is the usual cause of a failed run.** Read Returns in the `search` output:
+
+  | Returns shows | The call gives you |
+  | --- | --- |
+  | `result` (some type) | The value wrapped in a dict: take `(await server.tool())["result"]` |
+  | Named fields | A dict with those keys |
+  | `value` (object) | A dict with keys the server did not declare. There is no `value` key; the description usually names the keys |
+  | No Returns section | The tool's text, as a `str` |
+
+  A `call_tools` batch takes `(name, arguments)` pairs and returns one item per call with `status` and, when it is `"ok"`, the tool's return under `value`.
+- **Names persist between calls.** Variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again:
+
+  ```python
+  totals = {"calls": 0}
+  return totals
+  ```
+
+  ```python
+  totals["calls"] += 1
+  return totals
+  ```
+
+  A limit, timeout or reload clears them, and the next result starts with a line saying so. Pass `"reset": true` to start clean.
+- **It is a Python subset.** No subclassing of built-ins (`class MyError(Exception)`), `super()`, `@property`/`@staticmethod`/`@classmethod`, `yield` or `del`; no files, environment variables or third-party packages; and modules such as `textwrap`, `enum`, `uuid`, `heapq` and `io` are missing. [reference.md](reference.md#python-subset) has the full list with what to write instead. Read it before writing anything beyond plain functions, loops and dicts.
+- **A name that isn't an identifier** needs `await call_tool("server_get-sum", {...})`.
+
+## Large results
+
+A result over the inline cap is saved, and you get a receipt with a `handle`, a file `path` and a preview. The call already ran; don't repeat it. Narrow it instead:
+
+```python
+saved = await results.write({"items": [{"name": "a", "count": 2}]})
+return await results.query(saved["handle"], expression="items[0].count")
+```
+
+Better still, filter inside the `execute` that fetched the data and return only what you need. To process a result with your own tools, read the receipt's `path` with them. [reference.md](reference.md#stored-results) lists every action.
+
+## What does not work through OneTool
+
+- **Images.** A screenshot arrives in Python as base64 text, and returning it gives you text, not a picture. Use the server's text output, such as a page snapshot.
+- **Tools that ask the user or your model a question** fail inside `execute`.
+
+If the user needs either, say so and suggest they connect that server to the client directly.
+
+## Servers
+
+`help` with no query shows every server, its state and its last error, without connecting to anything:
+
+```json
+{"tool": "help", "arguments": {}}
+```
+
+`onetool_servers` changes one server for this session:
+
+```json
+{"tool": "onetool_servers", "arguments": {"action": "disable", "name": "beta"}}
+```
+
+```json
+{"tool": "onetool_servers", "arguments": {"action": "enable", "name": "beta"}}
+```
+
+```json
+{"tool": "onetool_servers", "arguments": {"action": "restart", "name": "beta"}}
+```
+
+When a server's tools are missing, read its state and error before anything else; the failure's `category` and `next_action` say what is wrong. Fixing a command, URL or credential is the user's change to make: explain it and let them edit the config and reload. [reference.md](reference.md#server-controls) covers states, failure categories and limits.
+
+## Two rules
+
+- **Never repeat a call whose outcome is unknown.** After a timeout, cancellation or lost connection the call may have happened. Check the target's state or ask the user, even when the call looks read-only.
+- **Never print credentials.** Status shows which variables are set, not their values.

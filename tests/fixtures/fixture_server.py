@@ -12,6 +12,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import Tool, ToolResult
+from mcp import types as mt
 from mcp.types import ImageContent, TextContent
 
 
@@ -27,6 +28,11 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
                 )
 
     class CatalogProbe(Middleware):
+        async def on_request(self, context, call_next):
+            if context.method in {"initialize", "server/discover"}:
+                record("handshake")
+            return await call_next(context)
+
         async def on_list_tools(self, context, call_next):
             record("list-tools")
             if catalog_delay:
@@ -179,6 +185,18 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         else:
             server.local_provider.remove_tool("dynamic")
         return "changed"
+
+    @server.tool
+    def square(n: int) -> int:
+        """Square an integer; declares a typed result."""
+        return n * n
+
+    @server.tool
+    async def notify(ctx: Context) -> str:
+        """Send one upstream log message and one tools/list_changed notification."""
+        await ctx.info("fixture-log-notification")
+        await ctx.send_notification(mt.ToolListChangedNotification())
+        return "notified"
 
     @server.resource("fixture://value")
     def resource() -> str:

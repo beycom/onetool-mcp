@@ -20,6 +20,6 @@ Runtime-owned ContextVars carry the execution deadline, catalog permission/memo 
 
 `diagnostics.py` owns JSON event sinks, redaction, message cap and rotation. No call site logs code, arguments, results or exception payloads. Status keeps short redacted exception text. OAuth storage uses upstream KeyringStore with a secure-backend check, including secure-only chains. Token acquisition/refresh/identity remain upstream behavior.
 
-There are no packs, dynamic extensions, persistent Python sessions, automatic tool retries, global runtime singleton or duplicate sync API. Monty owns its sandbox subprocess workers; OneTool adds no independent worker pool. The retained V3-line release is an external upstream.
+There are no packs, dynamic extensions, automatic tool retries, global runtime singleton or duplicate sync API. Monty owns its sandbox subprocess workers. The sandbox provider holds one Monty pool for the runtime and, when `session.enabled`, one persistent Monty session; each is kept open by its own owner task, because Monty runs host callbacks in the task that entered it. Server namespaces dispatch through `Dispatch`, a `ClassInstance` subclass, because a persistent session keeps the first object bound to a name.
 
 Private planning contains the authoritative bundle, POCs, upstream issue drafts and evidence. Source builds without it. Known upstream gaps have local drafts because external filing is not authorized. Remove local stand-ins when a tested upstream API replaces them.
