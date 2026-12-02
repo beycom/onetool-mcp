@@ -16,7 +16,7 @@ The public skill lives in `skills/ot`. `SKILL.md` is hand-written; its Python an
 
 `just skill-eval` checks that the skill steers an agent well. It runs real Claude Code sessions, with and without the skill, against a gateway in front of the fixture servers in `tests/skill_eval`, and grades each trace: correct answer, number of OneTool calls, failed executes, size of the largest tool result, and whether local work stayed local. It needs a logged-in `claude` CLI and spends model usage, so it is not part of `just check`; run it after changing the skill, OneTool's tool descriptions or its error messages. Results go to `build/skill-eval/latest` in the layout the skill-creator review page reads. Runs vary, so read the traces before trusting a one-check difference.
 
-The executable is never built by these recipes. `just package` and `just test-package` build and test it; run them locally only when changing packaging or before a release.
+The self-contained executable is for a release and its final testing only. No recipe above builds it, and development, tests, the skill evaluation and POCs all run the Python package. `just package` and `just test-package` build and test it; run them when changing packaging or preparing a release.
 
 Every real-client test takes its MCP protocol era from `ONETOOL_TEST_MODE` (`MODE` in `tests/test_gateway.py`): `auto`, the default, negotiates 2026-07-28; `legacy` pins the 2025-11-25 handshake. `just test-eras` runs both. Behaviour that differs by era is asserted, or marked as a strict expected failure that names the upstream defect.
 

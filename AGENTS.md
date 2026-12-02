@@ -64,4 +64,5 @@ just lint     # linters
 ## Testing constraints
 
 - Never use `example.com` in tests or examples. Use the fixture servers or omit URLs.
+- Develop, test, evaluate and run POCs against the Python package (`uv run onetool`). The self-contained executable is for a release and its final testing only: `just package`, then `just test-package`.
 - Test through a real MCP client against the fixture servers. Test what OneTool owns, not FastMCP's behavior.
