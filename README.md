@@ -15,7 +15,7 @@ just package
 build/package/onetool/onetool --version
 ```
 
-The archive `dist/onetool-4.0.0rc1-macos-arm64.tar.gz` holds an `onetool/` folder; keep the folder together, because the executable loads its runtime and the Monty worker from `onetool/_internal/`. `uv run python scripts/release.py manifests dist --base-url URL` writes a Homebrew formula for it. The executable is ad-hoc signed only: macOS quarantines a browser download, so clear that with `xattr -dr com.apple.quarantine onetool`. Linux x86_64 and aarch64 (glibc 2.28 or later) and Windows x86_64 builds come from CI.
+The archive `dist/onetool-4.0.0rc1-macos-arm64.tar.gz` holds an `onetool/` folder; keep the folder together, because the executable loads its runtime and the Monty worker from `onetool/_internal/`. `uv run python scripts/release.py manifests dist --base-url URL` writes a Homebrew formula for it. The executable is ad-hoc signed only: macOS quarantines a browser download, so clear that with `xattr -dr com.apple.quarantine onetool`. Linux and Windows executables are not built yet; use the wheel there.
 
 **Wheel with uv.** The installer script downloads uv and a managed Python 3.12, so it needs network access but no separately installed Python:
 

@@ -44,7 +44,6 @@ def line_counts(root: Path) -> dict[str, int]:
             root / "pyproject.toml",
             root / ".wtp.yml",
             root / ".github/workflows/check.yml",
-            root / ".github/workflows/release.yml",
             *list((root / "packaging").glob("*")),
         ],
         "tests": list((root / "tests").rglob("*.py")),

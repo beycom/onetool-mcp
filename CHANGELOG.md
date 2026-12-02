@@ -8,7 +8,7 @@ V4 removes bundled packs, extension loading, direct HTTP ingress, dashboards, sn
 
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code. One `search` now returns parameters and return shapes.
 
-The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, with Linux and Windows builds from CI, alongside the wheel.
+The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 
 This candidate is not published. A real OAuth login, UAT, main cutover and publishing remain open.
 
