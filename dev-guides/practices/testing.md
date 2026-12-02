@@ -20,7 +20,7 @@ The executable is never built by these recipes. `just package` and `just test-pa
 
 Every real-client test takes its MCP protocol era from `ONETOOL_TEST_MODE` (`MODE` in `tests/test_gateway.py`): `auto`, the default, negotiates 2026-07-28; `legacy` pins the 2025-11-25 handshake. `just test-eras` runs both. Behaviour that differs by era is asserted, or marked as a strict expected failure that names the upstream defect.
 
-CI runs `just check` and `just test-installed` on Blacksmith runners for Linux x64, Linux ARM, Windows x64 and macOS Apple Silicon, plus one Linux run on the legacy era. Tests never signal a process to probe it (`os.kill` terminates on Windows); use `gone(pid)` from `tests/test_gateway.py`. Mode-bit assertions are POSIX-only.
+CI runs `just check` and `just build` on one Linux runner. Tests never signal a process to probe it (`os.kill` terminates on Windows); use `gone(pid)` from `tests/test_gateway.py`. Mode-bit assertions are POSIX-only.
 
 `tests/fixtures/fixture_server.py` is the same module used in the private POCs. It serves stdio or loopback HTTP. Tools cover typed/text/image/error results, state, progress, delay/cancellation events, catalog changes, oversized output and a side effect followed by connection loss. Tests observe PIDs and append events.
 
