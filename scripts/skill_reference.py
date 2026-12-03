@@ -28,6 +28,8 @@ STATES = {
     "connecting": "Being connected by an enable or restart.",
     "ready": "Connected; its tools are listed.",
     "error": "The last connection or call failed; see `last_error` and `failure`.",
+    "needs_login": "An OAuth server with no stored login. Search and lists skip it; enable "
+    "it to open the browser login.",
     "disabled": "Off in the config or for this session. Enable it to use it.",
 }
 

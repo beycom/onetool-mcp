@@ -28,7 +28,8 @@ SERVER_ACTIONS = {
     "status": "One server's state, tool count and last sanitized error; connects to nothing",
     "enable": "Connect a server now for this session and report its tool count",
     "disable": "Remove a server from discovery for this session and close it",
-    "restart": "Reread one server's definition from disk and reconnect it",
+    "restart": "Reread one server's definition from disk and reconnect it, or every enabled "
+    "server with no name; the Python session is kept",
     "refresh": "Read one server's tool list again, or every enabled server's with no name",
 }
 
@@ -134,7 +135,10 @@ class Operations:
             return {"servers": gateway.status_snapshot()["servers"]}
         if action == "refresh" and name is None:
             names = [n for n, backend in gateway.backends.items() if backend.enabled]
-            return {"servers": {n: await self.refresh(n) for n in names}}
+            return {"servers": {n: await self.refresh(n, login=False) for n in names}}
+        if action == "restart" and name is None:
+            names = [n for n, backend in gateway.backends.items() if backend.enabled]
+            return {"servers": {n: await self.act("restart", n) for n in names}}
         if action == "refresh" and name in gateway.backends:
             return {"server": name, **await self.refresh(name)}
         if name not in gateway.backends:
@@ -161,8 +165,6 @@ class Operations:
                     raise ToolError("Server absent from disk config; use reload to apply removals")
             if action == "disable":
                 backend.session_enabled = False
-            if action == "restart":
-                await gateway.sandbox.reset(f"server {name} was restarted")
             if action in {"disable", "restart"}:
                 backend.accepting = False
                 try:
@@ -231,21 +233,26 @@ class Operations:
                 if backend.state != "ready":
                     backend.state = "connecting"
                 backend.forget_tools()
+                backend.allow_login = True  # An explicit enable or restart may sign in.
                 try:
                     await backend.catalog()
                 except Exception:
                     details["error_category"] = "unavailable"
+                finally:
+                    backend.allow_login = False
             else:
                 backend.state = "disabled"
             return {"server": name, **gateway.status_snapshot()["servers"][name], **details}
 
-    async def refresh(self, name: str) -> dict[str, Any]:
-        """Read one enabled server's tools again; connects it if needed."""
+    async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
+        """Read one enabled server's tools again; connects it if needed. A named refresh may
+        start a browser login; refreshing every server never does."""
         backend = self.gateway.backends[name]
         if not backend.enabled:
             raise ToolError(f"{name} is disabled; enable it first")
         before = {tool.name for tool in backend.tools or ()}
         backend.forget_tools()
+        backend.allow_login = login
         try:
             after = {tool.name for tool in await backend.catalog()}
         except Exception:
@@ -253,6 +260,8 @@ class Operations:
                 **self.gateway.status_snapshot()["servers"][name],
                 "error_category": "unavailable",
             }
+        finally:
+            backend.allow_login = False
         return {
             **self.gateway.status_snapshot()["servers"][name],
             "added": sorted(after - before),

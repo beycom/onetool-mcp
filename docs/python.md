@@ -81,7 +81,7 @@ totals["seen"] += 1
 return totals
 ```
 
-Concurrent executions queue on the session and share its names. The session is discarded, and the next execution starts with a line saying why, after a time or memory limit, reaching `session.max_host_calls`, a cancelled or timed-out execution, an idle period longer than `session.idle_timeout_seconds`, `onetool_reload`, or a restart of any server. Pass `"reset": true` to `execute` to discard it on purpose. `onetool_status` shows whether a session exists and its age, never its values. Set `session.enabled: false` for a fresh namespace on every execution; see [configuration](config.md#python-session).
+Concurrent executions queue on the session and share its names. The session is discarded, and the next execution starts with a line saying why, after a time or memory limit, reaching `session.max_host_calls`, a cancelled or timed-out execution, an idle period longer than `session.idle_timeout_seconds`, or `onetool_reload`. Restarting a server keeps the session; a value fetched from it before the restart is still there. Pass `"reset": true` to `execute` to discard it on purpose. `onetool_status` shows whether a session exists and its age, never its values. Set `session.enabled: false` for a fresh namespace on every execution; see [configuration](config.md#python-session).
 
 ## Deadlines and uncertain outcomes
 

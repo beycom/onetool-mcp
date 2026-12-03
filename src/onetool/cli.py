@@ -9,6 +9,10 @@ from pathlib import Path
 from onetool import __version__
 from onetool.config import ConfigError, load_config
 
+# Used when no path is given: the project's own OneTool folder in the working directory.
+DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
+DEFAULT_SECRETS = Path(".onetool/secrets.yaml")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(
@@ -21,17 +25,17 @@ def main() -> int:
         ("check-config", "validate config locally"),
     ]:
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("--config", type=Path, required=True)
+        command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
         command.add_argument("--secrets", type=Path)
     init = commands.add_parser("init", help="create a starter config explicitly")
     init.add_argument("--config", type=Path, required=True)
     init.add_argument("--force", action="store_true")
     secrets_command = commands.add_parser("secrets", help="manage an explicit secrets file")
     secret_actions = secrets_command.add_subparsers(dest="secret_action", required=True)
-    for action in ("init", "set", "encrypt", "status", "rotate", "audit"):
+    for action in ("init", "set", "unset", "encrypt", "status", "rotate", "audit"):
         child = secret_actions.add_parser(action)
-        child.add_argument("--secrets", type=Path, required=True)
-        if action == "set":
+        child.add_argument("--secrets", type=Path, default=DEFAULT_SECRETS)
+        if action in {"set", "unset"}:
             child.add_argument("name")
     args, extra = parser.parse_known_args()
     if extra:
@@ -43,7 +47,14 @@ def main() -> int:
         from onetool.secrets import SecretManager
 
         try:
-            value = getpass.getpass("Secret value: ") if args.secret_action == "set" else None
+            value = None
+            if args.secret_action == "set":
+                # Piped input is read quietly; getpass warns when it cannot hide a terminal.
+                value = (
+                    getpass.getpass("Secret value: ")
+                    if sys.stdin.isatty()
+                    else sys.stdin.readline().rstrip("\r\n")
+                )
             report = SecretManager(args.secrets).run(
                 args.secret_action, getattr(args, "name", None), value
             )
@@ -66,20 +77,38 @@ def main() -> int:
             detail = str(exc) if isinstance(exc, InitializationError) else type(exc).__name__
             print(f"cannot initialize config: {detail}", file=sys.stderr)
             return 2
+    if args.config is None:
+        if not DEFAULT_CONFIG.is_file():
+            print(
+                f"No --config given and no config at {DEFAULT_CONFIG.absolute()}; "
+                "pass --config PATH or create it with onetool init",
+                file=sys.stderr,
+            )
+            return 2
+        args.config = DEFAULT_CONFIG
+        if args.secrets is None and DEFAULT_SECRETS.is_file():
+            args.secrets = DEFAULT_SECRETS
     try:
-        config = load_config(
-            args.config, secrets_path=args.secrets, defer_errors=args.command == "serve"
-        )
+        config = load_config(args.config, secrets_path=args.secrets, defer_errors=True)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         return 2
     if args.command == "check-config":
-        print("Config valid", file=sys.stderr)
+        from onetool.config import requirements
+
+        print(
+            "Config valid" if not config.server_errors else "Config has problems", file=sys.stderr
+        )
         for source in config.sources:
             print(f"Source: {source}", file=sys.stderr)
-        for name, source in config.server_sources.items():
-            print(f"Server {name}: {source}", file=sys.stderr)
-        return 0
+        if config.secrets_path:
+            print(f"Secrets: {config.secrets_path}", file=sys.stderr)
+        for name, line in requirements(config).items():
+            print(f"Server {name}: {config.server_sources[name]}", file=sys.stderr)
+            print(f"  {line}", file=sys.stderr)
+        for message in config.server_errors.values():
+            print(message, file=sys.stderr)
+        return 2 if config.server_errors else 0
     try:
         # These imports can create runtime objects; validation never imports them.
         from onetool.gateway import serve

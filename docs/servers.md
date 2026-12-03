@@ -26,7 +26,7 @@ Use explicit headers or upstream OAuth. Store credential values in an explicit `
 
 OAuth tokens go through FastMCP's `token_storage` argument to upstream KeyringStore. OneTool requires a secure macOS, Windows, SecretService or KWallet backend. A keyring chain is accepted only when every child is secure. Select a supported system backend if your default chain includes plaintext storage.
 
-No plaintext fallback exists. If secure storage is unavailable, that server reports an auth error while unauthenticated servers remain usable. The OAuth browser can open during discovery or a tool operation, never during config validation. A real browser login remains an owner release check for this candidate.
+No plaintext fallback exists. If secure storage is unavailable, that server reports an auth error while unauthenticated servers remain usable. An OAuth server with no stored login shows state `needs_login`: search, help, proxy listing and tool calls skip it and never open a browser. `onetool_servers(action="enable", name=...)` (or a restart or refresh of that one server) starts the browser login, with up to 300 seconds to finish it. A stored login that later needs the browser again is refused the same way until you enable the server. A real browser login remains an owner release check for this candidate.
 
 Upstream KeyringStore has a 2,560-byte value limit on Windows. Oversized token records fail; OneTool does not implement a chunk store. Other-platform installation and OAuth behavior have not been exercised by the macOS candidate proof.
 

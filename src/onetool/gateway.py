@@ -46,7 +46,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
 from onetool import __version__
-from onetool.config import HttpServer, LoadedConfig, StdioServer
+from onetool.config import BasicAuth, HttpServer, LoadedConfig, StdioServer
 from onetool.diagnostics import Redactor, event, failure_details, logging_context
 from onetool.listing import Listed
 from onetool.names import ToolNames, matches
@@ -109,6 +109,29 @@ def oauth_storage(name: str) -> KeyringStore:
             "No plaintext fallback."
         ) from None
     return KeyringStore(service_name="onetool-mcp")
+
+
+# Seconds an explicit enable, restart or refresh may spend on a browser login.
+LOGIN_SECONDS = 300
+
+
+class NeedsLogin(ToolError):
+    category = "authentication"
+
+
+class LoginGuard(OAuth):
+    """FastMCP's OAuth, with its public browser hook refused unless a login was asked for.
+
+    Search, help and listing never open a browser; an explicit enable does (F16).
+    Proved in planning/tmp/2026-12-03-proxied-tools/poc_login.py.
+    """
+
+    backend: Backend
+
+    async def redirect_handler(self, authorization_url: str) -> None:
+        if not self.backend.allow_login:
+            raise NeedsLogin(self.backend.login_message())
+        await super().redirect_handler(authorization_url)
 
 
 class MetadataClient(StatefulProxyClient[Any]):
@@ -224,6 +247,8 @@ class Backend:
         self.former: dict[str, str] = {}  # any earlier spelling -> new name
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
+        self.allow_login = False  # Only an explicit enable, restart or refresh signs in.
+        self.oauth: LoginGuard | None = None
         self.capabilities: dict[str, bool] = {}
         if name in self.loaded_config.server_errors:
             self.state = "error"
@@ -265,12 +290,16 @@ class Backend:
                 }
             else:
                 target = {"transport": "http", "url": config.url, "headers": config.headers}
-                if config.auth:
-                    target["auth"] = OAuth(
+                if isinstance(config.auth, BasicAuth):
+                    target["headers"] = {**config.headers, "Authorization": config.auth.header()}
+                elif config.auth:
+                    oauth = LoginGuard(
                         mcp_url=config.url,
                         scopes=config.auth.scopes,
                         token_storage=oauth_storage(self.name),
                     )
+                    oauth.backend = self
+                    self.oauth = target["auth"] = oauth
             # Public canonical conversion, with the one unsupported config option applied
             # through the public transport. P10 proves both stderr and OAuth wiring.
             transport = (
@@ -311,9 +340,36 @@ class Backend:
         self.tools = None
         self.observed_at = None
 
+    def login_message(self) -> str:
+        return (
+            f"{self.name} needs a browser login; "
+            f'onetool_servers(action="enable", name="{self.name}") starts it'
+        )
+
+    async def needs_login(self) -> bool:
+        """An OAuth server with no stored login, read without starting a flow."""
+        config = self.config
+        if not isinstance(config, HttpServer) or config.auth is None or config.auth.type != "oauth":
+            return False
+        if self.allow_login:
+            return False
+        if self.client is None:
+            self.get_client()
+        assert self.oauth is not None
+        return await self.oauth.token_storage_adapter.get_tokens() is None
+
     async def catalog(self) -> list[Tool]:
         """The kept tool list; reads the server only when it has not been read since a refresh."""
         async with self.listing:
+            if self.tools is None:
+                try:
+                    login = await self.needs_login()
+                except Exception as exc:
+                    self.failure(exc)  # Such as keyring storage that is unavailable.
+                    raise
+                if login:
+                    self.state, self.last_error = "needs_login", self.login_message()
+                    raise NeedsLogin(self.login_message())
             if self.tools is None:
                 self.tools = list(await self.provider.list_tools())
                 self.observed_at = time.monotonic()
@@ -356,6 +412,8 @@ class BackendCalls(Middleware):
 
     def timeout(self) -> float:
         timeout = self.backend.config.timeout_seconds
+        if self.backend.allow_login:
+            timeout = max(timeout, LOGIN_SECONDS)
         deadline = self.backend.gateway.deadline.get()
         return min(timeout, max(0, deadline - time.monotonic())) if deadline else timeout
 

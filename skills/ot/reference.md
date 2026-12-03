@@ -166,7 +166,7 @@ A result over the inline cap is saved, and a receipt with `handle`, `path`, `siz
 | `status` | One server's state, tool count and last sanitized error; connects to nothing |
 | `enable` | Connect a server now for this session and report its tool count |
 | `disable` | Remove a server from discovery for this session and close it |
-| `restart` | Reread one server's definition from disk and reconnect it |
+| `restart` | Reread one server's definition from disk and reconnect it, or every enabled server with no name; the Python session is kept |
 | `refresh` | Read one server's tool list again, or every enabled server's with no name |
 
 Server states in `onetool_status` and `onetool_servers`:
@@ -177,6 +177,7 @@ Server states in `onetool_status` and `onetool_servers`:
 | `connecting` | Being connected by an enable or restart. |
 | `ready` | Connected; its tools are listed. |
 | `error` | The last connection or call failed; see `last_error` and `failure`. |
+| `needs_login` | An OAuth server with no stored login. Search and lists skip it; enable it to open the browser login. |
 | `disabled` | Off in the config or for this session. Enable it to use it. |
 
 ## Failures

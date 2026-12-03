@@ -62,8 +62,11 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
 
         await execute(client, "w = 1")
         await client.call_tool("onetool_servers", {"action": "restart", "name": "alpha"})
-        restarted = await execute(client, "return 4")
-        assert "server alpha was restarted" in str(restarted.content)
+        restarted = await execute(client, "return w + 3")
+        assert restarted.content[-1].text == "4" and "reset" not in str(restarted.content)
+        everything = await client.call_tool("onetool_servers", {"action": "restart"})
+        assert set(everything.data["servers"]) == {"alpha"}
+        assert (await execute(client, "return w")).content[-1].text == "1"
 
         status = (await client.call_tool("onetool_status", {})).data["sandbox"]["session"]
         assert status["enabled"] and status["active"] and status["age_seconds"] >= 0

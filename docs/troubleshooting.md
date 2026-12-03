@@ -16,15 +16,15 @@ Raw upstream stderr is discarded because it can contain arguments, results or se
 
 Check referenced variable names and whether they are set. A header and OAuth cannot be used together for one server. OAuth requires a supported secure system keyring; a mixed secure/plaintext chain is rejected. Keyring storage failure does not fall back to a file.
 
-For credentials, prefer `${NAME}` references. Values of eight characters or more from the secrets file, the process environment, server `env` and headers are masked in errors and logs; shorter values and defaults are not, so ordinary text stays readable. Payloads are never intentionally logged. Paths in status/logs are local diagnostics and can identify your account.
+For credentials, prefer `${NAME}` references. Values of eight characters or more from the secrets file, the process environment, and literal server `env` and header values are masked in errors and logs; shorter values, defaults and values from the top-level `env` are not, so ordinary text stays readable. Payloads are never intentionally logged. Paths in status/logs are local diagnostics and can identify your account.
 
 ## Server controls and reload
 
-`onetool_servers(action, name=None)` replaces the old restart tool. Actions are `list`, `status`, `enable`, `disable` and `restart`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values. Unknown names list configured names.
+`onetool_servers(action, name=None)` replaces the old restart tool. Actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values. Unknown names list configured names.
 
 Enable connects immediately and reports a tool count; an already-ready server is unchanged. Disable removes that server from discovery, waits up to five seconds for its calls, cancels the rest and closes its process. Calls to other servers continue. Toggles never edit YAML and reset on successful reload or gateway process restart. Interrupted outcomes are unknown and must not be replayed.
 
-Restart validates the whole disk config first, refreshes only the named definition and reconnects it enabled for the session. Other connections/overrides stay intact; the response lists definitions needing reload and settings needing a gateway restart. A server restart also discards the Python session. Invalid disk config changes nothing. Controls are serialized against reload.
+Restart validates the whole disk config first, refreshes only the named definition and reconnects it enabled for the session; with no name it restarts every enabled server the same way. Other connections/overrides stay intact; the response lists definitions needing reload and settings needing a gateway restart. The Python session is kept. Refresh rereads a server's tool list, or every enabled server's with no name. Invalid disk config changes nothing. Controls are serialized against reload.
 
 `onetool_reload()` validates the complete candidate before draining all work and replacing all backends. Invalid config leaves connections and overrides untouched. Changed execution, session, logging and `client_hints` settings require a gateway process restart. A successful reload clears overrides, discards the Python session and reconnects lazily.
 

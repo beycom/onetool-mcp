@@ -48,6 +48,8 @@ async def test_python_and_native_request_examples(tmp_path: Path) -> None:
 
 def test_yaml_examples_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FIXTURE_TOKEN", "owned-doc-secret")
+    for name in ["ATLASSIAN_EMAIL", "ATLASSIAN_TOKEN", "GITHUB_WORK_TOKEN", "GITHUB_HOME_TOKEN"]:
+        monkeypatch.setenv(name, "owned-doc-value")
     for example in (ROOT / "examples").glob("*.yaml"):
         shutil.copyfile(example, tmp_path / example.name)
     for path in documents():

@@ -118,6 +118,8 @@ OneTool keeps each server's tool list after reading it. If a server added a tool
 
 `ot.stats()` inside `execute`, or the `usage` section of `onetool_status`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
 
+A server in state `needs_login` has no stored browser login. Search skips it and nothing opens a browser until `onetool_servers` enables it; ask the user before you do, since they must finish the login.
+
 When a server's tools are missing, read its state and error before anything else; the failure's `category` and `next_action` say what is wrong. Fixing a command, URL or credential is the user's change to make: explain it and let them edit the config and reload. [reference.md](reference.md#server-controls) covers states, failure categories and limits.
 
 ## Two rules

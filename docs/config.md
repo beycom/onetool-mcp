@@ -2,7 +2,9 @@
 
 Create a starter with `onetool init --config PATH`, then run its printed validation command. Missing parent directories are created. Existing files are unchanged unless `--force` is supplied; force names the backup and refuses symlinks. A failed replacement restores the original when possible.
 
-Pass an explicit path to `onetool serve --config PATH` or `onetool check-config --config PATH`. OneTool does not search parent directories, load `.env` or migrate older configs. Validation never launches a process, connects to a server or opens an OAuth login.
+With no `--config`, `onetool serve` and `onetool check-config` use `.onetool/onetool.yaml` in the working folder, and `.onetool/secrets.yaml` beside it when that file exists; a missing default is an error that names the path. `--config PATH` uses that file, with a secrets file only when `--secrets PATH` is given too. OneTool does not search parent directories, load `.env` or migrate older configs.
+
+`onetool check-config` reports every unset variable in one run, then lists each server with its source file, its transport, the variables it needs and whether each is set, and the login it needs. It exits 2 when anything is missing. Validation never launches a process, connects to a server, reads the keychain or opens an OAuth login.
 
 Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate keys, unsafe tags, anchors and aliases fail validation. Types are strict. A boolean is not a timeout or byte count.
 
@@ -45,13 +47,25 @@ The child receives the upstream MCP default environment plus `env`. On the teste
 | `transport` | Required | `http`, using Streamable HTTP |
 | `url` | Required | HTTPS endpoint; loopback HTTP is allowed for development |
 | `headers` | `{}` | String header values |
-| `auth` | `null` | Upstream OAuth configuration |
+| `auth` | `null` | Upstream OAuth or Basic auth |
 | `enabled` | `true` | Include the server |
 | `timeout_seconds` | `30` | Per-server request timeout |
 
 URLs must have a host and must not include embedded usernames/passwords or fragments. Caller credentials are not implicitly forwarded. Stdio-only fields on HTTP entries, and HTTP-only fields on stdio entries, fail validation.
 
-OAuth has exactly `type: oauth` and optional `scopes: [read, write]`. An Authorization header and OAuth together fail validation. See [server authentication](servers.md#authentication).
+OAuth has exactly `type: oauth` and optional `scopes: [read, write]`. Basic auth, as Atlassian's hosted server wants from an email and an API token, is `type: basic` with `username` and `password`; both accept `${NAME}`, and OneTool sends `Authorization: Basic` with their base64 form, masked like any header. An Authorization header beside either fails validation.
+
+```yaml
+version: 4
+servers:
+  confluence:
+    transport: http
+    url: https://mcp.atlassian.com/v1/sse
+    auth:
+      type: basic
+      username: ${ATLASSIAN_EMAIL}
+      password: ${ATLASSIAN_TOKEN}
+``` See [server authentication](servers.md#authentication).
 
 ## Environment references
 
@@ -69,7 +83,7 @@ servers:
       X-Fixture-Token: ${FIXTURE_TOKEN}
 ```
 
-Use environment references for credentials. A value becomes a mask, removed from logs, errors and status, when it is at least eight characters long and it is a server `env` or header value, a URL query value, or a value a reference pulls from the secrets file or the process environment. A `${NAME:-default}` default used in an argument is not a mask. Shorter values are never masks, because a mask such as `1` would be removed from every timestamp and line number. Literal argument values are not masks. Payloads are never intentionally logged.
+Use environment references for credentials. A value becomes a mask, removed from logs, errors and status, when it is at least eight characters long and it is a literal server `env` or header value, a URL query value, or a value a reference pulls from the secrets file or the process environment. Values from the config's own top-level `env` are never masks, even when a server refers to them, so put ordinary settings such as a site address there and keep them readable in results. A `${NAME:-default}` default used in an argument is not a mask. Shorter values are never masks, because a mask such as `1` would be removed from every timestamp and line number. Literal argument values are not masks. Payloads are never intentionally logged.
 
 ## Python session
 
@@ -205,15 +219,38 @@ The keyring protects secrets at rest only. On Windows Credential Manager and Lin
 
 ## Secrets
 
-Pass `--secrets PATH` explicitly to `serve` or `check-config`. The file is a flat mapping of variable names to strings, using the same strict one-document, 1 MiB YAML limits. No file is discovered automatically. `check-config` checks references and shape without decrypting or accessing the keychain. Serve decrypts an `age1enc:` value only when a connection references it. A missing identity, insecure keyring or malformed value fails that server only, with no plaintext fallback.
+Pass `--secrets PATH` to `serve` or `check-config`, or rely on the default `.onetool/secrets.yaml` when no `--config` is given either. The file is a flat mapping of variable names to strings, using the same strict one-document, 1 MiB YAML limits. `check-config` checks references and shape without decrypting or accessing the keychain. Serve decrypts an `age1enc:` value only when a connection references it. A missing identity, insecure keyring or malformed value fails that server only, with no plaintext fallback.
 
-Owner commands are `onetool secrets init|encrypt|status|rotate|audit --secrets PATH` and `onetool secrets set NAME --secrets PATH`. Set prompts without echo; never put values in arguments.
+Owner commands are `onetool secrets init|encrypt|status|rotate|audit`, `onetool secrets set NAME` and `onetool secrets unset NAME`; each takes `--secrets PATH` and defaults to `.onetool/secrets.yaml`. Set prompts without echo, or reads one line from piped input without a warning; never put values in arguments. Unset removes a name and needs no identity.
 
 Each secrets file has its own age X25519 identity. `init` creates it in the supported system keyring and writes a random `_onetool_identity` ID into the file; the keyring account is `secrets-identity/<ID>` under service `onetool-mcp`. Run `init` before `set`: `set` refuses without an identity and never writes plaintext. A file you write by hand may still hold plain values, and `encrypt` converts them. Writes are atomic and owner-only on macOS and Linux; Windows does not use mode bits, so status reports `owner_only: null` there.
 
 `rotate` re-encrypts one file under a new identity and a new ID, then removes the old keyring entry. Other secrets files are unaffected. At every step the file on disk names an identity that is in the keyring; on failure the prior file is restored. A copy of the file made before a rotation, such as a backup or another worktree's copy, can no longer be decrypted afterwards. No plaintext backup is made. Status and audit show key names, storage form, permissions and identity presence, never values; audit also names plain values too short to redact.
 
 Secrets-file values of eight characters or more, including decrypted values, are masked in diagnostics and in returned and stored results. `set` warns when a value is shorter. Real platform keychain prompts remain an owner check.
+
+## Several instances of one server
+
+Give each instance its own server name and its own variables, such as a work and a home GitHub or one browser per Playwright profile. Tool names and usage counts stay apart because each server's name is its namespace.
+
+```yaml
+version: 4
+servers:
+  gh_work:
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    description: Work GitHub
+    headers:
+      Authorization: Bearer ${GITHUB_WORK_TOKEN}
+  gh_home:
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    description: Personal GitHub
+    headers:
+      Authorization: Bearer ${GITHUB_HOME_TOKEN}
+```
+
+Shared settings can live in an [include](#includes); each server entry still states its whole definition.
 
 ## Includes
 

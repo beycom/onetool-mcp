@@ -30,6 +30,20 @@ class OAuthConfig(StrictModel):
     scopes: list[str] = Field(default_factory=list)
 
 
+class BasicAuth(StrictModel):
+    """HTTP Basic auth from two values, such as an email and an API token."""
+
+    type: Literal["basic"]
+    username: Annotated[str, Field(min_length=1)]
+    password: Annotated[str, Field(min_length=1)]
+
+    def header(self) -> str:
+        import base64
+
+        raw = f"{self.username}:{self.password}".encode()
+        return "Basic " + base64.b64encode(raw).decode()
+
+
 class ArgumentCuration(StrictModel):
     description: str | None = None
     default: str | int | float | bool | None = None
@@ -119,12 +133,12 @@ class HttpServer(Server):
     transport: Literal["http"]
     url: str
     headers: dict[str, str] = Field(default_factory=dict)
-    auth: OAuthConfig | None = None
+    auth: Annotated[OAuthConfig | BasicAuth, Field(discriminator="type")] | None = None
 
     @model_validator(mode="after")
     def auth_conflict(self) -> Self:
         if self.auth and any(key.lower() == "authorization" for key in self.headers):
-            raise ValueError("Authorization header conflicts with OAuth")
+            raise ValueError(f"Authorization header conflicts with {self.auth.type} auth")
         return self
 
 
@@ -331,15 +345,43 @@ def resolve_values(
     def substitute(value: str) -> str:
         return variables.text(value, runtime=runtime)
 
-    if isinstance(server, StdioServer):
-        env = {key: substitute(value) for key, value in {**variables.shared, **server.env}.items()}
-        variables.masks.update(value for value in env.values() if maskable(value))
-        return server.model_copy(update={"args": [substitute(v) for v in server.args], "env": env})
-    url = substitute(server.url)
+    def mask(template: str, value: str) -> None:
+        # A literal written in a server's env or headers can be a credential; a value made
+        # only from the config's own top-level env is not, so it stays readable (F21).
+        if maskable(value) and not variables.shared_only(template):
+            variables.masks.add(value)
+
+    variables.missing = set()
+    try:
+        if isinstance(server, StdioServer):
+            env = {key: substitute(value) for key, value in variables.shared.items()}
+            for key, template in server.env.items():
+                env[key] = substitute(template)
+                mask(template, env[key])
+            args = [substitute(v) for v in server.args]
+            variables.check_missing()
+            return server.model_copy(update={"args": args, "env": env})
+        url = substitute(server.url)
+        headers = {key: substitute(value) for key, value in server.headers.items()}
+        for key, template in server.headers.items():
+            mask(template, headers[key])
+        auth = server.auth
+        if isinstance(auth, BasicAuth):
+            auth = auth.model_copy(
+                update={
+                    "username": substitute(auth.username),
+                    "password": substitute(auth.password),
+                }
+            )
+            mask(server.auth.password, auth.password)  # type: ignore[union-attr]
+            variables.masks.add(auth.header())
+            variables.masks.add(auth.header().removeprefix("Basic "))
+        variables.check_missing()
+    finally:
+        variables.missing = None
     if runtime or "${" not in url:
         _validate_url(url)
-    headers = {key: substitute(value) for key, value in server.headers.items()}
-    variables.masks.update(value for value in headers.values() if maskable(value))
+    server = server.model_copy(update={"auth": auth})
     if urlsplit(url).query:
         variables.masks.add(url)
         variables.masks.update(
@@ -407,3 +449,31 @@ def load_config(
         composed.sources,
         {name: composed.origin(("servers", name)) for name in model.servers},
     )
+
+
+def requirements(config: LoadedConfig) -> dict[str, str]:
+    """For check-config: each server's transport, the variables and login it needs, and
+    whether each variable is set. Reads no keychain and launches nothing."""
+    from onetool.secrets import REFERENCE
+
+    report = {}
+    for name, template in config.templates.items():
+        names = sorted(set(REFERENCE.findall(template.model_dump_json())), key=lambda m: m[0])
+
+        def state(variable: str, default: str) -> str:
+            if config.variables and config.variables.present(variable):
+                return "set"
+            return "default" if default else "missing"
+
+        variables = [f"{variable} ({state(variable, default)})" for variable, default in names]
+        parts = [template.transport if template.enabled else f"{template.transport}, disabled"]
+        if variables:
+            parts.append("needs " + ", ".join(variables))
+        if isinstance(template, HttpServer) and template.auth is not None:
+            parts.append(
+                "browser login (OAuth) on first enable"
+                if template.auth.type == "oauth"
+                else "Basic auth"
+            )
+        report[name] = "; ".join(parts)
+    return report

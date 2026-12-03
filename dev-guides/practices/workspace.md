@@ -6,7 +6,7 @@ Work on `feature/v4` or a child created with `just worktree-new BRANCH feature/v
 
 `just planning-status` reports the private repository's status. `just planning-link` repairs its link from the main checkout or a linked worktree. Planning commits require an explicit request and `just planning-commit` from the correct repository. Never stage the planning link/content in source. Push only when asked.
 
-The old checkout at `/Users/gavin/01-work-thor/projects/group-hobby/onetool-mcp` and its worktrees are preserved. Do not modify, clean or delete them. Archived refs and the verified all-refs bundle keep the earlier implementation readable.
+V3 is on `main` in the main checkout and on the `archive/pre-v4-main` branch. Do not modify either. Archived refs and the verified all-refs bundle keep the earlier implementation readable.
 
 New source worktrees must build without planning or local skills. CI reads only tracked source inputs. Planning records stay in their owning repository and are not package data.
 

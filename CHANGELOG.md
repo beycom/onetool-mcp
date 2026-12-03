@@ -14,6 +14,8 @@ OneTool owns `search` now: every hit carries the exact call line, `search` and `
 
 Proxy mode: `mode: proxy` on a server, or at the top level, lists its allowed tools to the client beside OneTool's own, narrowed by `proxy` patterns, compact by default (`detail: full` or `name` per server or tool). Direct calls return images as images; `code: false` keeps a tool out of Python; `read_only` and `destructive` override a server's marks. Every upstream call and call-form stumble is counted in `runtime/stats/usage.jsonl` beside the config, read with `ot.stats` or the `usage` section of `onetool_status`, with suggestions for what to list or unlist. A gateway that cannot start now prints why.
 
+Set-up: with no `--config`, OneTool uses `.onetool/onetool.yaml` and `.onetool/secrets.yaml`; `check-config` reports every unset variable and what each server needs; `onetool secrets unset` removes a value and piped `set` input is read quietly; `auth: {type: basic}` builds Basic auth from two values; an OAuth server with no stored login shows `needs_login` and opens a browser only on an explicit enable; restarting a server keeps the Python session, and restart with no name restarts them all; values from the top-level `env` are never masked.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 

@@ -135,6 +135,20 @@ class Variables:
             v for v in self.values.values() if maskable(v) and not v.startswith(PREFIX)
         }
         self.decrypted: dict[str, str] = {}
+        # While a server resolves: unset names, collected so one check reports them all.
+        self.missing: set[str] | None = None
+
+    def shared_only(self, template: str) -> bool:
+        """The template has references, and each one comes from the config's own env."""
+        names = [match.group(1) for match in REFERENCE.finditer(template)]
+        return bool(names) and all(
+            name in self.shared and name not in self.values for name in names
+        )
+
+    def check_missing(self) -> None:
+        if self.missing:
+            names = ", ".join(sorted(self.missing))
+            raise ConfigError(f"environment variables are not set: {names}")
 
     def present(self, name: str) -> bool:
         return name in self.values or name in self.shared or name in os.environ
@@ -159,11 +173,16 @@ class Variables:
                 if maskable(result):
                     self.protected.add(result)
             elif name in self.shared:
+                # The config's own values are never masks (F21); a secret they refer to is.
                 result = self.text(self.shared[name], runtime=runtime, stack=(*stack, name))
+                secret = False
             elif name in os.environ:
                 result = os.environ[name]
             elif default is not None:
                 result, secret = default, False
+            elif self.missing is not None:
+                self.missing.add(name)
+                return match.group(0)
             else:
                 raise ConfigError(f"environment variable is not set: {name}")
             if secret and maskable(result):
@@ -251,6 +270,13 @@ class SecretManager:
             if short:
                 report["too_short_to_redact"] = short
             return report
+        if action == "unset":
+            # Removing a value needs no decryption, so it works without the identity.
+            if name not in values:
+                raise ConfigError("unset: that name is not in the secrets file")
+            del values[name]
+            self._write(file_id, values)
+            return {"name": name, "removed": True}
         if action not in {"set", "encrypt", "rotate"}:
             raise ConfigError("Unknown secrets command")
         if current is None or file_id is None:

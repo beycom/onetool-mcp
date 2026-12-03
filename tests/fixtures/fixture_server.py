@@ -166,6 +166,16 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         return get_http_request().headers.get("X-Fixture-Token", "absent")
 
     @server.tool
+    def authorization_digest() -> str:
+        """SHA-256 of the Authorization header, so tests check it without seeing it."""
+        import hashlib
+
+        from fastmcp.server.dependencies import get_http_request
+
+        value = get_http_request().headers.get("Authorization", "")
+        return hashlib.sha256(value.encode()).hexdigest()
+
+    @server.tool
     def env_digests(keys: list[str]) -> dict:
         """Prove environment delivery without returning credential values."""
         import hashlib
