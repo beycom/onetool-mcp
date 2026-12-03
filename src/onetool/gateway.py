@@ -1,7 +1,7 @@
 """One process, native proxy providers and CodeMode. No execution engine.
 
-Public-API wiring is proved in planning/features/ready/[gateway]-v4/pocs/.
-The small catalog/lifecycle stand-ins correspond to upstream-gaps.md there.
+The small catalog and lifecycle stand-ins correspond to the upstream gap drafts in
+planning/features/done/[gateway]-v4/upstream-gaps.md.
 """
 
 from __future__ import annotations
@@ -136,7 +136,6 @@ class LoginGuard(OAuth):
     """FastMCP's OAuth, with its public browser hook refused unless a login was asked for.
 
     Search, help and listing never open a browser; an explicit enable does (F16).
-    Proved in planning/tmp/2026-12-03-proxied-tools/poc_login.py.
     """
 
     backend: Backend

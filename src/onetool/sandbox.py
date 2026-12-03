@@ -1,6 +1,6 @@
 """One public Monty provider for exact tool calls, bounded prints and batches.
 
-Public seam proved by P18. Upstream drafts: [gateway]-v4/pocs/upstream-gaps.md.
+Public seam proved by P18. Upstream drafts: planning/features/done/[gateway]-v4/upstream-gaps.md.
 """
 
 from __future__ import annotations

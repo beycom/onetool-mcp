@@ -1,7 +1,6 @@
 """Proxy mode: list chosen upstream tools to the client beside OneTool's own.
 
 One public Provider added to the gateway server, reading each server's kept tool list.
-Proved in planning/tmp/2026-12-03-proxied-tools/poc_gateway.py.
 """
 
 from __future__ import annotations

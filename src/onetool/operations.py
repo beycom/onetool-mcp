@@ -1,7 +1,7 @@
 """Small lifecycle glue proved in P5; upstream owns connections and processes.
 
 Replacement uses documented Provider extension points. Gap draft:
-planning/features/ready/[gateway]-v4/pocs/upstream-gaps.md#collision-rejection-and-whole-composition-replacement
+planning/features/done/[gateway]-v4/upstream-gaps.md#collision-rejection-and-whole-composition-replacement
 """
 
 from __future__ import annotations
