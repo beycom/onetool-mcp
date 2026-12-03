@@ -255,7 +255,7 @@ class Backend:
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
         self.allow_login = False  # Only an explicit enable, restart or refresh signs in.
-        self.cache = ToolCache(self.loaded_config.path.parent, name)
+        self.cache = ToolCache(self.loaded_config.runtime, name)
         self.cached: dict[str, Any] | None = None  # The cache the kept list came from, if any
         self.returns: dict[str, str] = {}  # Return shapes of cached tools, by full name
         self.checks: set[asyncio.Task[Any]] = set()

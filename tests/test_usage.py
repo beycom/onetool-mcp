@@ -44,7 +44,12 @@ def stub(directory: Path, **stats: object) -> usage.Usage:
     """Usage on its own, for the disk rules; real-client tests cover the reports."""
     model = SimpleNamespace(stats=StatsConfig.model_validate(stats))
     gateway = SimpleNamespace(
-        config=SimpleNamespace(path=directory / "onetool.yaml", model=model, server_sources={}),
+        config=SimpleNamespace(
+            path=directory / "onetool.yaml",
+            runtime=directory / "runtime",
+            model=model,
+            server_sources={},
+        ),
         client=None,
         listing=SimpleNamespace(snapshot=dict),
         server_of=lambda name: None,

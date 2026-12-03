@@ -68,8 +68,8 @@ def tool(item: dict[str, Any]) -> Tool:
 
 
 class ToolCache:
-    def __init__(self, folder: Path, server: str):
-        self.path = folder / "runtime" / "cache" / "tools" / f"{server}.json"
+    def __init__(self, runtime: Path, server: str):
+        self.path = runtime / "cache" / "tools" / f"{server}.json"
 
     def load(self, print_: str) -> dict[str, Any] | None:
         """The cached list if it was written for this definition, else None."""

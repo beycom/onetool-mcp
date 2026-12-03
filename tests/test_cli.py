@@ -137,3 +137,21 @@ def test_init_failed_write_restores_original(
     with pytest.raises(PermissionError):
         initialize(path, force=True)
     assert path.read_text() == "original" and not Path(str(path) + ".bak").exists()
+
+
+def test_every_command_has_one_function() -> None:
+    from onetool.cli import COMMANDS, build_parser
+
+    help_text = build_parser().format_help()
+    for name in COMMANDS:
+        assert name in help_text
+        extra = ["status"] if name == "secrets" else []
+        assert build_parser().parse_args([name, *extra]).command == name
+
+
+def test_runtime_folder_is_beside_the_config(tmp_path: Path) -> None:
+    from onetool.config import load_config
+
+    config = tmp_path / "onetool.yaml"
+    config.write_text("version: 4\nservers: {}\n")
+    assert load_config(config).runtime == tmp_path / "runtime"

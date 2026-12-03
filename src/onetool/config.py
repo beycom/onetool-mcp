@@ -346,6 +346,11 @@ class LoadedConfig:
     sources: tuple[Path, ...] = ()
     server_sources: dict[str, Path] = field(default_factory=dict)
 
+    @property
+    def runtime(self) -> Path:
+        """The folder beside the config that holds cache, results, usage counts and logs."""
+        return self.path.parent / "runtime"
+
     def redacted_env(self) -> dict[str, bool]:
         return {
             name: self.variables.present(name) if self.variables else name in os.environ

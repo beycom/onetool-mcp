@@ -351,7 +351,7 @@ class Gateway:
         self.results = ResultFiles(
             logger,
             config.model.execution.max_output_bytes,
-            config.path.parent / "runtime" / "results",
+            config.runtime / "results",
             protect=self.protect_value,
         )
         self.operations = Operations(self)

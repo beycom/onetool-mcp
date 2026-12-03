@@ -128,7 +128,7 @@ def tally(path: Path, since: float = 0) -> Tally | None:
 class Usage:
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
-        self.folder = gateway.config.path.parent / "runtime" / "stats"
+        self.folder = gateway.config.runtime / "stats"
         self.warning: str | None = None
         self.pruned: date | None = None  # The UTC day this process last deleted old files
         # Finished days, totalled once: path -> (mtime_ns, size, counts). Bounded by the
