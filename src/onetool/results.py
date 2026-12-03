@@ -71,6 +71,7 @@ def limited_json(value: Any, limit: int) -> bytearray:
 @dataclass(frozen=True)
 class ResultEntry:
     path: Path
+    size: int
     kind: str
     format: str
     source: str | None
@@ -117,12 +118,12 @@ class ResultFiles:
         self.hard_limit = 16 * 1024 * 1024
         self.directory_limit = 256 * 1024 * 1024
         self.directory: Path | None = None
-        self.files: deque[tuple[Path, int]] = deque()
-        self.total = 0
         self.handle_limit = 4096
         self.tombstone_limit = 1024
+        # The one index, oldest first; `total` is the size of its files, kept by `_add` and
+        # `_remove`. A tombstone records why a handle no longer has an entry.
         self.entries: OrderedDict[str, ResultEntry] = OrderedDict()
-        self.path_handles: dict[Path, str] = {}
+        self.total = 0
         self.tombstones: OrderedDict[str, str] = OrderedDict()
 
     def close(self) -> None:
@@ -132,9 +133,7 @@ class ResultFiles:
             Path(self.lock.name).unlink(missing_ok=True)
             self.lock.close()
             self.lock = None
-        self.files.clear()
         self.entries.clear()
-        self.path_handles.clear()
         self.tombstones.clear()
         self.total = 0
         self.directory = None
@@ -193,15 +192,11 @@ class ResultFiles:
         try:
             if self.directory is None:
                 self.directory = self.open_directory()
-            while self.files and (
+            while self.entries and (
                 self.total + len(raw) > self.directory_limit
                 or len(self.entries) >= self.handle_limit
             ):
-                oldest, size = self.files[0]
-                oldest.unlink(missing_ok=True)
-                self.files.popleft()
-                self._forget(oldest, "evicted")
-                self.total -= size
+                self._remove(next(iter(self.entries)), "evicted")
                 event(self.logger, "result_evicted")
             fd, name = tempfile.mkstemp(suffix=".json", dir=self.directory)
             path = Path(name)
@@ -211,8 +206,6 @@ class ResultFiles:
             except BaseException:
                 path.unlink(missing_ok=True)
                 raise
-            self.files.append((path, len(raw)))
-            self.total += len(raw)
         except OSError:
             return ToolResult(
                 content=(
@@ -237,10 +230,10 @@ class ResultFiles:
             if source
             else None
         )
-        self.entries[handle] = ResultEntry(
-            path, kind, detected, source, result.is_error, time.time()
+        self._add(
+            handle,
+            ResultEntry(path, len(raw), kind, detected, source, result.is_error, time.time()),
         )
-        self.path_handles[path] = handle
         receipt: dict[str, Any] = {
             "handle": handle,
             "path": str(path),
@@ -282,13 +275,18 @@ class ResultFiles:
             is_error=is_error,
         )
 
-    def _forget(self, path: Path, reason: str) -> None:
-        handle = self.path_handles.pop(path, None)
-        if handle is not None:
-            self.entries.pop(handle, None)
-            self.tombstones[handle] = reason
-            while len(self.tombstones) > self.tombstone_limit:
-                self.tombstones.popitem(last=False)
+    def _add(self, handle: str, entry: ResultEntry) -> None:
+        self.entries[handle] = entry
+        self.total += entry.size
+
+    def _remove(self, handle: str, reason: str) -> None:
+        """Delete a handle's file and entry, and record why in its tombstone."""
+        entry = self.entries.pop(handle)
+        entry.path.unlink(missing_ok=True)
+        self.total -= entry.size
+        self.tombstones[handle] = reason
+        while len(self.tombstones) > self.tombstone_limit:
+            self.tombstones.popitem(last=False)
 
     def _entry(self, handle: str | None) -> ResultEntry:
         if handle in self.entries:
@@ -417,11 +415,8 @@ class ResultFiles:
         return self.fit(result.structured_content)
 
     def _delete(self, handle: str) -> None:
-        entry = self._entry(handle)
-        entry.path.unlink(missing_ok=True)
-        self._forget(entry.path, "deleted")
-        self.files = deque((p, size) for p, size in self.files if p != entry.path)
-        self.total = sum(size for _, size in self.files)
+        self._entry(handle)  # An unknown or tombstoned handle is the caller's error.
+        self._remove(handle, "deleted")
 
     def _toc(self, entry: ResultEntry, envelope: dict[str, Any], text: str) -> list[dict[str, Any]]:
         if entry.format == "markdown":
@@ -597,11 +592,8 @@ class ResultFiles:
             return self._write(value, source)
         if action == "purge":
             count = len(self.entries)
-            for path, _ in self.files:
-                path.unlink(missing_ok=True)
-                self._forget(path, "deleted")
-            self.files.clear()
-            self.total = 0
+            for each in list(self.entries):
+                self._remove(each, "deleted")
             return {"deleted": count}
         if action == "query":
             return await self.worker(lambda: self.query(handle, expression))
@@ -629,12 +621,13 @@ class ResultFiles:
                 text + "\n" + value, source or entry.source, is_error=entry.is_error
             )
             temporary = receipt["handle"]
+            # The new file takes the old handle; the old file goes.
             new_entry = self.entries.pop(temporary)
+            self.total -= new_entry.size
             if handle in self.entries:
                 self._delete(handle)
             self.tombstones.pop(handle, None)
-            self.entries[handle] = new_entry
-            self.path_handles[new_entry.path] = handle
+            self._add(handle, new_entry)
             return self.fit({**receipt, "handle": handle})
         if action not in {"inspect", "toc", "slice", "read"}:
             raise ToolError("Unknown results action; use " + ", ".join(ACTIONS))

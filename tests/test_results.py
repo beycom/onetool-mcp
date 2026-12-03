@@ -272,6 +272,37 @@ def test_bounded_handle_index_and_tombstones(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_the_total_is_the_size_of_the_indexed_files(tmp_path: Path) -> None:
+    """Write, evict, delete, append and purge keep the total equal to the files on disk."""
+
+    async def scenario() -> None:
+        store = ResultFiles(logging.getLogger("store-test"), 2048, tmp_path)
+
+        def on_disk() -> int:
+            return sum(path.stat().st_size for path in store.directory.iterdir())
+
+        try:
+            handles = [
+                (await store.action("write", value="x" * (600 + i)))["handle"] for i in range(3)
+            ]
+            store.directory_limit = store.total + 100
+            await store.action("write", value="y" * 600)  # Evicts the oldest by the folder budget.
+            assert store.total == on_disk() and handles[0] not in store.entries
+            await store.action("delete", handles[1])
+            await store.action("append", handles[2], value="more")
+            assert list(store.entries)[-1] == handles[2]  # The appended file is now the newest.
+            assert store.total == on_disk() == sum(e.size for e in store.entries.values())
+            await store.action("purge")
+            assert store.total == on_disk() == 0
+            reasons = dict(store.tombstones)
+            assert reasons.pop(handles[0]) == "evicted"
+            assert set(reasons.values()) == {"deleted"} and handles[1] in reasons
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
 async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -> None:
     async with connected(tmp_path, {"servers": {}}) as (client, _, _):
         handle = (
