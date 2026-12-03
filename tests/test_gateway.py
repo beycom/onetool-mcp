@@ -474,3 +474,44 @@ async def test_sandbox_limit_has_distinct_recovery(tmp_path: Path) -> None:
         )
         assert result.is_error and result.meta["onetool"]["category"] == "sandbox_limit"
         assert "Reduce" in result.meta["onetool"]["next_action"]
+
+
+def test_each_unknown_outcome_is_logged_counted_and_never_replayed() -> None:
+    import logging
+    from types import SimpleNamespace
+
+    from fastmcp.server.middleware import MiddlewareContext
+
+    from onetool.backend import OUTCOMES, BackendCalls, Outcome
+
+    events: list[logging.LogRecord] = []
+    logger = logging.getLogger("test.outcomes")
+    logger.addHandler(handler := logging.Handler())
+    handler.emit = events.append  # type: ignore[method-assign]
+    counted: list[tuple[Any, ...]] = []
+    stats = SimpleNamespace(call=lambda *a: counted.append(a))
+    gateway = SimpleNamespace(logger=logger, stats=stats)
+    backend = SimpleNamespace(name="alpha", gateway=gateway, renamed={})
+    calls = BackendCalls(backend)  # type: ignore[arg-type]
+    context = MiddlewareContext(message=mt.CallToolRequestParams(name="add", arguments={}))
+    expected = {
+        "deadline": ("alpha/add: timeout;", "timeout", "timeout"),
+        "timeout": ("alpha/add: timeout;", "outcome_unknown", "timeout"),
+        "connection_lost": ("alpha/add: connection_lost;", "outcome_unknown", "connection_lost"),
+        "drained": ("alpha:", "outcome_unknown", None),
+        "cancelled": ("alpha:", "outcome_unknown", None),
+    }
+    assert set(OUTCOMES) == set(expected)
+    other = Outcome("tool_interrupted", "RuntimeError", "interrupted", "interrupted (RuntimeError)")
+    for cause, outcome in [*OUTCOMES.items(), ("other", other)]:
+        events.clear()
+        counted.clear()
+        error = calls.settle(outcome, context, 0.0, {"server": "alpha", "tool": "add"})
+        where, category, kind = expected.get(
+            cause, ("alpha/add: interrupted (RuntimeError);", "outcome_unknown", "interrupted")
+        )
+        assert str(error) == f"{where} dispatched outcome unknown. Do not replay."
+        assert error.category == category
+        assert [record.getMessage() for record in events] == [outcome.event]
+        assert events[0].outcome == "unknown"
+        assert [call[3:5] for call in counted] == ([("unknown", kind)] if kind else [])

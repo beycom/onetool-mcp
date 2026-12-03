@@ -10,7 +10,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import anyio
 from fastmcp import FastMCP
@@ -57,6 +57,31 @@ class UnknownOutcome(ToolError):
     def __init__(self, message: str, *, category: str = "outcome_unknown"):
         super().__init__(message)
         self.category = category
+
+
+class Outcome(NamedTuple):
+    """How one cause of an unknown outcome is logged, counted and reported. Never replayed."""
+
+    event: str
+    category: str  # The log line's error_category
+    kind: str | None  # The usage record's failure kind; None when the call is not counted
+    detail: str | None  # Named in the error after server/tool; None names the server only
+    error: str = "outcome_unknown"  # The UnknownOutcome's category
+
+
+OUTCOMES = {
+    # The call's own deadline, or the server's timeout_seconds.
+    "deadline": Outcome("tool_timeout", "timeout", "timeout", "timeout", "timeout"),
+    # Interruptions the upstream reported (see interruption()).
+    "timeout": Outcome("tool_interrupted", "timeout", "timeout", "timeout"),
+    "connection_lost": Outcome(
+        "tool_interrupted", "connection_lost", "connection_lost", "connection_lost"
+    ),
+    # A reload, disable or restart cancelled the call after its drain time.
+    "drained": Outcome("tool_cancelled", "cancelled", None, None),
+    # The client cancelled: the cancellation propagates, so no error is built.
+    "cancelled": Outcome("tool_cancelled", "cancelled", None, None),
+}
 
 
 def interruption(exc: BaseException) -> str | None:
@@ -693,6 +718,35 @@ class BackendCalls(Middleware):
     on_list_prompts = on_get_prompt = bounded
     on_list_resources = on_list_resource_templates = on_read_resource = bounded
 
+    def settle(
+        self,
+        outcome: Outcome,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        start: float,
+        fields: dict[str, Any],
+    ) -> UnknownOutcome:
+        """Log and count a dispatched call whose outcome is unknown, and build its error."""
+        backend = self.backend
+        event(
+            backend.gateway.logger,
+            outcome.event,
+            level=logging.WARNING,
+            **fields,
+            duration=time.monotonic() - start,
+            outcome="unknown",
+            error_category=outcome.category,
+        )
+        if outcome.kind is not None:
+            self.count(context, start, "unknown", outcome.kind)
+        where = (
+            f"{backend.name}:"
+            if outcome.detail is None
+            else f"{backend.name}/{context.message.name}: {outcome.detail};"
+        )
+        return UnknownOutcome(
+            f"{where} dispatched outcome unknown. Do not replay.", category=outcome.error
+        )
+
     async def on_call_tool(
         self,
         context: MiddlewareContext[mt.CallToolRequestParams],
@@ -733,37 +787,13 @@ class BackendCalls(Middleware):
             return result
         except TimeoutError as exc:
             backend.failure(exc)
-            event(
-                gateway.logger,
-                "tool_timeout",
-                level=logging.WARNING,
-                **fields,
-                duration=time.monotonic() - start,
-                outcome="unknown",
-                error_category="timeout",
-            )
-            self.count(context, start, "unknown", "timeout")
-            raise UnknownOutcome(
-                f"{backend.name}/{context.message.name}: timeout; "
-                "dispatched outcome unknown. Do not replay.",
-                category="timeout",
-            ) from None
+            raise self.settle(OUTCOMES["deadline"], context, start, fields) from None
         except asyncio.CancelledError:
-            event(
-                gateway.logger,
-                "tool_cancelled",
-                level=logging.WARNING,
-                **fields,
-                duration=time.monotonic() - start,
-                outcome="unknown",
-                error_category="cancelled",
-            )
             if task in backend.draining:
                 gateway.note_failure(UnknownOutcome("Interrupted dispatched call"))
                 task.uncancel()
-                raise UnknownOutcome(
-                    f"{backend.name}: dispatched outcome unknown. Do not replay."
-                ) from None
+                raise self.settle(OUTCOMES["drained"], context, start, fields) from None
+            self.settle(OUTCOMES["cancelled"], context, start, fields)
             raise
         except ToolError as exc:
             category = interruption(exc)
@@ -777,20 +807,7 @@ class BackendCalls(Middleware):
                         category="timeout" if category == "timeout" else "outcome_unknown",
                     )
                 )
-                event(
-                    gateway.logger,
-                    "tool_interrupted",
-                    level=logging.WARNING,
-                    **fields,
-                    duration=time.monotonic() - start,
-                    outcome="unknown",
-                    error_category=category,
-                )
-                self.count(context, start, "unknown", category)
-                raise UnknownOutcome(
-                    f"{backend.name}/{context.message.name}: {category}; "
-                    "dispatched outcome unknown. Do not replay."
-                ) from None
+                raise self.settle(OUTCOMES[category], context, start, fields) from None
             event(
                 gateway.logger,
                 "tool_failed",
@@ -805,20 +822,9 @@ class BackendCalls(Middleware):
         except Exception as exc:
             backend.failure(exc)
             gateway.note_failure(UnknownOutcome("Interrupted dispatched call"))
-            event(
-                gateway.logger,
-                "tool_interrupted",
-                level=logging.WARNING,
-                **fields,
-                duration=time.monotonic() - start,
-                outcome="unknown",
-                error_category=type(exc).__name__,
-            )
-            self.count(context, start, "unknown", "interrupted")
-            raise UnknownOutcome(
-                f"{backend.name}/{context.message.name}: interrupted ({type(exc).__name__}); "
-                "dispatched outcome unknown. Do not replay."
-            ) from None
+            name = type(exc).__name__
+            outcome = Outcome("tool_interrupted", name, "interrupted", f"interrupted ({name})")
+            raise self.settle(outcome, context, start, fields) from None
         finally:
             backend.active.discard(task)
             backend.draining.discard(task)
