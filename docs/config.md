@@ -18,7 +18,7 @@ Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate key
 | `env` | Shared string values, also passed to every stdio server |
 | `client_hints` | `true` by default; `false` omits the client hints in [servers.md](servers.md#client-hints) |
 
-Server names match `[a-z][a-z0-9_]*`. `onetool` and sandbox helper names `call_tool`, `call_tools`, `set_format`, `results` are reserved. Native namespaces normally produce `server_tool` names. If two server/tool combinations produce the same name, discovery/execution fails with both source names.
+Server names match `[a-z][a-z0-9_]*`. `onetool` and sandbox helper names `ot`, `call_tool`, `call_tools`, `set_format`, `results` are reserved. Native namespaces normally produce `server_tool` names. If two server/tool combinations produce the same name, discovery/execution fails with both source names.
 
 ## Stdio servers
 
@@ -99,11 +99,38 @@ Logs go to stderr. A requested file also receives JSON event records and rotates
 
 ## Curation
 
-Both server transports accept `description`, `source` and `instructions`. Configured instructions appear beneath `MCP Server Instructions` and a `## server` heading in the initialize response. Native upstream instructions appear in status/help after connection, redacted and capped at 8 KiB per server. Changed gateway instructions require client reconnection after reload.
+Both server transports accept `description`, `source` and `instructions`. OneTool's instructions to the client list each enabled server on one line with its `description`, so write one short line per server. Configured `instructions` appear beneath `MCP Server Instructions` and a `## server` heading in the initialize response. Native upstream instructions appear in status/help after connection, redacted and capped at 8 KiB per server. Changed gateway instructions require client reconnection after reload.
 
-`allow_tools: [add, echo]` exposes only the named upstream tools. Every other tool, including one the upstream adds later, is hidden from discovery and refused by dot call, `call_tool` and a direct MCP call; nothing is sent upstream. The server's resources and prompts stay visible. A name the upstream does not offer appears as a status warning.
+### Tool names
 
-Per-server `tools` keys are upstream names, without the server prefix. Allowed tool fields are `description`, `enabled`, `tags`, `meta` and `arguments`. Each argument accepts `description`, scalar `default`, `hide`, `required: true` and `examples`. Native FastMCP fills hidden defaults and rejects caller overrides. Renames are unsupported. Unknown targets produce catalog-time status warnings. `include_tags` and `exclude_tags` use native filters; a disabled tool cannot be called.
+Each server's tool names go through one pipeline when its list is read: clean, then `rename`, then `allow_tools`. The result is what search, help and Python use.
+
+- Hyphens always become underscores, so every tool can be called as `server.tool(...)`.
+- `names: clean`, the default, also turns capitals into lower case with underscores (`getPage` becomes `get_page`) and drops a prefix that every tool on a server of three or more tools shares (`confluence_search` becomes `search`).
+- `names: as_is` keeps the server's names apart from the hyphens.
+- `rename` maps a pattern to a new name, in file order; the first match wins. `*` in the pattern matches any run of characters and `*` in the new name puts it back. An exact name is also a rule. Rules match the cleaned name, and a new name must be a Python name.
+
+Two tools that end up with one name fail when the server's tools are read, with both original names in the message. The old name of a renamed tool is refused, and the error gives the new one. `onetool_status` shows each server's `renamed` map, new name to the server's own.
+
+```yaml
+version: 4
+servers:
+  cnf:
+    transport: stdio
+    command: uvx
+    args: [mcp-atlassian]
+    description: Confluence pages and search, read-only
+    rename:
+      "get_page_*": "page_*"     # get_page_children -> page_children
+      get_space_page_tree: tree
+    allow_tools: [search, "get_*", "page_*", tree]
+```
+
+### Allowed tools
+
+`allow_tools` lists the tools a server may use, by name or `*` pattern. A pattern matches either the final name or the server's own name. Every other tool, including one the server adds later that matches no pattern, is hidden from discovery and refused by dot call, `call_tool` and a direct MCP call; nothing is sent upstream. A pattern such as `get_*` also admits tools the server adds later. The server's resources and prompts stay visible. A pattern that matches nothing appears as a status warning.
+
+Per-server `tools` keys are names or `*` patterns, matched the same way, without the server prefix; the first matching key applies. Allowed tool fields are `description`, `enabled`, `tags`, `meta` and `arguments`. Each argument accepts `description`, scalar `default`, `hide`, `required: true` and `examples`. Native FastMCP fills hidden defaults and rejects caller overrides. Rename tools with `rename`, not here. Unknown targets produce status warnings. `include_tags` and `exclude_tags` use native filters; a disabled tool cannot be called.
 
 ```yaml
 version: 4
@@ -126,7 +153,7 @@ servers:
 
 ## Security
 
-Python in the sandbox reaches only the tools the config exposes. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes with `allow_tools`, or hide one tool with `tools: {name: {enabled: false}}`.
+Python in the sandbox reaches only the tools the config exposes. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes with `allow_tools`, or hide one tool with `tools: {name: {enabled: false}}`. A wildcard in `allow_tools` also admits tools the server adds later; list exact names where that matters.
 
 Tool output can still steer the model. The risk is highest when one session combines untrusted input, such as fetched web pages or issue text, with private data and a tool that writes or sends externally. Keep those apart, or expose only the tools a task needs. Redaction removes known credential values; it is not a defence against prompt injection.
 

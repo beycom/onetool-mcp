@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import platform
 import sys
@@ -25,16 +26,16 @@ from fastmcp import FastMCP
 from fastmcp.client.auth import OAuth
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
-from fastmcp.experimental.transforms.code_mode import CodeMode, GetSchemas, Search
+from fastmcp.experimental.transforms.code_mode import CodeMode
 from fastmcp.mcp_config import MCPConfig
 from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers import FastMCPProvider, Provider
 from fastmcp.server.providers.proxy import ProxyProvider, StatefulProxyClient
-from fastmcp.server.transforms import Namespace, ToolTransform, Transform
+from fastmcp.server.transforms import Namespace, Transform
 from fastmcp.tools import Tool, ToolResult
-from fastmcp.tools.tool_transform import ToolTransformConfig, forward
+from fastmcp.tools.tool_transform import forward
 from fastmcp.utilities.versions import VersionSpec
 from key_value.aio.stores.keyring import KeyringStore
 from mcp import types as mt
@@ -44,6 +45,7 @@ from pydantic import Field
 from onetool import __version__
 from onetool.config import HttpServer, LoadedConfig, StdioServer
 from onetool.diagnostics import Redactor, event, failure_details, logging_context
+from onetool.names import ToolNames
 from onetool.operations import SERVER_ACTIONS, Operations, UnknownOutcome
 from onetool.results import ACTIONS, ResultFiles, encoded
 from onetool.sandbox import (
@@ -115,23 +117,7 @@ class MetadataClient(StatefulProxyClient[Any]):
         return client
 
 
-class CurationWarnings(Transform):
-    def __init__(self, backend: Backend):
-        self.backend = backend
-
-    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
-        names = {tool.name for tool in tools}
-        config = self.backend.config
-        unknown = set(config.tools) - names
-        self.backend.warnings = [f"Unknown curation target: {name}" for name in sorted(unknown)]
-        self.backend.warnings += [
-            f"Unknown allow_tools name: {name}"
-            for name in sorted(set(config.allow_tools or ()) - names)
-        ]
-        return tools
-
-
-READ_ONLY = {"search", "get_schema", "help", "check", "onetool_status"}
+READ_ONLY = {"search", "help", "check", "onetool_status"}
 LARGE_RESULTS = {"execute", "onetool_results"}
 
 
@@ -189,6 +175,17 @@ class ClientHints(Transform):
         return tool.model_copy(update=update) if update else tool
 
 
+class BackendServer(FastMCP[Any]):
+    """FastMCP's proxy forwards an upstream tools/list_changed and then calls this public
+    hook; OneTool also forgets the server's kept tool list, so the next use reads it again."""
+
+    backend: Backend
+
+    async def notify_tools_changed(self) -> None:
+        self.backend.forget_tools()
+        await super().notify_tools_changed()
+
+
 class Backend:
     def __init__(
         self,
@@ -212,35 +209,31 @@ class Backend:
         self.native_instructions: str | None = None
         self.instructions_truncated = False
         self.warnings: list[str] = []
-        self.observed_tools: list[Tool] = []
+        # The server's tools after naming and curation, read once and kept until a refresh.
+        self.tools: list[Tool] | None = None
+        self.renamed: dict[str, str] = {}  # new name -> the server's own name
+        self.former: dict[str, str] = {}  # any earlier spelling -> new name
         self.observed_at: float | None = None
+        self.listing = asyncio.Lock()
         self.capabilities: dict[str, bool] = {}
         if name in self.loaded_config.server_errors:
             self.state = "error"
             self.last_error = self.loaded_config.server_errors[name]
         self.client: StatefulProxyClient[Any] | None = None
-        proxy = FastMCP(
+        # The provider's cache follows OneTool's own list: every list re-reads the server,
+        # and calls resolve against the last list, so a call does not re-list.
+        proxy = BackendServer(
             name,
-            providers=[ProxyProvider(self.get_client, cache_ttl=0)],
+            providers=[ProxyProvider(self.get_client, cache_ttl=math.inf)],
             middleware=[BackendCalls(self)],
         )
+        proxy.backend = self
         proxy.provider_error_strategy = "raise"
-        proxy.add_transform(CurationWarnings(self))
-        if config.tools:
-            transforms = {
-                name: ToolTransformConfig.model_validate(item.model_dump(exclude_unset=True))
-                for name, item in config.tools.items()
-            }
-            proxy.add_transform(ToolTransform(transforms))
+        proxy.add_transform(ToolNames(self))
         if config.include_tags is not None:
             proxy.enable(tags=set(config.include_tags), only=True)
         if config.exclude_tags is not None:
             proxy.disable(tags=set(config.exclude_tags))
-        if config.allow_tools is not None:
-            # Public visibility API: hide every tool, then show the named ones. Unlike
-            # enable(only=True), this keeps the server's resources and prompts visible.
-            proxy.disable(components={"tool"})
-            proxy.enable(names=set(config.allow_tools), components={"tool"})
         self.provider = FastMCPProvider(proxy).wrap_transform(Namespace(name))
 
     @property
@@ -305,9 +298,17 @@ class Backend:
                 "prompts": bool(capabilities.prompts),
             }
 
-    def observe_tools(self, tools: Sequence[Tool]) -> None:
-        self.observed_tools = list(tools)
-        self.observed_at = time.monotonic()
+    def forget_tools(self) -> None:
+        self.tools = None
+        self.observed_at = None
+
+    async def catalog(self) -> list[Tool]:
+        """The kept tool list; reads the server only when it has not been read since a refresh."""
+        async with self.listing:
+            if self.tools is None:
+                self.tools = list(await self.provider.list_tools())
+                self.observed_at = time.monotonic()
+            return self.tools
 
     async def drop_connection(self) -> None:
         """Forget a lost connection so the next explicit operation reconnects; never replays."""
@@ -327,8 +328,9 @@ class Backend:
         self.state = "lazy" if self.config.enabled else "disabled"
         self.tool_count = None
         self.last_error = None
-        self.observed_tools.clear()
-        self.observed_at = None
+        self.forget_tools()
+        self.renamed.clear()
+        self.former.clear()
         self.native_instructions = None
         self.capabilities.clear()
         self.warnings.clear()
@@ -512,6 +514,7 @@ class Catalog(Provider):
                     for other in self.gateway.backends.values()
                 ):
                     return await super()._get_tool(name, version)
+                await backend.catalog()  # Names map back from the kept list.
                 return await backend.provider.get_tool(name, version)
             prefix, separator, _ = prefix.rpartition("_")
         return None
@@ -519,10 +522,6 @@ class Catalog(Provider):
     async def _list_tools(self) -> Sequence[Tool]:
         if not self.live_request():
             return []
-        # Per-execute memo only; see upstream-gaps.md#per-call-codemode-catalog-resolution.
-        memo = self.gateway.catalog_memo.get()
-        if memo is not None and "tools" in memo:
-            return memo["tools"]
         scope = self.gateway.catalog_scope.get()
         backends = [
             backend
@@ -530,14 +529,13 @@ class Catalog(Provider):
             if backend.enabled and (scope is None or backend.name in scope)
         ]
         results = await asyncio.gather(
-            *(backend.provider.list_tools() for backend in backends), return_exceptions=True
+            *(backend.catalog() for backend in backends), return_exceptions=True
         )
         names: dict[str, str] = {}
         tools: list[Tool] = []
         for backend, result in zip(backends, results, strict=True):
             if isinstance(result, BaseException):
                 continue
-            backend.observe_tools(result)
             for tool in result:
                 if tool.name in names:
                     first = names[tool.name]
@@ -547,8 +545,6 @@ class Catalog(Provider):
                     )
                 names[tool.name] = backend.name
                 tools.append(tool)
-        if memo is not None:
-            memo["tools"] = tools
         return tools
 
     def live_request(self) -> bool:
@@ -636,7 +632,6 @@ class GatewayCalls(Middleware):
                 await gateway.sandbox.reset("reset was requested")
             deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
             deadline_token = gateway.deadline.set(deadline)
-            memo_token = gateway.catalog_memo.set({})
             scope_token = gateway.catalog_scope.set(None)
             presentation = Presentation(gateway.config.model.execution.max_output_bytes)
             presentation_token = gateway.sandbox.presentation.set(presentation)
@@ -685,7 +680,6 @@ class GatewayCalls(Middleware):
                 result = ToolResult(content=gateway.redact(str(exc)), is_error=True)
             finally:
                 gateway.deadline.reset(deadline_token)
-                gateway.catalog_memo.reset(memo_token)
                 gateway.catalog_scope.reset(scope_token)
                 gateway.sandbox.presentation.reset(presentation_token)
             event(
@@ -731,9 +725,6 @@ class Gateway:
         )
         self.last_failure: dict[str, str] | None = None
         self.catalog_allowed: ContextVar[bool] = ContextVar("catalog_allowed", default=False)
-        self.catalog_memo: ContextVar[dict[str, Sequence[Tool]] | None] = ContextVar(
-            "catalog_memo", default=None
-        )
         # The servers one execution's code names; None lists every enabled server.
         self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
         self.results = ResultFiles(
@@ -756,13 +747,11 @@ class Gateway:
                 CodeMode(
                     sandbox_provider=self.sandbox,
                     discovery_tools=[
-                        # One search answers with parameters and return shapes, bounded.
-                        Search(default_detail="detailed", default_limit=8),
-                        GetSchemas(),
-                        self.discovery.factory,
+                        self.discovery.search_factory,
+                        self.discovery.help_factory,
                         self.preflight.factory,
                     ],
-                    execute_description=EXECUTE_DESCRIPTION,
+                    execute_description=EXECUTE_DESCRIPTION.replace("{example}", self.example()),
                     max_tool_calls=execution.max_tool_calls,
                     wall_clock_timeout_secs=execution.timeout_seconds,
                 ),
@@ -859,8 +848,26 @@ class Gateway:
             }
         )
 
+    def example(self) -> str:
+        """A call line with a real configured server name, never the word `server`."""
+        names = [name for name, backend in self.backends.items() if backend.enabled]
+        return f"await {names[0] if names else 'github'}.<tool>(arg=value)"
+
+    def usage(self) -> str:
+        return (
+            f"{self.example()}, with the server name, a dot and the tool name as search shows "
+            "it; await call_tool(exact_name, arguments) for names that are not Python names"
+        )
+
     def instructions(self) -> str:
-        text = self.config.model.instructions
+        text = self.config.model.instructions.replace("{example}", self.example())
+        lines = [
+            f"- {name}: {server.description}" if server.description else f"- {name}"
+            for name, server in self.config.model.servers.items()
+            if server.enabled
+        ]
+        if lines:
+            text += "\n\nServers:\n" + "\n".join(lines)
         sections = [
             f"## {name}\n{server.instructions}"
             for name, server in self.config.model.servers.items()
@@ -987,6 +994,7 @@ class Gateway:
                     "instructions": backend.native_instructions,
                     "warnings": backend.warnings,
                     "instructions_truncated": backend.instructions_truncated,
+                    "renamed": backend.renamed,
                     "failure": backend.failure_info,
                 }
                 for name, backend in self.backends.items()
@@ -1062,9 +1070,10 @@ class Gateway:
         action: Annotated[str, Field(json_schema_extra={"enum": list(SERVER_ACTIONS)})],
         name: Annotated[str | None, Field(description="Server name; not needed for list")] = None,
     ) -> dict[str, Any]:
-        """List servers or show one's status; enable, disable or restart one for this session.
+        """List servers or show one's status; enable, disable, restart or refresh one.
 
-        Disable and restart interrupt that server's running calls. The config file is not edited.
+        Disable and restart interrupt that server's running calls. Refresh rereads a server's
+        tool list, or every server's with no name. The config file is not edited.
         """
         return await self.operations.servers(action, name)
 

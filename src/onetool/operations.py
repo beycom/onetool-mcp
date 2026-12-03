@@ -29,6 +29,7 @@ SERVER_ACTIONS = {
     "enable": "Connect a server now for this session and report its tool count",
     "disable": "Remove a server from discovery for this session and close it",
     "restart": "Reread one server's definition from disk and reconnect it",
+    "refresh": "Read one server's tool list again, or every enabled server's with no name",
 }
 
 
@@ -118,6 +119,11 @@ class Operations:
             raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))
         if action == "list":
             return {"servers": gateway.status_snapshot()["servers"]}
+        if action == "refresh" and name is None:
+            names = [n for n, backend in gateway.backends.items() if backend.enabled]
+            return {"servers": {n: await self.refresh(n) for n in names}}
+        if action == "refresh" and name in gateway.backends:
+            return {"server": name, **await self.refresh(name)}
         if name not in gateway.backends:
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
         assert name is not None
@@ -211,11 +217,31 @@ class Operations:
                 backend.session_enabled = True
                 if backend.state != "ready":
                     backend.state = "connecting"
-                    try:
-                        tools = await backend.provider.list_tools()
-                        backend.observe_tools(tools)
-                    except Exception:
-                        details["error_category"] = "unavailable"
+                backend.forget_tools()
+                try:
+                    await backend.catalog()
+                except Exception:
+                    details["error_category"] = "unavailable"
             else:
                 backend.state = "disabled"
             return {"server": name, **gateway.status_snapshot()["servers"][name], **details}
+
+    async def refresh(self, name: str) -> dict[str, Any]:
+        """Read one enabled server's tools again; connects it if needed."""
+        backend = self.gateway.backends[name]
+        if not backend.enabled:
+            raise ToolError(f"{name} is disabled; enable it first")
+        before = {tool.name for tool in backend.tools or ()}
+        backend.forget_tools()
+        try:
+            after = {tool.name for tool in await backend.catalog()}
+        except Exception:
+            return {
+                **self.gateway.status_snapshot()["servers"][name],
+                "error_category": "unavailable",
+            }
+        return {
+            **self.gateway.status_snapshot()["servers"][name],
+            "added": sorted(after - before),
+            "removed": sorted(before - after) if before else [],
+        }

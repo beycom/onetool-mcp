@@ -1,11 +1,11 @@
 ---
 name: ot
-description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, get_schema, help, execute, onetool_status, onetool_servers, onetool_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
+description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, help, execute, onetool_status, onetool_servers, onetool_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
 ---
 
 # OneTool
 
-OneTool is a gateway in front of the user's MCP servers. You see only its own tools: `search`, `get_schema`, `help`, `check`, `execute`, and `onetool_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. The servers' own tools are not listed; you reach them from Python inside `execute`.
+OneTool is a gateway in front of the user's MCP servers. You see only its own tools: `search`, `help`, `check`, `execute`, and `onetool_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. The servers' own tools are not listed; you reach them from Python inside `execute`.
 
 ## Where it fits
 
@@ -19,13 +19,13 @@ OneTool adds to your own tools; it does not replace them. Its Python can call th
 
 ## The fast path: one search, one execute
 
-Each call costs a turn, so don't chain `help`, `search` and `get_schema`. One `search` returns exact names, parameters and return shapes:
+Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line, its arguments and what it returns:
 
 ```json
 {"tool": "search", "arguments": {"query": "add two numbers"}}
 ```
 
-Then do the whole job in one `execute`. A tool is named `server_tool`; call it as `await server.tool(**kwargs)` with keyword arguments:
+Copy the `call` line into `execute`. A tool is called as the server name, a dot and the tool name, with keyword arguments (positional ones work in signature order), for example `await alpha.add(a=2, b=3)`. Never write the word `server` itself, and never call a listed name such as `alpha_add(...)` bare. Then do the whole job in one `execute`:
 
 ```python
 left = await alpha.add(a=2, b=3)
@@ -51,10 +51,10 @@ If you already know the call, skip the search. If a name or argument is wrong, n
 
   | Returns shows | The call gives you |
   | --- | --- |
-  | `result` (some type) | The value wrapped in a dict: take `(await server.tool())["result"]` |
+  | `result` (some type) | The value wrapped in a dict: take `(await alpha.square(n=3))["result"]` |
   | Named fields | A dict with those keys |
   | `value` (object) | A dict with keys the server did not declare. There is no `value` key; the description usually names the keys |
-  | No Returns section | The tool's text, as a `str` |
+  | `not declared` | A dict if the tool sends structured content, otherwise its text as a `str`; check with `type()` |
 
   A `call_tools` batch takes `(name, arguments)` pairs and returns one item per call with `status` and, when it is `"ok"`, the tool's return under `value`.
 - **Names persist between calls.** Variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again:
@@ -71,7 +71,8 @@ If you already know the call, skip the search. If a name or argument is wrong, n
 
   A limit, timeout or reload clears them, and the next result starts with a line saying so. Pass `"reset": true` to start clean.
 - **It is a Python subset.** No subclassing of built-ins (`class MyError(Exception)`), `super()`, `@property`/`@staticmethod`/`@classmethod`, `yield` or `del`; no files, environment variables or third-party packages; and modules such as `textwrap`, `enum`, `uuid`, `heapq` and `io` are missing. [reference.md](reference.md#python-subset) has the full list with what to write instead. Read it before writing anything beyond plain functions, loops and dicts.
-- **A name that isn't an identifier** needs `await call_tool("server_get-sum", {...})`.
+- **Look things up without leaving Python.** `await ot.search("words")`, `ot.tool_info("alpha.add")`, `ot.tools("alpha.*")` and `ot.servers()` return what the client tools return. `search(...)` on its own is not defined here.
+- **Names are cleaned.** Hyphens become underscores and a prefix every tool shares is dropped, so `context7_resolve-library-id` is `context7.resolve_library_id(...)`. An old name fails with the new one in the error.
 
 ## Large results
 
@@ -112,6 +113,8 @@ If the user needs either, say so and suggest they connect that server to the cli
 ```json
 {"tool": "onetool_servers", "arguments": {"action": "restart", "name": "beta"}}
 ```
+
+OneTool keeps each server's tool list after reading it. If a server added a tool and search does not show it, `{"action": "refresh", "name": "beta"}` reads the list again.
 
 When a server's tools are missing, read its state and error before anything else; the failure's `category` and `next_action` say what is wrong. Fixing a command, URL or credential is the user's change to make: explain it and let them edit the config and reload. [reference.md](reference.md#server-controls) covers states, failure categories and limits.
 

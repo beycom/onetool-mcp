@@ -4,7 +4,7 @@ Start with `onetool check-config --config PATH`. It reports validation locations
 
 ## Missing tools or unavailable servers
 
-Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. Discovery skips unavailable servers; it does not list placeholder tools. Each search fetches every enabled server's catalog. An execution fetches only the catalogs of the servers its code names, or every catalog when a tool name is computed at run time. A hung HTTP server can delay either by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server. OneTool's own tools list never connects to an upstream.
+Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. Discovery skips unavailable servers and names them under `unavailable`. Each server's tool list is read once, by the first search or by the first execution whose code names it (or any execution that computes a tool name), and kept until a change notice, reload, restart, enable or `refresh`. A tool the server added without a notice appears after `onetool_servers(action="refresh")`. A hung HTTP server can delay either by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server. OneTool's own tools list never connects to an upstream.
 
 States are disabled, lazy, connecting, ready and error. Status includes observed tool counts, versions, process/config paths, timeouts and referenced environment-variable presence. It never opens an upstream connection.
 

@@ -209,6 +209,46 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
     return server
 
 
+def build_vendor(events: Path | None = None) -> FastMCP:
+    """A server named its author's way: one shared prefix, capitals and a hyphen."""
+    server = FastMCP("vendor-fixture")
+
+    def record(event: str) -> None:
+        if events:
+            with events.open("a") as stream:
+                stream.write(json.dumps({"event": event, "pid": os.getpid()}) + "\n")
+
+    class ListProbe(Middleware):
+        async def on_list_tools(self, context, call_next):
+            record("list-tools")
+            return await call_next(context)
+
+    server.add_middleware(ListProbe())
+    read_only = mt.ToolAnnotations(readOnlyHint=True)
+
+    def tool(name: str, annotations: mt.ToolAnnotations | None = None) -> None:
+        def run(value: str = "") -> dict:
+            record("call:" + name)
+            return {"tool": name, "value": value}
+
+        server.add_tool(Tool.from_function(run, name=name, annotations=annotations))
+
+    tool("acme_getPage", read_only)
+    tool("acme_get_page_children", read_only)
+    tool("acme_list-items", read_only)
+    tool("acme_search", read_only)
+    tool("acme_delete_page", mt.ToolAnnotations(destructiveHint=True))
+
+    @server.tool(name="acme_announce")
+    async def announce(ctx: Context) -> str:
+        """Add a tool and tell clients the tool list changed."""
+        tool("acme_get_extra", read_only)
+        await ctx.send_notification(mt.ToolListChangedNotification())
+        return "announced"
+
+    return server
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--transport", choices=["stdio", "http"], default="stdio")
@@ -216,12 +256,15 @@ def main() -> None:
     parser.add_argument("--events", type=Path)
     parser.add_argument("--stderr-text")
     parser.add_argument("--catalog-delay", type=float, default=0)
+    parser.add_argument("--vendor", action="store_true")
     args = parser.parse_args()
     if args.stderr_text:
         import sys
 
         print(args.stderr_text, file=sys.stderr)
-    server = build_server(args.events, args.catalog_delay)
+    server = (
+        build_vendor(args.events) if args.vendor else build_server(args.events, args.catalog_delay)
+    )
     if args.transport == "stdio":
         server.run(show_banner=False)
     else:

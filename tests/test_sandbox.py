@@ -49,11 +49,15 @@ async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> 
         assert (await execute(client, "```py\n    return await alpha.add(a=1,b=2)\n```")).data == {
             "value": 3
         }
-        assert (
-            await execute(client, 'return await call_tool("alpha_odd-tool", {"value":"exact"})')
-        ).data == {"value": "exact"}
+        # Hyphens become underscores; the old name is refused and names the new one.
+        assert (await execute(client, 'return await alpha.odd_tool(value="clean")')).data == {
+            "value": "clean"
+        }
+        old = await execute(
+            client, 'return await call_tool("alpha_odd-tool", {"value":"x"})', raise_on_error=False
+        )
+        assert old.is_error and "await alpha.odd_tool(" in str(old.content)
         for code in [
-            'await alpha.odd_tool(value="no alias")',
             "await alhpa.add(a=1,b=2)",
             "await alpha.ad(a=1,b=2)",
             "await alpha.add(aa=1,b=2)",

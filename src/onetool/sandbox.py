@@ -12,6 +12,7 @@ import difflib
 import json
 import keyword
 import math
+import re
 import sys
 import textwrap
 import time
@@ -46,11 +47,13 @@ if TYPE_CHECKING:
 FORMATS = frozenset({"json", "json-indent", "yaml", "yaml-block", "text"})
 
 EXECUTE_DESCRIPTION = (
-    "Run Python that calls the configured MCP servers' tools: `await server.tool(**kwargs)`, "
-    "`await call_tool(name, arguments)` for names that are not identifiers, and "
-    "`await call_tools([...])` for a batch. One `search` call first gives exact names, "
-    "parameters and return shapes; a typed scalar, string or list comes back wrapped as "
-    '{"result": value}. `return` selects the answer, so loop, join and filter here '
+    "Run Python that calls the configured MCP servers' tools as `{example}`: the server name, "
+    "a dot, then the tool name; arguments by keyword, or by position in the order search "
+    "shows. `await call_tool(name, arguments)` "
+    "takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives "
+    "each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.tools` and "
+    "`ot.tool_info` do the same inside this code. A typed scalar, string or list comes back "
+    'wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here '
     "and return only what is needed; `print` is for diagnostics. Names persist between calls "
     "unless `reset` is true. This is Monty, a Python subset: no files, environment, network, "
     "subprocesses or third-party packages; no subclassing of built-in types, super(), method "
@@ -135,8 +138,13 @@ RESULT_ARGUMENTS = {
 HOST_CALL_LIMIT = "suspension limit"
 
 
-def advice(message: str) -> str:
+def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> str:
     """One corrective sentence for a Monty error that has a known fix, else ''."""
+    from onetool.preflight import call_form
+
+    missing = re.search(r"NameError: name '(\w+)' is not defined", message)
+    if missing and (form := call_form(missing.group(1), set(servers))):
+        return form[0]
     for feature in UNSUPPORTED.values():
         if feature.marker and feature.marker in message:
             return feature.instead
@@ -166,6 +174,13 @@ def advice(message: str) -> str:
             "the dict itself; there is no `value` key."
         )
     return ""
+
+
+def argument_order(schema: dict[str, Any]) -> list[str]:
+    """Required arguments, then optional ones, each in schema order: the call-line order."""
+    properties = list(schema.get("properties", {}))
+    required = set(schema.get("required", []))
+    return [n for n in properties if n in required] + [n for n in properties if n not in required]
 
 
 def dot_callable(server: str, member: str) -> bool:
@@ -439,21 +454,26 @@ class OneToolSandbox:
                     catalog_loaded = True
 
         if tree:
-            from onetool.preflight import references
+            from onetool.preflight import misuses, references
 
             found = references(tree, set(gateway.backends))
+            # Misspelled call forms name the tool they meant; a misused lookup names none.
+            misused = [item["tool"] for item in misuses(tree, set(gateway.backends))]
             named = {
                 node.id
                 for node in ast.walk(tree)
                 if isinstance(node, ast.Name) and node.id in gateway.backends
             }
-            if found or named:
+            if found or named or misused:
                 # List only the servers the code names, so a call to one server does not
                 # wait for every other server's catalog. Any computed or unknown name
                 # needs the full catalog, for dispatch and for suggestions.
                 servers = [gateway.server_of(name) if name else None for _, name, _ in found]
                 if all(servers):
                     scope = {server for server in servers if server} | named
+                    scope |= {
+                        server for tool in misused if tool and (server := gateway.server_of(tool))
+                    }
                     gateway.catalog_scope.set(
                         {
                             other
@@ -489,11 +509,7 @@ class OneToolSandbox:
                     )
                 await ensure_catalog()
                 if name not in tools:
-                    suggestions = difflib.get_close_matches(name, list(tools), n=3)
-                    raise ToolError(
-                        f"Unknown tool {name}; exact suggestions: {suggestions}. "
-                        "Find exact names with help(query) or search."
-                    )
+                    raise ToolError(gateway.discovery.unknown(name, tools))
                 schema = tools[name].parameters
                 properties = schema.get("properties", {})
                 # Open/free-form schemas belong to the upstream validator (G003).
@@ -509,7 +525,7 @@ class OneToolSandbox:
                     raise ToolError(
                         f"Unknown parameter {sorted(unknown)} for {name}; exact suggestions: "
                         f"{suggestions}. Parameters: {', '.join(properties)}. "
-                        "get_schema shows their types."
+                        "help(tool) shows their types."
                     )
                 if count >= execution.max_tool_calls:
                     raise CallBudgetExceeded(
@@ -535,10 +551,16 @@ class OneToolSandbox:
         def method(name: str) -> Callable[..., Any]:
             async def invoke(*args: Any, **kwargs: Any) -> Any:
                 if args:
-                    raise ToolError(
-                        "Use keyword arguments: "
-                        + ", ".join(tools[name].parameters.get("properties", {}))
-                    )
+                    # Positional arguments follow the call line: required, then optional.
+                    order = argument_order(tools[name].parameters)
+                    taken = order[: len(args)]
+                    if len(args) > len(order) or set(taken) & kwargs.keys():
+                        raise ToolError(
+                            f"{name} takes at most {len(order)} arguments, in this order: "
+                            + ", ".join(order)
+                            + "; each one once"
+                        )
+                    kwargs = {**dict(zip(taken, args, strict=True)), **kwargs}
                 return await call_tool(name, kwargs)
 
             return invoke
@@ -566,12 +588,19 @@ class OneToolSandbox:
                 raise ToolError("calls must be a list; concurrency must be an integer from 1 to 16")
             parsed = []
             for item in calls:
-                if isinstance(item, dict) and set(item) == {"tool", "arguments"}:
-                    name, arguments = item["tool"], item["arguments"]
+                if (
+                    isinstance(item, dict)
+                    and len(item) == 2
+                    and set(item) <= {"tool", "name", "arguments"}
+                    and "arguments" in item
+                ):
+                    name, arguments = item.get("tool", item.get("name")), item["arguments"]
                 elif isinstance(item, list | tuple) and len(item) == 2:
                     name, arguments = item
                 else:
-                    raise ToolError("Each call must contain tool and arguments")
+                    raise ToolError(
+                        'Each call is {"tool": name, "arguments": {...}} or (name, arguments)'
+                    )
                 if (
                     not isinstance(name, str)
                     or not isinstance(arguments, dict)
@@ -664,8 +693,41 @@ class OneToolSandbox:
 
             return invoke
 
+        def lookup_method(function: Callable[..., Any]) -> Callable[..., Any]:
+            async def invoke(*args: Any, **kwargs: Any) -> Any:
+                if finished:
+                    raise asyncio.CancelledError
+                task = asyncio.current_task()
+                assert task is not None
+                pending.add(task)
+                try:
+                    return await function(*args, **kwargs)
+                except (TypeError, LookupError) as exc:
+                    raise ToolError(str(exc)) from None
+                finally:
+                    pending.discard(task)
+
+            return invoke
+
+        discovery = gateway.discovery
+
+        async def status() -> dict[str, Any]:
+            return gateway.status_snapshot()
+
+        lookups: dict[str, Callable[..., Any]] = {
+            "search": discovery.search,
+            "help": discovery.help,
+            "tools": discovery.tools,
+            "tool_info": discovery.tool_info,
+            "servers": discovery.servers,
+            "status": status,
+        }
         self.methods.set(
-            {**namespaces, "results": {action: result_method(action) for action in ACTIONS}}
+            {
+                **namespaces,
+                "results": {action: result_method(action) for action in ACTIONS},
+                "ot": {name: lookup_method(function) for name, function in lookups.items()},
+            }
         )
         lookup: dict[str, Any] = {
             **(external_functions or {}),
@@ -673,6 +735,7 @@ class OneToolSandbox:
             "call_tools": guarded_batch,
             "set_format": set_format,
             "results": Dispatch("results", self.methods),
+            "ot": Dispatch("ot", self.methods),
             **{name: Dispatch(name, self.methods) for name in namespaces},
         }
 
@@ -736,7 +799,7 @@ class OneToolSandbox:
             message = (
                 exc.display() if isinstance(exc, MontyRuntimeError | MontySyntaxError) else str(exc)
             )
-            fix = advice(message)
+            fix = advice(message, set(gateway.backends))
             if fix:
                 message += "\n" + fix
             elif isinstance(exc, MontyRuntimeError) and isinstance(

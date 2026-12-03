@@ -6,78 +6,34 @@
       "additionalProperties": false,
       "properties": {
         "query": {
-          "description": "Search query to find available tools",
+          "description": "What the tool should do, in words",
           "type": "string"
         },
-        "tags": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter to tools with any of these tags before searching"
-        },
         "detail": {
-          "default": "detailed",
-          "description": "'brief' for names and descriptions, 'detailed' for parameter schemas as markdown, 'full' for complete JSON schemas",
+          "default": "default",
+          "description": "names; signatures (one line each); default (call line, returns, description, marks); full (adds the argument schema and the server's own name)",
           "enum": [
-            "brief",
-            "detailed",
+            "names",
+            "signatures",
+            "default",
             "full"
           ],
           "type": "string"
         },
         "limit": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
           "default": 8,
-          "description": "Maximum number of results to return"
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "read_only": {
+          "default": false,
+          "description": "Only tools marked read-only",
+          "type": "boolean"
         }
       },
       "required": [
         "query"
-      ]
-    }
-  },
-  {
-    "name": "get_schema",
-    "input_schema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "tools": {
-          "description": "List of tool names to get schemas for",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "detail": {
-          "default": "detailed",
-          "description": "'brief' for names and descriptions, 'detailed' for parameter schemas as markdown, 'full' for complete JSON schemas",
-          "enum": [
-            "brief",
-            "detailed",
-            "full"
-          ],
-          "type": "string"
-        }
-      },
-      "required": [
-        "tools"
       ]
     }
   },
@@ -101,10 +57,11 @@
         },
         "detail": {
           "default": "default",
+          "description": "names; signatures (one line each); default (call line, returns, description, marks); full (adds the argument schema and the server's own name)",
           "enum": [
             "names",
-            "default",
             "signatures",
+            "default",
             "full"
           ],
           "type": "string"

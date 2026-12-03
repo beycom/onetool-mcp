@@ -1,10 +1,14 @@
 # Python through CodeMode
 
-OneTool exposes FastMCP's native `search`, `get_schema` and `execute`, plus OneTool `help`. Clients may add their own prefix to those MCP names. Use the names and schemas the client advertises.
+OneTool lists `search`, `help`, `check` and `execute`, plus its `onetool_*` controls. Clients may add their own prefix to those MCP names. The configured servers' tools are not listed; Python in `execute` calls them.
 
 ## Find and inspect tools
 
-One `search` call returns matching tools with their parameters and return shapes, at most eight by default (`detail` and `limit` change that), so a search followed by one `execute` is the usual path. `help()` gives the server overview, with empty fields left out. An exact tool name shows its signature, description and what Python receives; an exact server shows state, instructions and observed tools. Other queries return grouped server/tool matches, with close spellings for discovery only. Detail levels are `names`, `default`, `signatures` and `full`. Help never calls a business tool or connects a lazy/disabled server. Enable a lazy server explicitly or use search to discover it.
+One `search` call returns matching tools, at most eight by default. Every hit carries `call`, the exact line to write in `execute`, with `returns` (what Python receives), the description and the server's `read_only` or `destructive` marks. `read_only: true` keeps only read-only tools. Search reads each server's tool list once and keeps it in memory, so later searches contact no server; see [kept tool lists](#kept-tool-lists).
+
+`help()` gives the server overview, with empty fields left out. An exact tool name, as `github_get_me` or `github.get_me`, shows that tool; an exact server name shows its state, instructions and kept tools. Other words return matching servers and tools. Help never calls a tool or connects a server.
+
+`search` and `help` take the same `detail` words: `names`; `signatures`, one line per tool; `default`; and `full`, which adds the argument schema, the server name and the server's own name for the tool. Every level above `names` includes the call line.
 
 The following MCP requests use the repository fixtures:
 
@@ -13,14 +17,14 @@ The following MCP requests use the repository fixtures:
 ```
 
 ```json
-{"tool":"get_schema","arguments":{"tools":["alpha_add","beta_add"]}}
+{"tool":"help","arguments":{"query":"alpha_add","detail":"full"}}
 ```
 
-Search returns exact callable names. If a server's tools are missing from search, check `onetool_status`: unavailable servers contribute no tools, while healthy servers remain usable.
+If a server's tools are missing from search, the answer lists it under `unavailable`; check `onetool_status`. Healthy servers stay usable.
 
 ## Execute a chain
 
-Pass Python in the `code` argument to `execute`. Use `await server.tool(**kwargs)` with exact advertised names. `call_tool(name, arguments)` remains available for every tool, including names that Python cannot spell. Use keyword arguments with dot calls. Select the final value with `return`, or end the submission with an expression.
+Pass Python in the `code` argument to `execute`. Call a tool as the server name, a dot and the tool name that search shows, with keyword arguments: `await alpha.add(a=1, b=2)`. Positional arguments also work, in the order `detail="signatures"` shows: required first, then optional, so `await alpha.add(1, 2)` is the same call. `call_tool(name, arguments)` takes the exact `server_tool` name and works for every tool. Select the final value with `return`, or end the submission with an expression.
 
 ```python
 values = []
@@ -31,7 +35,7 @@ for number in [1, 2, 3]:
 return {"values": values}
 ```
 
-The result is `{"values": [12, 13]}`. Surrounding python/py/plain Markdown fences and common indentation are accepted. Source line numbers retain the submitted layout. Empty code is an error. Unknown names/parameters suggest exact spellings without dispatching those suggestions. Intermediate tool results remain inside the sandbox. Names you define persist into the next execution; see [the Python session](#the-python-session). A stateful upstream connection can persist across executions until shutdown, restart, reload or connection loss.
+The result is `{"values": [12, 13]}`. Surrounding python/py/plain Markdown fences and common indentation are accepted. Source line numbers retain the submitted layout. Empty code is an error. Unknown names/parameters suggest exact spellings without dispatching those suggestions. The usual call-form mistakes stop before anything runs, with the right form: a tool name written as a function (`alpha_add(...)`), the word `server` copied from an example (`server.alpha.add(...)`), and a client tool called as a function (`search(...)`, which is `ot.search(...)` here). A tool on a disabled or failed server names the server, its state and the next action. Intermediate tool results remain inside the sandbox. Names you define persist into the next execution; see [the Python session](#the-python-session). A stateful upstream connection can persist across executions until shutdown, restart, reload or connection loss.
 
 ## Supported behavior
 
@@ -95,7 +99,29 @@ This bounds final output, not the memory used to receive an upstream result. See
 
 ## Exact namespaces
 
-Namespaces are built afresh from the execution's catalog and assigned by the longest configured server prefix. No fuzzy names, aliases or argument abbreviations route calls. Tools whose upstream names are not Python identifiers, are keywords, or start with an underscore, are callable only with exact `call_tool` names, such as `alpha_odd-tool`. Builtins and local variables shadow namespaces: a server named `len` uses `call_tool`; assigning `alpha = ...` hides that namespace for the submission. Server names cannot equal `call_tool`, `call_tools`, `set_format` or `results`.
+Namespaces come from the kept tool lists and are assigned by the longest configured server prefix. Tool names are cleaned first (see [names](config.md#tool-names)), so `alpha_odd-tool` is called as `alpha.odd_tool`. An old name is refused, and the error gives the new one. No fuzzy names, aliases or argument abbreviations route calls. A tool whose name is a keyword or starts with an underscore is callable only with its exact `call_tool` name. Builtins and local variables shadow namespaces: a server named `len` uses `call_tool`; assigning `alpha = ...` hides that namespace for the submission. Server names cannot equal `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
+
+## Lookups inside Python
+
+The `ot` namespace answers the same questions as the client tools, so code can look a tool up and call it in one execution:
+
+| Call | Returns |
+| --- | --- |
+| `await ot.search(query, detail="default", limit=8, read_only=False)` | The same as `search` |
+| `await ot.help(query="", detail="default")` | The same as `help` |
+| `await ot.tools(pattern="", detail="default")` | Tools whose name matches a `*` pattern, as `alpha.*` |
+| `await ot.tool_info(name)` | One tool at `full` detail |
+| `await ot.servers(pattern="")` | Servers with their state and tool counts |
+| `await ot.status()` | The gateway status, without a fresh import probe |
+
+```python
+hit = (await ot.search("add two numbers", limit=1))["tools"][0]
+return hit["call"]
+```
+
+## Kept tool lists
+
+Each server's tool list is read the first time something needs it and kept until the server says its tools changed (`notifications/tools/list_changed`), a reload, a restart or an enable. A server that adds a tool without saying so needs `onetool_servers(action="refresh", name=...)`; with no name every enabled server is read again. `help` and `check` use only kept lists.
 
 ## Printed output and formatting
 
@@ -111,7 +137,7 @@ return await alpha.add(a=2, b=3)
 
 ## Bounded batches
 
-`await call_tools(calls, concurrency=4)` accepts a list of `(exact_name, arguments)` pairs or mappings with `tool` and `arguments`. The complete shape is checked before dispatch. Concurrency is an integer from 1 to 16. Results retain input order: each has `index`, `tool`, `status`, and `value` or `error`. Status is `ok`, `error`, `cancelled` for an undispatched item, or `unknown` for an interrupted dispatched item. Successful items survive other failures. Never replay an unknown item automatically.
+`await call_tools(calls, concurrency=4)` accepts a list of `(exact_name, arguments)` pairs or mappings with `tool` (or `name`) and `arguments`. The complete shape is checked before dispatch. Concurrency is an integer from 1 to 16. Results retain input order: each has `index`, `tool`, `status`, and `value` or `error`. Status is `ok`, `error`, `cancelled` for an undispatched item, or `unknown` for an interrupted dispatched item. Successful items survive other failures. Never replay an unknown item automatically.
 
 ```python
 return await call_tools([
@@ -141,7 +167,7 @@ Slice accepts `select="1:10"` (one-based inclusive lines), `"#2"` (Markdown sect
 
 ## Preflight validation
 
-Execute checks statically known dot calls and literal `call_tool` names/argument keys against its fresh collision-checked catalog before the first business call. A typo in the third static call stops the whole submission before the first call. Diagnostics name the line/column and exact suggestions. Computed names/argument dictionaries and locally shadowed namespaces remain unresolved; normal dispatch validates them when reached. Open argument schemas remain upstream-owned. Native Monty parses execution syntax; no source wrapper or name rewriting is used.
+Execute checks statically known dot calls and literal `call_tool` names/argument keys against the kept, collision-checked tool lists before the first business call. A typo in the third static call stops the whole submission before the first call. Diagnostics name the line/column and exact suggestions. Computed names/argument dictionaries and locally shadowed namespaces remain unresolved; normal dispatch validates them when reached. Open argument schemas remain upstream-owned. Native Monty parses execution syntax; no source wrapper or name rewriting is used.
 
 Use the separate `check` discovery tool for an advisory inspection:
 

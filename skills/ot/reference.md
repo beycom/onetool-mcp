@@ -22,30 +22,21 @@ Check Python against the already-seen tool schemas without running it or connect
 
 ### execute
 
-Run Python that calls the configured MCP servers' tools: `await server.tool(**kwargs)`, `await call_tool(name, arguments)` for names that are not identifiers, and `await call_tools([...])` for a batch. One `search` call first gives exact names, parameters and return shapes; a typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages; no subclassing of built-in types, super(), method decorators, yield or del.
+Run Python that calls the configured MCP servers' tools as `await github.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.tools` and `ot.tool_info` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages; no subclassing of built-in types, super(), method decorators, yield or del.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `code` | string | required | Python async code to execute tool calls via call_tool(name, arguments) |
 | `reset` | boolean | `False` | Discard the persistent Python session before running |
 
-### get_schema
-
-Get parameter schemas for specific tools. Use after searching to get the detail needed to call a tool. Read-only.
-
-| Argument | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `tools` | array | required | List of tool names to get schemas for |
-| `detail` | one of `brief`, `detailed`, `full` | `'detailed'` | 'brief' for names and descriptions, 'detailed' for parameter schemas as markdown, 'full' for complete JSON schemas |
-
 ### help
 
-Show servers, state and rules; or one server's tools; or one tool with what it returns. Other words list matching servers and tools. Use detail="signatures" for compact call forms with return shapes. Never calls a tool or connects a server. Read-only.
+Show servers, state and rules; or one server's tools; or one tool in detail. Other words list matching servers and tools. Never calls a tool or connects a server. Read-only.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `query` | string | `None` | Empty for the overview; a server name, a tool name, or words |
-| `detail` | one of `names`, `default`, `signatures`, `full` | `'default'` |  |
+| `detail` | one of `names`, `signatures`, `default`, `full` | `'default'` | names; signatures (one line each); default (call line, returns, description, marks); full (adds the argument schema and the server's own name) |
 
 ### onetool_reload
 
@@ -73,11 +64,11 @@ Read, search or manage results stored by this gateway process, by handle. A resu
 
 ### onetool_servers
 
-List servers or show one's status; enable, disable or restart one for this session. Disable and restart interrupt that server's running calls. The config file is not edited.
+List servers or show one's status; enable, disable, restart or refresh one. Disable and restart interrupt that server's running calls. Refresh rereads a server's tool list, or every server's with no name. The config file is not edited.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `action` | one of `list`, `status`, `enable`, `disable`, `restart` | required |  |
+| `action` | one of `list`, `status`, `enable`, `disable`, `restart`, `refresh` | required |  |
 | `name` | string | `None` | Server name; not needed for list |
 
 ### onetool_status
@@ -90,32 +81,38 @@ Gateway and server state, last failure, sandbox limits and which modules import.
 
 ### search
 
-Search for available tools by query. Returns matching tools ranked by relevance. Read-only.
+Find tools by task. Each hit carries the exact line to write in execute. Read-only.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `query` | string | required | Search query to find available tools |
-| `tags` | array | `None` | Filter to tools with any of these tags before searching |
-| `detail` | one of `brief`, `detailed`, `full` | `'detailed'` | 'brief' for names and descriptions, 'detailed' for parameter schemas as markdown, 'full' for complete JSON schemas |
-| `limit` | integer | `8` | Maximum number of results to return |
+| `query` | string | required | What the tool should do, in words |
+| `detail` | one of `names`, `signatures`, `default`, `full` | `'default'` | names; signatures (one line each); default (call line, returns, description, marks); full (adds the argument schema and the server's own name) |
+| `limit` | integer | `8` |  |
+| `read_only` | boolean | `False` | Only tools marked read-only |
 
 ## Inside execute
 
 `return` selects the answer. `print` output is captured, bounded and shown first.
 
-- `await server.tool(**kwargs)`: call an upstream tool; keyword arguments only.
-- `await call_tool(name, arguments)`: the same by exact `server_tool` name. Needed when
-  the tool name is not a Python identifier, such as `get-sum`.
+- `await github.get_me(**kwargs)`: call an upstream tool as the server name, a dot and
+  the tool name `search` shows. Arguments go by keyword, or by position in the order of
+  the signature (required first). Never write `server.` literally.
+- `await call_tool(name, arguments)`: the same by exact `server_tool` name, for a tool
+  name that is not a Python name.
 - `await call_tools(calls, concurrency=4)`: a batch. Each call is `(name, arguments)`;
-  concurrency is 1 to 16. Returns one item per call, in order, with `index`, `tool`,
+  or `{"tool": name, "arguments": {...}}` (`name` works too); concurrency is 1 to
+  16. Returns one item per call, in order, with `index`, `tool`,
   `status` (`ok`, `error`, `unknown` or `cancelled`) and `value` or `error`.
 - `asyncio.gather(...)`: run independent calls together.
 - `set_format(name)`: how the answer is rendered: `json`, `json-indent`, `text`, `yaml`, `yaml-block`.
 - `await results.<action>(...)`: the stored-results actions below.
+- `await ot.search(query, detail, limit, read_only)`, `ot.help(query, detail)`,
+  `ot.tools(pattern, detail)`, `ot.tool_info(name)`, `ot.servers(pattern)` and
+  `ot.status()`: the same lookups as the client tools, inside Python.
 
 A tool with an output schema returns a `dict`; a typed scalar arrives as
-`{"result": value}`. A tool without one returns its text as a `str`. `help` on a tool
-shows which.
+`{"result": value}`. A tool without one has no declared shape: it returns a `dict` when
+it sends structured content, otherwise its text as a `str`. `help` on a tool shows which.
 
 ## Python subset
 
@@ -168,6 +165,7 @@ A result over the inline cap is saved, and a receipt with `handle`, `path`, `siz
 | `enable` | Connect a server now for this session and report its tool count |
 | `disable` | Remove a server from discovery for this session and close it |
 | `restart` | Reread one server's definition from disk and reconnect it |
+| `refresh` | Read one server's tool list again, or every enabled server's with no name |
 
 Server states in `onetool_status` and `onetool_servers`:
 

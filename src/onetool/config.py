@@ -54,6 +54,8 @@ class Server(StrictModel):
     include_tags: list[str] | None = None
     exclude_tags: list[str] | None = None
     allow_tools: list[str] | None = None
+    names: Literal["clean", "as_is"] = "clean"
+    rename: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("tools")
     @classmethod
@@ -64,9 +66,22 @@ class Server(StrictModel):
 
     @field_validator("allow_tools")
     @classmethod
-    def exact_tool_names(cls, value: list[str] | None) -> list[str] | None:
+    def nonempty_patterns(cls, value: list[str] | None) -> list[str] | None:
         if value is not None and any(not name.strip() for name in value):
             raise ValueError("allow_tools names must not be empty")
+        return value
+
+    @field_validator("rename")
+    @classmethod
+    def rename_rules(cls, value: dict[str, str]) -> dict[str, str]:
+        for source, target in value.items():
+            stars = source.count("*")
+            if not source.strip() or stars > 1 or target.count("*") > stars:
+                raise ValueError(
+                    "rename: at most one * per side; a target * needs one in its pattern"
+                )
+            if not target.replace("*", "x").isidentifier():
+                raise ValueError("rename targets must be Python names")
         return value
 
     enabled: bool = True
@@ -125,12 +140,13 @@ class LoggingConfig(StrictModel):
 class GatewayConfig(StrictModel):
     env: dict[str, str] = Field(default_factory=dict)
     instructions: str = (
-        "The configured MCP servers' tools are not listed; call them from Python in execute. "
-        "One search returns exact tool names, parameters and return shapes; then do the whole "
-        "job in one execute with await server.tool(**kwargs), returning only the answer. "
-        "help shows servers and their state, onetool_servers controls them, onetool_status "
-        "diagnoses, and onetool_results reads stored output. Never replay unknown outcomes. "
-        "The ot agent skill describes these workflows."
+        "The configured MCP servers' tools are not listed; call them from Python in execute "
+        "as {example}: the server name, a dot, then the tool name as search shows it. One "
+        "search returns each tool's exact call line and what it returns; then do the whole job "
+        "in one execute, returning only the answer. Inside execute, ot.search, ot.help and "
+        "ot.tool_info look things up. help shows servers and their state, onetool_servers "
+        "controls them, onetool_status diagnoses, and onetool_results reads stored output. "
+        "Never replay unknown outcomes. The ot agent skill describes these workflows."
     )
     client_hints: bool = True
     version: int
@@ -154,6 +170,7 @@ class GatewayConfig(StrictModel):
         for name in values:
             if name in {
                 "onetool",
+                "ot",
                 "call_tool",
                 "call_tools",
                 "set_format",

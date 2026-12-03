@@ -46,12 +46,21 @@ async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
                 "true", "True"
             ),
         )
+        # The fixture adds the tool without announcing it, so the kept list needs a refresh.
+        assert "alpha_dynamic" not in str(
+            (await client.call_tool("search", {"query": "dynamic"})).content
+        )
+        refreshed = await client.call_tool(
+            "onetool_servers", {"action": "refresh", "name": "alpha"}
+        )
+        assert refreshed.data["added"] == ["alpha_dynamic"]
         assert "alpha_dynamic" in str(
             (await client.call_tool("search", {"query": "dynamic"})).content
         )
         dynamic = await execute(client, 'return await call_tool("alpha_dynamic", {})')
         assert "dynamic" in str(dynamic.content)
         await execute(client, 'return await call_tool("alpha_change_catalog", {"enabled":False})')
+        await client.call_tool("onetool_servers", {"action": "refresh"})
         assert "alpha_dynamic" not in str(
             (await client.call_tool("search", {"query": "dynamic"})).content
         )

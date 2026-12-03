@@ -296,7 +296,7 @@ def test_tool_budget_is_strict(tmp_path: Path, value: object) -> None:
         load_config(path)
 
 
-@pytest.mark.parametrize("name", ["call_tool", "call_tools", "set_format", "results"])
+@pytest.mark.parametrize("name", ["call_tool", "call_tools", "set_format", "results", "ot"])
 def test_sandbox_helper_server_names_are_reserved(tmp_path: Path, name: str) -> None:
     import yaml
 
@@ -318,6 +318,11 @@ def test_sandbox_helper_server_names_are_reserved(tmp_path: Path, name: str) -> 
         {"tools": {"add": {"arguments": {"a": {"required": False}}}}},
         {"include_tags": "tag"},
         {"tools": {"add": {"enabled": "yes"}}},
+        {"names": "lower"},
+        {"rename": {"a*b*": "c"}},
+        {"rename": {"get_page": "page_*"}},
+        {"rename": {"get_*": "has-dash_*"}},
+        {"rename": {"": "x"}},
     ],
 )
 def test_curation_is_strict_and_local(tmp_path: Path, curation: dict) -> None:

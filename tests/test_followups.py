@@ -203,7 +203,8 @@ async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path
     async with connected(tmp_path, data) as (client, _, _):
         assert "Owner gateway guidance" in client.instructions and "## alpha" in client.instructions
         assert "## beta" not in client.instructions
-        schema = await client.call_tool("get_schema", {"tools": ["alpha_add"]})
+        assert "- alpha: Arithmetic\n- beta" in client.instructions
+        schema = await client.call_tool("search", {"query": "addition", "detail": "full"})
         assert "Curated addition" in str(schema.content)
         assert (await execute(client, "return await alpha.add(a=2)")).data == {"value": 9}
         override = await execute(client, "return await alpha.add(a=2,b=100)", raise_on_error=False)
@@ -240,12 +241,13 @@ async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
         overview = (await client.call_tool("help", {})).data
         assert overview["servers"]["down"]["state"] == "error"
         detail = (await client.call_tool("help", {"query": "alpha", "detail": "signatures"})).data
-        assert any("alpha.add(" in x["signature"] for x in detail["tools"])
+        assert any(line.startswith("await alpha.add(a, b) ->") for line in detail["tools"])
         grouped = (await client.call_tool("help", {"query": "arithmetci"})).data
         assert "Nothing matches" in grouped["message"]
         grouped = (await client.call_tool("help", {"query": "add"})).data
         assert any(tool["name"] == "alpha_add" for tool in grouped["tools"])
         await execute(client, "return await alpha.change_catalog(enabled=True)")
+        await client.call_tool("onetool_servers", {"action": "refresh", "name": "alpha"})
         fresh = (await client.call_tool("help", {"query": "alpha_dynamic", "detail": "full"})).data
         assert fresh["name"] == "alpha_dynamic"
         assert not disabled_events.exists()
@@ -361,7 +363,7 @@ async def test_help_and_namespaces_share_dot_callability(tmp_path: Path) -> None
         await client.call_tool("search", {"query": "hidden"})
         for name in ["alpha__hidden", "len_add"]:
             help_result = (await client.call_tool("help", {"query": name, "detail": "full"})).data
-            assert help_result["signature"].startswith("call_tool(")
+            assert help_result["call"].startswith("await call_tool(")
         failed = await execute(
             client, 'return await alpha._hidden(value="not-dispatched")', raise_on_error=False
         )

@@ -1,0 +1,150 @@
+"""One naming pipeline per server: clean, rename, allow, curate."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+from fastmcp.exceptions import ToolError
+from fastmcp.server.transforms import GetToolNext, Transform
+from fastmcp.tools import Tool
+from fastmcp.tools.tool_transform import ToolTransformConfig
+from fastmcp.utilities.versions import VersionSpec
+
+if TYPE_CHECKING:
+    from onetool.gateway import Backend
+
+
+def snake(name: str) -> str:
+    """HTTPServer -> http_server, getPage -> get_page."""
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
+
+
+def shared_prefix(names: Sequence[str]) -> str:
+    """The underscore-ended prefix every name shares, when each keeps a valid remainder."""
+    if len(names) < 3:
+        return ""
+    first, last = min(names), max(names)
+    size = next((i for i, (a, b) in enumerate(zip(first, last, strict=False)) if a != b), None)
+    common = first if size is None else first[:size]
+    prefix = common[: common.rfind("_") + 1]
+    if not prefix.strip("_") or any(not name[len(prefix) :].isidentifier() for name in names):
+        return ""
+    return prefix
+
+
+def clean(names: Sequence[str], mode: str) -> dict[str, str]:
+    """{original: clean}. Hyphens always become underscores; `clean` also snake-cases
+    capitals and drops a prefix every tool shares."""
+    cleaned = {name: name.replace("-", "_") for name in names}
+    if mode == "clean":
+        cleaned = {name: snake(value) for name, value in cleaned.items()}
+        prefix = shared_prefix(list(cleaned.values()))
+        cleaned = {name: value[len(prefix) :] for name, value in cleaned.items()}
+    return cleaned
+
+
+def pattern(text: str) -> re.Pattern[str]:
+    """`*` matches any run of characters; nothing else is special."""
+    return re.compile("(.*)".join(re.escape(part) for part in text.split("*")) + r"\Z")
+
+
+def rename(name: str, rules: dict[str, str]) -> str:
+    """The first rule in file order whose pattern matches wins; `*` in the target puts back
+    what `*` matched."""
+    for source, target in rules.items():
+        match = pattern(source).match(name)
+        if match:
+            return target.replace("*", match.group(1)) if "*" in source else target
+    return name
+
+
+def matches(text: str, *names: str) -> bool:
+    compiled = pattern(text)
+    return any(compiled.match(name) for name in names)
+
+
+class ToolNames(Transform):
+    """Clean, rename, allow and curate one server's tools, and map calls back.
+
+    Runs inside the server's own FastMCP proxy, before OneTool's namespace. A renamed
+    upstream tool keeps its backend name through the public model_copy, so calls reach it.
+    get_tool applies the same allow and curation step as list_tools, so a hidden or old
+    name is never dispatched.
+    """
+
+    def __init__(self, backend: Backend):
+        self.backend = backend
+        self.original: dict[str, str] = {}  # final name -> upstream name, from the last list
+
+    def names(self, upstream: Sequence[str]) -> dict[str, str]:
+        """{upstream: final}; two tools with one final name are a configuration error."""
+        config = self.backend.config
+        cleaned = clean(upstream, config.names)
+        final = {name: rename(cleaned[name], config.rename) for name in upstream}
+        # Earlier spellings of each tool, so a call that uses one is told the new name.
+        self.backend.former = {
+            old: final[name]
+            for name in upstream
+            for old in (name, name.replace("-", "_"), cleaned[name])
+            if old != final[name]
+        }
+        seen: dict[str, str] = {}
+        for name, new in final.items():
+            if new in seen:
+                raise ToolError(
+                    f"{self.backend.name}: tools {seen[new]!r} and {name!r} both become {new!r}; "
+                    "add a rename rule for one of them"
+                )
+            seen[new] = name
+        return final
+
+    def admit(self, tool: Tool, name: str, used: set[str]) -> Tool | None:
+        """Allow, then curate, then rename. None when the tool is not allowed or disabled."""
+        config = self.backend.config
+        if config.allow_tools is not None:
+            hits = [rule for rule in config.allow_tools if matches(rule, name, tool.name)]
+            used.update(hits)
+            if not hits:
+                return None
+        key = next((key for key in config.tools if matches(key, name, tool.name)), None)
+        if key is not None:
+            used.add(key)
+            item = config.tools[key]
+            if not item.enabled:
+                return None
+            tool = ToolTransformConfig.model_validate(
+                item.model_dump(exclude_unset=True, exclude={"enabled"})
+            ).apply(tool)
+        return tool.model_copy(update={"name": name}) if name != tool.name else tool
+
+    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
+        config = self.backend.config
+        final = self.names([tool.name for tool in tools])
+        used: set[str] = set()
+        result = [
+            admitted
+            for tool in tools
+            if (admitted := self.admit(tool, final[tool.name], used)) is not None
+        ]
+        self.original = {new: old for old, new in final.items()}
+        self.backend.renamed = {new: old for new, old in self.original.items() if new != old}
+        self.backend.warnings = [
+            f"Unknown curation target: {key}" for key in config.tools if key not in used
+        ] + [
+            f"allow_tools matches nothing: {rule}"
+            for rule in config.allow_tools or ()
+            if rule not in used
+        ]
+        return result
+
+    async def get_tool(
+        self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
+    ) -> Tool | None:
+        original = self.original.get(name)
+        if original is None:
+            return None
+        tool = await call_next(original, version=version)
+        return None if tool is None else self.admit(tool, name, set())

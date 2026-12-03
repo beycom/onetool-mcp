@@ -36,7 +36,7 @@ Use per-server descriptions and instructions to explain intended use. Tool descr
 
 ## Client hints
 
-OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded instead of deferred behind tool search; together they cost about 1,400 tokens. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` equals `execution.max_output_bytes`, capped at 500,000, so a result OneTool has already bounded stays inline instead of being written to a file by the client. `search`, `get_schema`, `help`, `check` and `onetool_status` carry `readOnlyHint`. Upstream tools keep their own metadata. Set `client_hints: false` to omit the hints; a client's own server-level `alwaysLoad` setting still wins.
+OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded instead of deferred behind tool search; together they cost about 1,400 tokens. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` equals `execution.max_output_bytes`, capped at 500,000, so a result OneTool has already bounded stays inline instead of being written to a file by the client. `search`, `help`, `check` and `onetool_status` carry `readOnlyHint`. Upstream tools keep their own metadata. Set `client_hints: false` to omit the hints; a client's own server-level `alwaysLoad` setting still wins.
 
 ## Image and binary output
 

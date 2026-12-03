@@ -146,6 +146,7 @@ async def test_later_executions_reach_new_and_slow_tools(tmp_path: Path) -> None
         slow = await execute(client, "return await alpha.delay(seconds=0.3)")
         assert "completed" in str(slow.content)
         await execute(client, "return await alpha.change_catalog(enabled=True)")
+        await client.call_tool("onetool_servers", {"action": "refresh", "name": "alpha"})
         assert "dynamic" in str((await execute(client, "return await alpha.dynamic()")).content)
         saved = await execute(client, 'return await results.write({"k": 1})')
         read = await execute(client, f'return await results.query("{saved.data["handle"]}", "k")')

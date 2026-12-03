@@ -239,7 +239,7 @@ async def test_loopback_http_upstream(tmp_path: Path) -> None:
         await asyncio.wait_for(process.wait(), 5)
 
 
-async def test_execute_memo_lists_each_backend_once_and_expires(tmp_path: Path) -> None:
+async def test_each_server_is_listed_once_and_kept(tmp_path: Path) -> None:
     events = tmp_path / "beta.jsonl"
     beta = stdio(events)
     beta["args"] += ["--catalog-delay", "0.05"]
@@ -250,7 +250,7 @@ async def test_execute_memo_lists_each_backend_once_and_expires(tmp_path: Path) 
             '    item = await call_tool("alpha_counter", {})\n'
             '    values.append(item["count"])\nreturn {"values":values}'
         )
-        for expected, lists in [([1, 2, 3], 1), ([4, 5, 6], 2)]:
+        for expected, lists in [([1, 2, 3], 1), ([4, 5, 6], 1)]:
             result = await client.session.send_request(
                 mt.CallToolRequest(
                     params=mt.CallToolRequestParams(name="execute", arguments={"code": code})
@@ -371,4 +371,4 @@ async def test_execute_lists_only_the_servers_its_code_names(tmp_path: Path) -> 
         alpha_before = listings(alpha_events)
         computed = 'name = "beta" + "_add"\nreturn await call_tool(name, {"a": 1, "b": 2})'
         assert (await execute(client, computed)).data == {"value": 3}
-        assert listings(alpha_events) > alpha_before, "a computed name lists every server"
+        assert listings(alpha_events) == alpha_before, "a kept list is not read again"

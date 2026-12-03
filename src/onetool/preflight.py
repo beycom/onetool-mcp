@@ -14,13 +14,10 @@ from fastmcp.tools import Tool
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
-HELPERS = {"call_tool", "call_tools", "set_format", "results"}
+HELPERS = {"call_tool", "call_tools", "set_format", "results", "ot"}
 
 
-def references(
-    tree: ast.AST, servers: set[str]
-) -> list[tuple[ast.Call, str | None, list[str] | None]]:
-    """Names bound by submitted code conservatively make namespace references unresolved."""
+def bound_names(tree: ast.AST) -> set[str]:
     bound = {
         node.id
         for node in ast.walk(tree)
@@ -39,6 +36,78 @@ def references(
             bound.add(node.name)
         elif isinstance(node, ast.MatchMapping) and node.rest:
             bound.add(node.rest)
+    return bound
+
+
+LOOKUPS = ("search", "help", "tools", "tool_info", "servers", "status")
+
+
+def call_form(name: str, servers: set[str]) -> tuple[str, str | None] | None:
+    """For a name models call by mistake: what to write instead, and the tool it means."""
+    if name in LOOKUPS and name not in servers:
+        return f"{name} is a client tool; inside execute write await ot.{name}(...)", None
+    if name == "server" and name not in servers:
+        example = min(servers) if servers else "github"
+        return (
+            "`server` stands for a configured server name ("
+            + ", ".join(sorted(servers))
+            + f"); write await {example}.<tool>(...) without `server.`",
+            None,
+        )
+    owners = [server for server in servers if name.startswith(server + "_")]
+    if owners:
+        owner = max(owners, key=len)
+        member = name[len(owner) + 1 :]
+        return f"{name} is not defined; write await {owner}.{member}(...)", name
+    return None
+
+
+def misuses(tree: ast.AST, servers: set[str]) -> list[dict[str, Any]]:
+    """Call forms models get wrong: a tool name called bare, `server.` copied literally,
+    and a client tool such as search called as a Python function."""
+    bound = bound_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        location = {"line": node.lineno, "column": node.col_offset + 1, "misuse": True}
+        parts: list[str] = []
+        function: ast.AST = node.func
+        while isinstance(function, ast.Attribute):
+            parts.insert(0, function.attr)
+            function = function.value
+        if not isinstance(function, ast.Name) or function.id in bound or function.id in HELPERS:
+            continue
+        if not parts:
+            form = call_form(function.id, servers)
+            if form:
+                found.append({**location, "message": form[0], "tool": form[1]})
+        elif function.id == "server" and "server" not in servers:
+            # server.github.get_me() and server.github_get_me() both mean github_get_me.
+            name = "_".join(parts)
+            form = call_form(name, servers)
+            tool = form[1] if form else None
+            placeholder = call_form("server", servers)
+            assert placeholder is not None
+            message = (
+                f"drop `server.`; write await {gateway_dot(tool, servers)}(...)"
+                if tool
+                else placeholder[0]
+            )
+            found.append({**location, "message": message, "tool": tool})
+    return found
+
+
+def gateway_dot(name: str, servers: set[str]) -> str:
+    owner = max((server for server in servers if name.startswith(server + "_")), key=len)
+    return f"{owner}.{name[len(owner) + 1 :]}"
+
+
+def references(
+    tree: ast.AST, servers: set[str]
+) -> list[tuple[ast.Call, str | None, list[str] | None]]:
+    """Names bound by submitted code conservatively make namespace references unresolved."""
+    bound = bound_names(tree)
     found: list[tuple[ast.Call, str | None, list[str] | None]] = []
 
     def keys(node: ast.AST | None) -> list[str] | None:
@@ -91,7 +160,9 @@ def references(
                             for k, v in zip(item.keys, item.values, strict=True)
                             if isinstance(k, ast.Constant) and isinstance(k.value, str)
                         }
-                        native(node, fields.get("tool"), fields.get("arguments"))
+                        native(
+                            node, fields.get("tool", fields.get("name")), fields.get("arguments")
+                        )
                     else:
                         found.append((node, None, None))
         elif isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
@@ -119,7 +190,7 @@ def references(
 def analyze(
     tree: ast.AST, tools: dict[str, Tool], servers: set[str], unknown: set[str]
 ) -> dict[str, list[dict[str, Any]]]:
-    errors: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = misuses(tree, servers)
     warnings: list[dict[str, Any]] = []
     for node, name, arguments in references(tree, servers):
         location = {"line": node.lineno, "column": node.col_offset + 1}
@@ -180,20 +251,32 @@ class Preflight:
         if result["errors"]:
             first = result["errors"][0]
             unavailable = any(
-                first.get("tool", "").startswith(backend.name + "_") and backend.state != "ready"
+                (first.get("tool") or "").startswith(backend.name + "_")
+                and backend.state != "ready"
                 for backend in self.gateway.backends.values()
             )
             failure = self.gateway.failure_context.get() or {}
             category = failure.get("category", "unavailable" if unavailable else "config")
-            raise InvalidCall(
-                f"Preflight line {first['line']}, column {first['column']}: "
-                f"{first['message']}; exact suggestions: {first.get('suggestions', [])}. "
-                + (
-                    f"Parameters: {', '.join(first['parameters'])}. get_schema shows their types"
-                    if "parameters" in first
-                    else "Find exact names with help(query) or search"
+            if "parameters" in first:
+                detail = (
+                    f"{first['message']}; exact suggestions: {first['suggestions']}. "
+                    f"Parameters: {', '.join(first['parameters'])}. help(tool) shows their types"
                 )
-                + "; nothing was run.",
+            elif first.get("misuse") and first.get("tool"):
+                name = first["tool"]
+                discovery = self.gateway.discovery
+                if name in tools:
+                    head = first["message"].rsplit("; write", 1)[0]
+                    detail = f"{head}; write {discovery.call_line(tools[name])}"
+                else:
+                    detail = discovery.missing(name) or first["message"]
+            elif "suggestions" in first:
+                detail = self.gateway.discovery.unknown(first["tool"], tools)
+            else:
+                detail = first["message"]
+            raise InvalidCall(
+                f"Preflight line {first['line']}, column {first['column']}: {detail}; "
+                "nothing was run.",
                 category,
             )
 
@@ -213,10 +296,10 @@ class Preflight:
             ages[name] = (
                 time.monotonic() - backend.observed_at if backend.observed_at is not None else None
             )
-            if not backend.enabled or backend.state != "ready" or backend.observed_at is None:
+            if not backend.enabled or backend.state != "ready" or backend.tools is None:
                 unknown.add(name)
             else:
-                for tool in backend.observed_tools:
+                for tool in backend.tools:
                     if tool.name in tools:
                         collisions.append({"message": f"Namespace collision: {tool.name}"})
                     tools[tool.name] = tool
