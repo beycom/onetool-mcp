@@ -1,75 +1,63 @@
-# OneTool V4
+# OneTool
 
-OneTool is a local MCP gateway. Configure upstream servers in one YAML file, then use Python to chain their tools through FastMCP CodeMode. Intermediate values stay inside the execution; `return` selects the answer.
+OneTool is one MCP server that stands in front of all your others. Your agent sees a few small tools instead of hundreds, and it does multi-step work in a single Python call.
 
-4.0.0rc1 is a local release candidate. It has not been published. A real OAuth login and UAT remain release checks.
+Every MCP server you connect adds its tool definitions to every request your agent makes. On a set-up of 12 servers with 205 tools, listing them all cost Claude Code 157,819 input tokens before the first message. Behind OneTool in code mode, the same servers cost 3,523, about 45 times less. [Benchmarks](docs/results/benchmarks.md) has the method and the rest of the numbers.
 
-## Install the candidate
+## How it works
 
-Two routes, neither published yet.
+The agent asks `search` for a tool, then writes Python that calls it. This is a real call against GitHub's MCP server:
 
-**Self-contained executable.** No Python or uv needed. Build it for this machine, then use `build/package/onetool/onetool` as the server command, or install the archive with Homebrew:
+```py
+import asyncio
+repos = [("PrefectHQ", "fastmcp"), ("modelcontextprotocol", "python-sdk"), ("astral-sh", "uv")]
+releases = await asyncio.gather(*[github.get_latest_release(owner=o, repo=r) for o, r in repos])
+return {repo: release["tag_name"] for (_, repo), release in zip(repos, releases)}
+```
+
+Three calls ran at once. The 23,812 bytes of release data they returned stayed inside the execution, and the agent got back 62 bytes:
+
+```text
+{"fastmcp": "v4.2.6", "python-sdk": "v2.3.0", "uv": "0.13.12"}
+```
+
+That is the whole idea. Loops, joins and filters happen next to the data, and only the answer reaches the model.
+
+## What you get
+
+- **One YAML file.** Each upstream server is a named entry, local (stdio) or hosted (HTTP), with its credentials kept in an encrypted secrets file.
+- **Search that hands over the call.** Each hit carries the exact line to write, its required arguments and what it returns.
+- **A Python session.** Variables survive between calls, so the agent fetches once and keeps working on the data.
+- **Large results on disk.** A result over the inline cap comes back as a short receipt with a handle and a file path.
+- **Control over what the model sees.** Hide tools, rename them, rewrite their descriptions, or list a few directly with [proxy mode](docs/learn/servers.md#code-mode-or-proxy-mode).
+- **Safe by default.** Python reaches only the configured tools, credentials are masked in logs and errors, and a call whose outcome is unknown is never replayed.
+
+## Get started
+
+OneTool 4.0.0rc1 is a local release candidate. It is not published yet, so you build it from this checkout. The [quickstart](docs/learn/quickstart.md) takes you from install to a first answer in five steps:
 
 ```sh
-just package
-build/package/onetool/onetool --version
+onetool init                 # write .onetool/onetool.yaml
+onetool check-config         # validate it without starting anything
+claude mcp add ot -- onetool serve --config "$PWD/.onetool/onetool.yaml"
 ```
 
-The archive `dist/onetool-4.0.0rc1-macos-arm64.tar.gz` holds an `onetool/` folder; keep the folder together, because the executable loads its runtime and the Monty worker from `onetool/_internal/`. `uv run python scripts/release.py manifests dist --base-url URL` writes a Homebrew formula for it. The executable is ad-hoc signed only: macOS quarantines a browser download, so clear that with `xattr -dr com.apple.quarantine onetool`. Linux and Windows executables are not built yet; use the wheel there.
-
-**Wheel with uv.** The installer script downloads uv and a managed Python 3.12, so it needs network access but no separately installed Python:
-
-```sh
-just install-locked
-just build
-sh scripts/install.sh dist/onetool_mcp-4.0.0rc1-py3-none-any.whl
-```
-
-The script installs into `$HOME/.local/bin` and does not edit your PATH. Add that directory to your client environment.
-
-## Create a configuration
-
-Run `onetool init` in your project to write `.onetool/onetool.yaml` (or pass `--config PATH`), then the printed commands. The starter has one described server and a commented hosted example; [examples/code-mode.yaml](examples/code-mode.yaml) and [examples/proxy-mode.yaml](examples/proxy-mode.yaml) show fuller set-ups. An existing file is unchanged; `--force` backs it up before replacement. Add your upstream definitions before connecting the MCP client.
-
-## Try the fixture servers
-
-The checkout includes two deterministic servers in [examples/fixtures.yaml](examples/fixtures.yaml). Validate the file:
-
-```sh
-uv run onetool --version
-uv run onetool check-config --config examples/fixtures.yaml
-```
-
-Configure your MCP client to run `uv run onetool serve --config /absolute/path/to/examples/fixtures.yaml` from this checkout. For an installed upstream, use its documented command and arguments. A minimal server entry is:
-
-```yaml
-version: 4
-servers:
-  alpha:
-    transport: stdio
-    command: python
-    args: [tests/fixtures/fixture_server.py]
-    cwd: ..
-```
-
-That example belongs in the checkout's `examples/` directory. Paths in arguments remain literal; `cwd` resolves from the config directory.
-
-One `search` call finds `alpha_add` and `beta_add` with their parameters and return shapes; `help` shows server state. Pass this Python as `execute`'s `code` argument:
-
-```python
-left = await alpha.add(a=2, b=3)
-right = await beta.add(a=4, b=5)
-return await alpha.add(a=left["value"], b=right["value"])
-```
-
-The result is `{"value": 14}`. Python names you define persist into later executions for the gateway process, until a reset, reload or limit discards them; upstream connections persist too.
-
-Install the `ot` agent skill so your agent knows when and how to use OneTool:
+Then install the `ot` skill so your agent knows when and how to use OneTool:
 
 ```sh
 npx skills add beycom/onetool-mcp --skill ot
 ```
 
-Read [configuration](docs/config.md), [Python usage](docs/python.md), [server setup](docs/servers.md) and [troubleshooting](docs/troubleshooting.md). Developers can start with [architecture](dev-guides/project/architecture.md), [testing](dev-guides/practices/testing.md), [releases](dev-guides/project/release.md) and [worktrees](dev-guides/practices/workspace.md).
+## Documentation
 
-V4 owns no packs. OneTool V2 and V3 are deprecated. The old implementation remains at the local `archive/pre-v4-main` branch. See [the new changelog](CHANGELOG.md) for the 4.0 boundary.
+The docs are a MkDocs site built from `docs/`. Run `just docs-serve` and open http://127.0.0.1:8000, or read the pages here:
+
+| Section | Pages |
+| --- | --- |
+| Learn | [Quickstart](docs/learn/quickstart.md), [Add servers](docs/learn/servers.md), [Write Python](docs/learn/python.md), [Run OneTool](docs/learn/operations.md), [Security](docs/learn/security.md), [Troubleshooting](docs/learn/troubleshooting.md) |
+| Reference | [Command line](docs/reference/cli.md), [Configuration](docs/reference/config.md), [Tools](docs/reference/tools.md) |
+| Results | [Benchmarks](docs/results/benchmarks.md) |
+
+Contributors start with [the developer guides](dev-guides/index.md).
+
+The [changelog](CHANGELOG.md) lists what is in each release.

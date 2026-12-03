@@ -33,7 +33,7 @@ Developer guidance: [dev-guides/index.md](dev-guides/index.md).
 - Upstream first. Before writing a module, check what FastMCP already does. A gap becomes an upstream issue or pull request where possible. A local stand-in is small, links the upstream issue, and is deleted when upstream ships.
 - Never reach into private FastMCP or MCP SDK attributes.
 - Prove unproven upstream behavior with a POC script before building on it.
-- Production guidance is 2,000 to 3,500 lines; iter-1 budgets are guidance, not caps. Report production, test and docs lines per record. Docs targets are 800 user lines and 500 developer lines.
+- Production guidance is 2,000 to 3,500 lines; iter-1 budgets are guidance, not caps. Report production, test and docs lines per record.
 - One package, `src/onetool`. Standard-library argparse and logging. No service locator, plugin loader, module-level runtime state or duplicate sync and async APIs.
 - Never replay a tool call automatically. Report an interrupted call's outcome as unknown.
 - Never log code, arguments, results, header values or env values.

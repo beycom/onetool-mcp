@@ -74,7 +74,7 @@ class Unsupported:
 
 
 # Measured with pydantic-monty 1.7 through the gateway. tests/test_guidance.py runs every
-# snippet and import, so this table, onetool_status, docs/python.md and the generated
+# snippet and import, so this table, onetool_status, docs/learn/python.md and the generated
 # skills/ot/reference.md stay in step with the installed Monty.
 UNSUPPORTED = {
     "subclassing built-in types": Unsupported(
@@ -152,7 +152,7 @@ def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> st
         if feature.marker and feature.marker in message:
             return feature.instead
     if "does not yet support" in message:
-        return "Monty supports a subset of Python; docs/python.md lists what works."
+        return "Monty supports a subset of Python; docs/learn/python.md lists what works."
     if "ModuleNotFoundError" in message:
         return (
             "Modules that import: " + ", ".join(MODULES) + ". Third-party packages, files, "

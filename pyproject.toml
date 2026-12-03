@@ -34,7 +34,7 @@ build-backend = "hatchling.build"
 packages = ["src/onetool"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/onetool", "tests", "pyproject.toml", "uv.lock", "README.md", "LICENSE.txt", "justfile", "AGENTS.md", ".wtp.yml", "docs", "dev-guides", "examples", "scripts", "skills", "packaging", "CHANGELOG.md", ".github/workflows/check.yml"]
+include = ["src/onetool", "tests", "pyproject.toml", "uv.lock", "README.md", "LICENSE.txt", "justfile", "mkdocs.yml", "AGENTS.md", ".wtp.yml", "docs", "dev-guides", "examples", "scripts", "skills", "packaging", "CHANGELOG.md", ".github/workflows/check.yml"]
 
 [dependency-groups]
 dev = [
@@ -46,6 +46,12 @@ dev = [
     "types-pyyaml>=6.0.12",
     "types-jmespath>=1.1.0.20260724",
     "types-regex>=2026.11.15.20261116",
+]
+# Documentation site only (`just docs-serve`, `just docs-build`); never part of the wheel.
+# MkDocs 2 drops the plugin system that Material needs.
+docs = [
+    "mkdocs>=1,<2",
+    "mkdocs-material>=9.7.6",
 ]
 # Executable packaging only (`just package`); never part of the wheel or `just check`.
 package = ["pyinstaller>=6.22.3,<7"]

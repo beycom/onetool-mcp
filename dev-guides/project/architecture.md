@@ -1,25 +1,35 @@
 # Architecture
 
-OneTool has one `src/onetool` package. The CLI loads strict config before creating a runtime. `check-config`, help and version do not import the gateway.
+OneTool is one `src/onetool` package and one runtime object per process. It composes FastMCP: native proxy providers reach the servers, native CodeMode runs the Python, and OneTool adds configuration, naming, discovery, operations and result handling around them. There are no packs, extension loaders, automatic retries, global singletons or duplicate sync APIs.
 
-`config.py` owns safe YAML, schema validation, interpolation, path normalization and configured-secret collection; `composition.py` adds bounded local includes and winning-file provenance. `secrets.py` owns explicit file/identity operations and lazy decryption. It resolves executable paths without following virtualenv symlinks.
+## Start-up
 
-`gateway.py` owns one runtime object and process-local observations. Each server uses canonical FastMCP config conversion and a public StatefulProxyClient with explicit `mode="auto"`. Public `new_stateful()` retains the backend connection for ingress lifetime. A public transport stderr option discards untrusted child stderr. No SDK/FastMCP private state is read or changed.
+`cli.py` parses arguments and loads strict config before it creates a runtime; `check-config`, `init`, help and version never import the gateway. `config.py` owns safe YAML, the schema, `${NAME}` interpolation, path resolution and the masks; `composition.py` adds bounded local includes and records which file each value came from. `secrets.py` owns the secrets file, its keyring identity and lazy decryption, and decides which values are masks (logs and errors) and which are also protected in results. `initialize.py` writes the starter config.
 
-Native ProxyProvider and namespace transforms supply tools/resources/prompts. A small documented Provider delegates the current backend catalog and rejects collisions before upstream deduplication. Tool dispatch uses the longest configured server-name prefix. A request-local ContextVar memo avoids repeated CodeMode catalog listings within a sequential execute; it is discarded after that request. `cache_ttl=0` keeps discovery fresh across requests.
+## Servers and tool lists
 
-The inner FastMCP server applies native CodeMode. The outer server registers `onetool_status`, `onetool_reload`, `onetool_servers` and `onetool_results` outside that transform. Root request middleware keeps negotiation and admin lookup from connecting to upstreams.
+`gateway.py` owns the `Gateway` and one `Backend` per server. A backend converts its entry with FastMCP's canonical config conversion and connects through a public `StatefulProxyClient` with `mode="auto"`, behind a native `ProxyProvider`. A public transport option discards untrusted child stderr.
 
-Runtime-owned ContextVars carry the execution deadline, catalog permission/memo and request log correlation. Each backend uses the smaller remaining/server timeout. One shared public Monty provider adds exact awaited dot calls, per-feed print capture, presentation and bounded batches; native CodeMode still owns tool dispatch. Monty owns compute/memory limits and CodeMode enforces the shared tool-call budget. The gateway owns admission and result handling, not an interpreter.
+Each backend keeps its tool list (`Backend.catalog()`): read once, from the fast-start cache (`cache.py`) or from the server, and forgotten on an upstream `tools/list_changed`, `refresh`, `restart` or `enable`. `names.py` runs one pipeline over each list: clean, rename, allow, curate. The `Catalog` provider presents every backend's list and rejects name collisions before upstream deduplication; dispatch uses the longest configured server-name prefix. `listing.py` is the proxy-mode provider that lists chosen tools to the client.
 
-`operations.py` validates a reload before draining active work for at most `execution.drain_seconds`. It records cancellations it initiates so only those become explicit unknown-outcome tool errors. Client/shutdown cancellation propagates. Reload replaces all backends; restart closes one. Session controls drain only the target server; restart refreshes its validated disk definition. Public client clear and transport close handle connection/process cleanup.
+The inner FastMCP server applies native CodeMode. The outer server registers the `onetool_*` admin tools outside that transform. Request middleware keeps negotiation, OneTool's fixed tool list and admin lookups from connecting to any upstream.
 
-`preflight.py` inspects static references before dispatch. Its separate check tool uses cached catalogs and provisional syntax only; P25 proved native Monty type checking rejects valid top-level return. `discovery.py` adds help through public discovery_tools.
+## Python execution
 
-`results.py` writes oversized final results to owner-only temp files with hashes and previews. It applies per-result/directory/handle limits and removes the directory on orderly shutdown. Admin/Python retrieval share that file store. Bounded encoding precedes normalization of derived answers. One query/grep worker retains its slot after caller cancellation until the future completes, without delaying cancellation. Upstream reception can allocate much more memory first; see [the measured limit](../../docs/troubleshooting.md#large-responses-and-memory).
+`sandbox.py` holds one public Monty provider that adds awaited dot calls, per-execution print capture, `set_format`, bounded `call_tools` batches and the `results` and `ot` namespaces; native CodeMode still owns dispatch. The provider keeps one Monty pool for the runtime and, when `session.enabled`, one persistent session, each opened and closed by its own owner task because Monty runs host callbacks in the task that entered it. Server namespaces are `Dispatch` objects, a `ClassInstance` subclass, because a persistent session keeps the first object bound to a name.
 
-`diagnostics.py` owns JSON event sinks, redaction, message cap and rotation. No call site logs code, arguments, results or exception payloads. Status keeps short redacted exception text. OAuth storage uses upstream KeyringStore with a secure-backend check, including secure-only chains. Token acquisition/refresh/identity remain upstream behavior.
+Runtime ContextVars carry the execution deadline, the request ID for log correlation and the catalog permission and scope. Each call gets the smaller of the time left and its server's timeout. Monty owns compute and memory limits; CodeMode enforces the shared tool-call budget.
 
-There are no packs, dynamic extensions, automatic tool retries, global runtime singleton or duplicate sync API. Monty owns its sandbox subprocess workers. The sandbox provider holds one Monty pool for the runtime and, when `session.enabled`, one persistent Monty session; each is kept open by its own owner task, because Monty runs host callbacks in the task that entered it. Server namespaces dispatch through `Dispatch`, a `ClassInstance` subclass, because a persistent session keeps the first object bound to a name.
+`preflight.py` checks static references against the kept lists before the first call. The separate `check` tool uses the same lists and provisional CPython syntax, because Monty's public type checker rejects a valid top-level `return`. `discovery.py` implements `search`, `help` and the `ot` lookups over the kept lists.
 
-Private planning contains the authoritative bundle, POCs, upstream issue drafts and evidence. Source builds without it. Known upstream gaps have local drafts because external filing is not authorized. Remove local stand-ins when a tested upstream API replaces them.
+## Operations and output
+
+`operations.py` validates a reload before draining work for at most `execution.drain_seconds`, then replaces every backend. It records the cancellations it starts, so only those become unknown-outcome errors; client cancellation and shutdown propagate. Disable and restart drain only their server; restart rereads that server's validated definition and keeps the Python session.
+
+`results.py` writes oversized results under `runtime/results/<pid>-<id>/` beside the config, owner-only, with hashes, previews and per-result, per-folder and handle limits. An orderly exit removes the folder and the next start removes folders a crashed process left. One query or grep worker runs at a time. Upstream reception can allocate far more memory first; see [the measured limit](../../docs/learn/troubleshooting.md#memory-stays-high-after-a-large-result).
+
+`usage.py` appends one line per completed call to a daily file and totals them off the event loop. `diagnostics.py` formats events as text or JSON, redacts masks, caps each record at 8 KiB and rotates a shared log file under a lock file. OAuth tokens use upstream `KeyringStore` behind a check that every backend in the keyring chain is secure.
+
+## Stand-ins for upstream gaps
+
+Where FastMCP or the MCP SDK lacks a public hook, OneTool keeps a small local stand-in and a drafted upstream issue in planning (`planning/features/done/[gateway]-v4/upstream-gaps.md`). Each stand-in's comment names its draft. Delete the stand-in when a tested upstream API replaces it. The source builds without planning.

@@ -22,6 +22,6 @@ Only the macOS arm64 executable is built and tested, by hand with those two reci
 
 Signing is free-only: PyInstaller's ad-hoc signature on macOS, no notarization, and unsigned Windows builds until SignPath accepts the project. Hardened runtime with an ad-hoc signature breaks library loading, so do not add `--options runtime` without a real Developer ID.
 
-Release evidence must include production Python plus every shipped helper/config recipe, tests separately, <=800 user documentation lines and <=500 developer lines. Do not compress code to meet a budget. Inspect the wheel/sdist contents and prove a source build with planning absent.
+Release evidence must include production Python plus every shipped helper and config recipe, tests separately, and user and developer documentation lines. Do not compress code to meet a budget. Inspect the wheel/sdist contents and prove a source build with planning absent.
 
-Before publication, the owner still owes one real OAuth login and the UAT run. Keep T10 open for main cutover, publishing and registry metadata. Earlier source/changelog remains readable at `archive/pre-v4-main`; never modify the preserved old checkout or worktrees.
+Before publication, the owner still owes one real OAuth login and the UAT run, then the main cutover, publishing and registry metadata. Rerun `just bench` (with `--tokens` and `--memory`, after approval) and update `docs/benchmarks.md` and every figure that quotes it. Never modify the preserved old checkout or worktrees.

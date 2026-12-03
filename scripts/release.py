@@ -50,7 +50,7 @@ def line_counts(root: Path) -> dict[str, int]:
         "user_docs": [
             root / "README.md",
             root / "CHANGELOG.md",
-            *list((root / "docs").glob("*.md")),
+            *list((root / "docs").rglob("*.md")),
         ],
         "developer_docs": [root / "AGENTS.md", *list((root / "dev-guides").rglob("*.md"))],
     }

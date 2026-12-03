@@ -55,6 +55,14 @@ test-installed python="3.12":
 skill-eval *args:
     uv run python tests/skill_eval/run.py {{ args }}
 
+# Serve the documentation site at http://127.0.0.1:8000 while you edit
+docs-serve *args:
+    uv run --group docs mkdocs serve --dev-addr 127.0.0.1:8000 "$@"
+
+# Build the documentation site into build/site; warnings fail the build
+docs-build:
+    uv run --group docs mkdocs build --strict
+
 # Measure listing size, start time, reply sizes and call overhead; fixtures unless --config
 bench *args:
     uv run python scripts/bench.py "$@"

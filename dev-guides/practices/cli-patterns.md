@@ -1,9 +1,9 @@
 # CLI patterns
 
-`src/onetool/cli.py` uses argparse. Keep help concise and commands explicit: `onetool --version`, `onetool --help`, `onetool check-config --config PATH`, and `onetool serve --config PATH`.
+`src/onetool/cli.py` uses argparse. The commands are `onetool --version`, `onetool serve`, `onetool check-config`, `onetool init` and `onetool secrets init|set|unset|encrypt|status|audit|rotate`. `--config` defaults to `.onetool/onetool.yaml` in the working folder and `--secrets` to `secrets.yaml` beside the config; nothing else is searched for.
 
-Help/version exit without loading configuration or accessing a server. Validation reads only the explicit file and environment references. Runtime imports remain after argument/config validation so check-config cannot launch a process, access keyring or open OAuth.
+Help and version exit without loading config. `check-config` and `init` never import the gateway, so they cannot launch a process, read the keyring or open an OAuth login; keep runtime imports after validation. `secrets` commands touch only the named file and its keyring identity, and take values from a prompt or a pipe, never from arguments.
 
-Serving uses MCP stdio. stdout belongs to protocol traffic; diagnostics go to stderr. Do not add progress bars, styled output, implicit file searches, environment-file loading or configuration creation.
+`serve` speaks MCP over stdio: stdout carries protocol traffic and diagnostics go to stderr. Do not add progress bars, styled output, `.env` loading or parent-folder search.
 
-Return 0 for orderly completion, 2 for arguments/config, 1 for fatal runtime failure. Preserve KeyboardInterrupt's orderly shutdown behavior. Use sanitized failure categories rather than a raw traceback. Add CLI tests for any changed exit or output contract.
+Return 0 for orderly completion, 2 for arguments or config, 1 for a fatal runtime failure, which prints `gateway failed:` with a redacted message. Keep KeyboardInterrupt an orderly shutdown. Add CLI tests for any changed exit code or output.

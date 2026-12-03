@@ -67,7 +67,7 @@ async def test_help_shows_what_python_receives(tmp_path: Path) -> None:
 
 
 async def test_subset_matches_monty_status_and_docs(tmp_path: Path) -> None:
-    docs = (Path(__file__).parents[1] / "docs/python.md").read_text()
+    docs = (Path(__file__).parents[1] / "docs/learn/python.md").read_text()
     async with connected(tmp_path, {"servers": {}}) as (client, _, _):
         for feature, entry in UNSUPPORTED.items():
             result = await execute(client, entry.snippet, raise_on_error=False)

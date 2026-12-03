@@ -5,7 +5,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-STARTER = """# OneTool config. docs/config.md describes every key.
+STARTER = """# OneTool config. docs/reference/config.md describes every key.
 version: 4
 servers:
   # A local server OneTool starts over stdio. The description is what the model reads

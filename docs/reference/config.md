@@ -1,0 +1,139 @@
+# Configuration reference
+
+Every key, default and limit, in one place. For walkthroughs, see [Quickstart](../learn/quickstart.md) and [Add servers](../learn/servers.md); for commands and options, the [command line](cli.md).
+
+## The file
+
+The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate keys, tags, anchors and aliases fail validation, and types are strict, so `true` is not a timeout. An invalid key or value names what to write instead.
+
+## Top level
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `version` | required | `4` |
+| `servers` | required | Server entries by name; may be empty |
+| `include` | none | Other YAML files to merge first; see [includes](#includes) |
+| `mode` | `code` | `proxy` puts every server without its own `mode` in proxy mode |
+| `fast_start` | `true` | Answer tool lists and search from the [cache](../learn/operations.md#fast-start) |
+| `client_hints` | `true` | See [client hints](#client-hints) |
+| `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server. Never masked. |
+| `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
+| `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
+| `execution`, `session`, `logging`, `stats` | | See below |
+
+Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. Two tools that end up with one `server_tool` name fail with both sources in the message.
+
+## Servers
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `transport` | required | `stdio` or `http` (Streamable HTTP) |
+| `enabled` | `true` | Include the server |
+| `timeout_seconds` | `30` | Per-call timeout, up to 3,600 |
+| `description` | none | One line the model reads first; `check-config` warns when it is missing |
+| `instructions` | none | Usage rules shown under the server's heading |
+| `source` | none | Where the server comes from, for you |
+| `fast_start` | top level | Override the top-level `fast_start` |
+| `mode` | top level | `code` or `proxy` |
+| `proxy` | all allowed | Tools to list to the client, by name or `*` pattern; implies `mode: proxy` |
+| `listing` | `compact` | How listed tools look: `compact`, `full` or `name` |
+| `naming` | `clean` | `as_is` keeps the server's names apart from hyphens |
+| `rename` | `{}` | Pattern to new name, first match wins; `*` carries the match |
+| `allow_tools` | all | Tools the server may use, by name or `*` pattern |
+| `tools` | `{}` | Changes per tool or pattern; see [tool entries](#tool-entries) |
+| `include_tags`, `exclude_tags` | none | Filter tools by the server's tags |
+
+**Stdio only:**
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `command` | required | Executable name, found on PATH, or a path relative to the config folder |
+| `args` | `[]` | Arguments, passed without a shell |
+| `cwd` | none | The child's working folder, relative to the config folder |
+| `env` | `{}` | Extra environment variables for the child |
+| `inherit_env` | `false` | Pass OneTool's whole environment to the child |
+
+**HTTP only:**
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `url` | required | HTTPS, or HTTP to a loopback address. No user, password or fragment. |
+| `headers` | `{}` | Header values |
+| `auth` | none | `{type: oauth, scopes: [...]}`, or `{type: basic, username, password}`; not beside an `Authorization` header |
+
+Patterns in `proxy`, `allow_tools` and `tools` match the cleaned name or the server's own. A `proxy` pattern never shows a tool `allow_tools` hides. A pattern that matches nothing is a status warning.
+
+## Tool entries
+
+Keys under `tools` are tool names or `*` patterns, without the server name; the first match applies.
+
+| Key | Meaning |
+| --- | --- |
+| `description` | Replaces the server's description everywhere the model sees it, in full |
+| `enabled` | `false` hides the tool |
+| `arguments` | Changes per argument; see below |
+| `listing` | `compact`, `full` or `name`, for this tool in proxy mode |
+| `code` | `false` keeps the tool out of Python; proxy mode only |
+| `read_only`, `destructive` | Override the server's marks |
+| `tags`, `meta` | Set the tool's tags and metadata |
+
+Each argument takes `description`, a scalar `default`, `hide: true` (with a default, so the model never sets it), `required: true` and `examples`.
+
+## Execution, session, logging and usage
+
+| Key | Default | Range and meaning |
+| --- | --- | --- |
+| `execution.timeout_seconds` | `60` | Up to 3,600; one deadline for the whole execution |
+| `execution.max_tool_calls` | `50` | 1 to 1,000 calls per execution |
+| `execution.max_output_bytes` | `65536` | 1,024 to 1,048,576; larger results become a receipt |
+| `execution.drain_seconds` | `5` | 0 to 60; how long reload, disable and restart let running calls finish |
+| `session.enabled` | `true` | Keep one Python session for the process |
+| `session.idle_timeout_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
+| `session.max_memory_bytes` | `100000000` | 1,000,000 to 4,000,000,000 |
+| `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
+| `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `ONETOOL_LOG_LEVEL` overrides it |
+| `logging.file` | none | A log file path relative to the config folder; `none` turns off a file an included config set |
+| `logging.format` | `text` | `text` or `json` |
+| `stats.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
+| `stats.retention_days` | `7` | 1 to 366 |
+
+Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format` need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
+
+## Client hints
+
+OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded rather than deferred behind Claude Code's tool search, and proxy-listed tools carry it too. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` matches `execution.max_output_bytes` (up to 500,000), so a result OneTool has already bounded stays inline. `search`, `help`, `check` and `onetool_status` are marked read-only. Set `client_hints: false` to leave the hints out; a client's own `alwaysLoad` setting still wins.
+
+## Environment references
+
+`${NAME}` and `${NAME:-default}` work in arguments, `env` values, header values, auth values and URLs. Keys, `command` and the rest of the YAML are taken literally. A reference resolves from the secrets file, then the top-level `env`, then OneTool's environment, then the default. A missing variable fails by name, never showing a value. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
+
+## Includes
+
+Keep shared definitions in local files. `examples/composed.yaml` in the checkout includes the fixtures file beside it:
+
+```yaml
+version: 4
+include: [fixtures.yaml]
+servers: {}
+execution:
+  max_tool_calls: 10
+```
+
+Includes resolve from the declaring file, depth first in the listed order, and the declaring file wins. A server entry replaces the whole entry; other sections merge one level deep, and lists replace. An included file may leave out `version`. There are no globs, URLs or optional files. The limits are 8 levels, 32 files and 1 MiB in total. A server's `command` and `cwd` resolve from the file that defined it. `check-config` lists the files it read and each server's source.
+
+## Prompts
+
+OneTool's instructions and its tools' descriptions are the first thing the model reads, and both can be replaced:
+
+- `instructions` replaces the built-in instructions. OneTool still adds one line per enabled server and each server's own `instructions`.
+- `descriptions` replaces the description of `execute`, `search`, `help`, `check`, `onetool_status`, `onetool_reload`, `onetool_servers` or `onetool_results`.
+
+In both, `{example}` becomes a call line with one of your server names. `examples/prompts.yaml` in the checkout holds the built-in texts, and a test keeps it current. Copy it beside your config, include it and edit what you want:
+
+```yaml
+version: 4
+include: [prompts.yaml]
+servers: {}
+```
+
+A change reaches the client after `onetool_reload` and a reconnect.

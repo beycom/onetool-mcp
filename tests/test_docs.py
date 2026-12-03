@@ -21,7 +21,7 @@ def documents() -> list[Path]:
     paths = [
         ROOT / "README.md",
         ROOT / "CHANGELOG.md",
-        *sorted((ROOT / "docs").glob("*.md")),
+        *sorted((ROOT / "docs").rglob("*.md")),
         *sorted((ROOT / "dev-guides").rglob("*.md")),
     ]
     return [*paths, ROOT / "skills/ot/SKILL.md"]

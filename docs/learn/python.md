@@ -1,0 +1,198 @@
+# Write Python
+
+In code mode, your servers' tools are not listed to the client. The model finds them with `search` and calls them from Python it sends to `execute`. This page is for you, and for anyone who writes or reviews that Python. The `ot` agent skill teaches the same to an agent; its generated reference is the [tools reference](../reference/tools.md).
+
+## Find a tool
+
+One `search` usually gives the model everything it needs:
+
+```json
+{"tool": "search", "arguments": {"query": "add"}}
+```
+
+Each hit has:
+
+- `call`, the exact line to write, with the required arguments, such as `await alpha.add(a=..., b=...)`;
+- `optional`, up to three optional argument names and how many more there are;
+- `returns`, what Python receives;
+- the first sentence of the description, or the whole description if you wrote one in the config;
+- `marks`, the server's `read_only` and `destructive` flags.
+
+Search matches tool names, descriptions, argument names and server descriptions, and treats a plural as its singular. It returns eight hits by default and keeps the whole reply near 4,000 characters; when more match, it says how many and how to narrow. `read_only: true` keeps only read-only tools. A server whose tools could not be read is listed under `unavailable`.
+
+`help` answers the other questions. With no query it gives an overview of every server: its state, mode, description, tool count and any error. An exact tool name, written `alpha_add` or `alpha.add`, shows that tool; an exact server name shows its instructions and tools:
+
+```json
+{"tool": "help", "arguments": {"query": "alpha_add", "detail": "full"}}
+```
+
+Both take the same `detail` levels: `names`, `signatures` (one line per tool), `default` and `full`, which adds the argument schema. Neither ever calls a tool or connects a server.
+
+## Call tools
+
+Send Python in the `code` argument of `execute`. Call a tool as the server name, a dot and the tool name, then `return` the answer:
+
+```python
+values = []
+for number in [1, 2, 3]:
+    if number > 1:
+        item = await alpha.add(a=number, b=10)
+        values.append(item["value"])
+return {"values": values}
+```
+
+The result is `{"values": [12, 13]}`. A final expression works as well as `return`.
+
+Arguments go by keyword or, in the order `detail="signatures"` shows, by position: `await alpha.add(2, 3)` is the same call. `await call_tool("alpha_add", {"a": 2, "b": 3})` takes the full `server_tool` name, which helps when a tool's name is a Python keyword or starts with an underscore.
+
+Mistakes are caught before anything runs. A misspelled tool or argument stops the whole submission, even when it is on the last line, and the error names the right spelling. So do the common slips: a tool written as a function (`alpha_add(...)`), the word `server` copied from an example (`server.alpha.add(...)`), and a client tool called in Python (`search(...)`, which is `ot.search(...)` here).
+
+## What a call returns
+
+The `returns` line in a search hit tells you the shape:
+
+| `returns` shows | Python receives |
+| --- | --- |
+| `result` and a type | The value wrapped in a dict, as `{"result": 9}` |
+| Named fields | A dict with those keys |
+| `value` (object) | A dict whose keys the server did not declare; the description usually names them |
+| `not declared` | A dict if the tool sends structured content, otherwise its text as a `str` |
+
+```python
+square = await alpha.square(n=3)
+text = await call_tool("alpha_echo", {"value": "007"})
+return {"square": square["result"], "text": text}
+```
+
+That returns `{"square": 9, "text": "007"}`. Text stays text; OneTool never guesses that a string is JSON. A failing tool raises, which stops the program, and the error stays an error.
+
+## Run calls together
+
+Independent calls can run at once with `asyncio.gather`, or as a batch with `call_tools`:
+
+```python
+import asyncio
+first, second = await asyncio.gather(alpha.add(a=1, b=2), beta.add(a=3, b=4))
+batch = await call_tools([("alpha_add", {"a": n, "b": 1}) for n in range(3)], concurrency=2)
+return {"gathered": [first["value"], second["value"]], "batch": [i["status"] for i in batch]}
+```
+
+A batch takes `(name, arguments)` pairs, or mappings with `tool` and `arguments`, and runs up to `concurrency` at a time (4 by default, at most 16). Each item comes back in order with `index`, `tool`, `status` and `value` or `error`. `status` is `ok`, `error`, `cancelled` for an item that never started, or `unknown` for one interrupted after it started. One failure doesn't stop the others. With `asyncio.gather`, wrap each call in `try` yourself, because `return_exceptions=True` is not supported.
+
+Every call in one execution counts against `execution.max_tool_calls` (50 by default), and they all share one deadline.
+
+## Keep state between calls
+
+Names you define in one `execute` are still there in the next, so the model can fetch once and keep working:
+
+```python
+totals = {"seen": 0}
+return totals
+```
+
+```python
+totals["seen"] += 1
+return totals
+```
+
+The second call returns `{"seen": 1}`. Concurrent executions queue on the one session and share its names.
+
+The session is cleared after a time or memory limit, a cancelled or timed-out execution, `session.max_host_calls` calls, `session.idle_timeout_seconds` of idle time (30 minutes by default) or `onetool_reload`. The next result then starts with a line saying why. Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
+
+## The Python subset
+
+The Python runs in Monty, a sandboxed interpreter for a subset of Python. Functions, closures, lambdas, comprehensions, your own classes and inheritance between them, dunder methods, `@dataclass`, `try`/`except`, `with`, `match`, f-strings, top-level `await` and `asyncio.gather` all work. These don't, and each error names the alternative:
+
+| Does not work | Write instead |
+| --- | --- |
+| subclassing built-in types, such as `class MyError(Exception)` | Raise a built-in such as `ValueError("message")` |
+| super() | Call the base method directly: `Base.method(self, ...)` |
+| method decorators: `@property`, `@staticmethod`, `@classmethod` | A plain method or a module-level function |
+| yield | Build and return a list |
+| del | `dict.pop()`, `list.pop()` or rebuild the value |
+| dir | Name the attributes you need |
+| collections.OrderedDict | A plain `dict`, which keeps insertion order |
+| files, environment variables, network, subprocesses | Call a server tool that has that access |
+
+These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`. These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package. The lists were measured with pydantic-monty 1.7.0; `onetool_status` measures your installed version, and `onetool_status(check="name")` tests one module.
+
+## Large results
+
+A result over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead: a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. A 1 MB result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
+
+The model can then read just the part it needs, with `onetool_results` or with `results` inside Python:
+
+```python
+saved = await results.write({"items": [{"name": "first", "count": 2}]}, source="example")
+return await results.query(saved["handle"], expression="items[0].count")
+```
+
+| Action | Does |
+| --- | --- |
+| `read` | Lines by `offset` and `limit` (100, at most 500), or `tail` |
+| `grep` | Lines matching a regular expression, with up to 50 lines of `context` |
+| `slice` | Lines `"N:M"`, Markdown section `"#N"`, or the section whose heading contains some text |
+| `toc` | Markdown headings, or the keys, types and sizes of structured data |
+| `query` | A JMESPath expression over stored JSON or YAML |
+| `write`, `append` | Store a value, or add text to a stored one |
+| `list`, `inspect`, `delete`, `purge` | Manage stored results |
+
+None of these reruns the original call. The files live under `runtime/results/` beside the config, one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 256 MiB, drops the oldest files first, and does not keep a single result over 16 MiB. Handles last until the process exits, and an orderly exit deletes the folder.
+
+Better still, filter inside the `execute` that fetched the data, and return only the answer.
+
+## Look things up from Python
+
+The `ot` namespace answers the same questions as the client tools, so code can find a tool and call it in one go:
+
+```python
+hit = (await ot.search("add two numbers", limit=1))["tools"][0]
+return hit["call"]
+```
+
+| Call | Returns |
+| --- | --- |
+| `await ot.search(query, detail, limit, read_only)` | The same as `search` |
+| `await ot.help(query, detail)` | The same as `help` |
+| `await ot.tools(pattern, detail)` | Tools whose name matches a `*` pattern, such as `alpha.*` |
+| `await ot.tool_info(name)` | One tool in full detail |
+| `await ot.servers(pattern)` | Servers with their state and tool counts |
+| `await ot.status()` | The gateway status |
+| `await ot.stats(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
+
+## Check before running
+
+The `check` tool reviews code against the tool lists already read, without running anything or connecting a server:
+
+```json
+{"tool": "check", "arguments": {"code": "return await alpha.add(a=2, b=3)"}}
+```
+
+It reports unknown tools and arguments and how old its tool lists are. Its syntax check uses CPython's rules, so treat it as advice; `execute` has the final word.
+
+## Output and formatting
+
+`print` is for diagnostics. Its output is captured, bounded by the inline cap and shown ahead of the answer; it never reaches the gateway's log. `set_format` chooses how the answer is rendered as text: `json` (the default), `json-indent`, `yaml`, `yaml-block` or `text`:
+
+```python
+set_format("yaml-block")
+print("Selected answer:")
+return await alpha.add(a=2, b=3)
+```
+
+## Names
+
+Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. An old name fails with the new one in the error. There are no fuzzy matches, aliases or abbreviations.
+
+A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Server names cannot be `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
+
+## Time limits and unknown outcomes
+
+One deadline, `execution.timeout_seconds`, covers the whole execution, including every call it makes; each call gets the smaller of its server's timeout and the time left. Loops that run too long are stopped.
+
+!!! warning "Never repeat a call whose outcome is unknown"
+    If a call is cancelled, times out or loses its connection after it was sent, it may have happened. OneTool never retries it, and neither should the model, even for a call that looks read-only. Check the target's state, or ask its owner, before doing anything else.
+
+## Images, resources and prompts
+
+An image from a tool becomes a base64 string in Python, and returning it gives the model text, not a picture. Put a server whose value is images in [proxy mode](servers.md#code-mode-or-proxy-mode). Server resources and prompts are available through the normal MCP requests, not from Python.

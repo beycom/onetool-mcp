@@ -1,0 +1,106 @@
+site_name: OneTool
+site_description: One MCP server in front of all your others
+site_url: https://onetool.beycom.online/
+site_dir: build/site
+repo_name: beycom/onetool-mcp
+repo_url: https://github.com/beycom/onetool-mcp
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  font: false  # System fonts; no Google Fonts request
+  features:
+    - content.code.copy
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.tracking
+    - navigation.path
+    - navigation.footer
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.highlight
+    - search.suggest
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+  favicon: assets/logo.svg
+  logo: assets/logo.svg  # One file; the stylesheet colours it
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/beycom/onetool-mcp
+
+nav:
+  - Home: index.md
+  - Learn:
+      - learn/index.md
+      - Quickstart: learn/quickstart.md
+      - Add servers: learn/servers.md
+      - Write Python: learn/python.md
+      - Run OneTool: learn/operations.md
+      - Security: learn/security.md
+      - Troubleshooting: learn/troubleshooting.md
+  - Reference:
+      - reference/index.md
+      - Command line: reference/cli.md
+      - Configuration: reference/config.md
+      - Tools: reference/tools.md
+  - Results:
+      - Benchmarks: results/benchmarks.md
+  - About:
+      - about/index.md
+      - Changelog: about/changelog.md

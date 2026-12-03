@@ -8,4 +8,4 @@ Use FastMCP `ToolError` at gateway/admin boundaries. Include a safe server/tool 
 
 Cancellation is control flow. Propagate client cancellation and shutdown. Operations tracks the tasks its drain cancels; only those become explicit unknown-outcome errors after uncancel. Keep the task sets bounded by active work and clear membership on every path.
 
-A timeout or transport loss after dispatch leaves the result unknown. Never retry automatically or recommend repeating to obtain lost output. Oversized output gives a private path and preview; a failed retention attempt explicitly says not to replay. Check [Python behavior](../../docs/python.md) before changing these messages.
+A timeout or transport loss after dispatch leaves the result unknown. Never retry automatically or recommend repeating to obtain lost output. Oversized output gives a private path and preview; a failed retention attempt explicitly says not to replay. Check [Python behavior](../../docs/learn/python.md) before changing these messages.

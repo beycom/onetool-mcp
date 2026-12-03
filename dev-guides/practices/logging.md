@@ -1,11 +1,11 @@
 # Logging
 
-Use `onetool.diagnostics.event` and the runtime's logger. Standard-library handlers send JSON events to stderr and optionally a rotating file. `logging_context` installs/restores the owned handlers once. Do not add per-call handlers or enable wire/debug logs from upstream libraries.
+Use `onetool.diagnostics.event` with the runtime's logger. `logging_context` installs the owned handlers once: stderr always, as text, and a rotating file when `logging.file` is set, as text or JSON per `logging.format`. Do not add per-call handlers or turn on upstream libraries' wire or debug logs.
 
-Every event has a timestamp, severity, event name, request ID, server/tool identifiers, duration, outcome and error category. INFO covers lifecycle/admin work, DEBUG records timings, WARNING/ERROR report failures. Emit fixed event names and safe categories, never raw exceptions or payloads.
+Every event has a time, level, fixed event name and the safe fields that apply: process, client, request ID, server, tool, counts, duration, outcome and error category. INFO follows a session (client, connections, listing, searches, reloads, calls); DEBUG adds requests, naming and listing steps and refusals; WARNING and ERROR report failures.
 
-Never log code, arguments, results, header values or environment values. Redaction is a second defense, not permission to pass payloads to a logger. Substituted values are masks at every length; literal env/header values become masks at eight characters. Keep the documented short-value limit visible.
+Never log code, arguments, results, header values or environment values. Redaction is a second defence, not permission to pass payloads to a logger. A value becomes a mask only at eight characters or more (`MASK_MIN` in `secrets.py`); the rules are in [security](../../docs/learn/security.md#what-gets-masked). Keep that limit documented.
 
-Records are capped at 8 KiB, including escaped Unicode. Optional files rotate at 10 MiB with three backups; an opening failure is fatal startup. Raw child stderr is discarded. [Troubleshooting](../../docs/troubleshooting.md) explains running a failing upstream command directly for its stderr.
+Records are capped at 8 KiB. The file rotates at 10 MiB with three backups, under a `<file>.lock` so several processes can share it; failing to open it is a fatal start-up error. Child stderr is discarded.
 
-Use the current request ID across nested calls. Distinguish timeout from confirmed cancellation and report interrupted dispatched outcomes as unknown. Client-facing MCP logging remains the upstream protocol's separate channel.
+Carry the current request ID across nested calls. Distinguish a timeout from a confirmed cancellation, and report an interrupted call's outcome as unknown. Client-facing MCP logging is the protocol's separate channel.

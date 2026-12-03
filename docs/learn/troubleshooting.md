@@ -1,0 +1,70 @@
+# Troubleshooting
+
+Start from what you see. For anything about servers, the first move is the same: call `help` or `onetool_status` and read the server's state and last error. Neither connects to anything.
+
+## OneTool won't start
+
+Run `onetool check-config`. It reports every problem in one run: invalid keys (with the nearest valid key or the allowed values), unset variables, and what each server needs. It never prints a rejected value.
+
+When the gateway itself fails, it prints `gateway failed:` with the error type and a redacted message. The [exit code](../reference/cli.md#exit-codes) says whether it was the config (2) or something at run time (1).
+
+## A server's tools are missing
+
+Look at the server's state in `help`:
+
+- **`error`**: `last_error` holds the exception type and a redacted message of up to about 300 characters. Check the command, its path and `cwd`. Keep a virtualenv's executable as the symlink it is, because its folder tells Python which environment to use.
+- **`needs_login`**: see [below](#a-server-needs-a-login).
+- **`disabled`**: the config or a session toggle turned it off. `onetool_servers` with `"action": "enable"` turns it back on.
+- **`lazy`** with tools you expected: the server added a tool without telling OneTool. `"action": "refresh"` reads its list again.
+
+OneTool discards upstream servers' stderr, because it can hold arguments, results or secrets. To see why a server fails to start, run its configured command yourself, with the same `cwd` and environment. Review the output before you share it.
+
+A hung HTTP server delays search by up to its `timeout_seconds`. Lower the timeout, or set `enabled: false` while it is down. Other servers keep working either way.
+
+## Codex doesn't see OneTool's tools at first
+
+Codex builds the model's first tool list after a 1-second grace period, and a first start that reads proxy-mode servers can take longer. The [quickstart](quickstart.md#codex) has the two settings that fix it.
+
+## A server needs a login
+
+The server signs in through the browser and has no stored login. OneTool never opens a browser on its own. Enable the server when you are ready to sign in; the login has 300 seconds. If it fails with a storage error, your system keyring is missing or insecure: OneTool accepts macOS Keychain, Windows Credential Manager, Secret Service or KWallet, and refuses a chain that includes plaintext storage.
+
+## Authentication fails
+
+Run `onetool check-config` and confirm every variable the server needs is set. Then check the value itself, by setting it again with `onetool secrets set NAME`. An `auth` block beside an `Authorization` header fails validation; use one or the other. Errors and status never show a credential, so a typo in one will not be visible there.
+
+## The model's Python fails before running
+
+That is preflight doing its job. A misspelled tool or argument, a tool written as a function, or `server.` copied from an example stops the submission before any call, and the error names the right form. Search, or `ot.tool_info("server.tool")`, shows the exact call.
+
+## A call timed out or the connection dropped
+
+The call may have happened. OneTool reports its outcome as unknown and never retries it. Check the target's state, such as whether the issue was created or the file written, before anything else, even for a call that looks read-only. Then start a new operation if needed; it reconnects a server that dropped.
+
+## The answer came back as a receipt
+
+The result was over the inline cap, so OneTool saved it to a file. Don't rerun the call. Read the part you need with `onetool_results`, using the receipt's `handle`, or open its `path` with your own tools; see [large results](python.md#large-results). Files are deleted when the process exits.
+
+## Memory stays high after a large result
+
+Over stdio, the MCP SDK reassembles each message in a way that copies it again for every 64 KiB read. With the fixture, one 20 MiB result raised the gateway's peak memory from 105 MiB to 1,330 MiB; the same result over HTTP peaked at 237 MiB ([benchmarks](../results/benchmarks.md)). macOS keeps that memory with the process until the system needs it.
+
+For a server that returns large values, prefer its HTTP transport, and ask it for less where you can. Reconnecting OneTool from your client restarts the process and releases the memory. The fix belongs in the MCP SDK.
+
+## The Python session was reset
+
+The next result starts with a line saying why: a time or memory limit, a timeout or cancellation, the call budget, idle time or a reload. Names from earlier executions are gone; fetch the data again. [The session](python.md#keep-state-between-calls) lists the limits.
+
+## Failure categories
+
+A failure carries a `category` and a `next_action`, in the result's `_meta.onetool`, in a server's `failure`, or in `last_failure` of `onetool_status`. A later success does not clear the last failure.
+
+| Category | What to do |
+| --- | --- |
+| `unavailable` | Check the command or endpoint, then enable the server |
+| `authentication` | Check the credentials and the system keyring, then enable the server |
+| `timeout` | Check the target's state for calls that were sent; review the timeouts |
+| `cancelled` | Check the target's state; don't repeat the call |
+| `outcome_unknown` | Check the target's state; don't repeat the call |
+| `sandbox_limit` | Do less in one execution, or review the execution limits |
+| `config` | Validate the config and the exact tool and argument names |
