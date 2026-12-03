@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-import anyio
 from fastmcp.exceptions import ToolError
 
 from onetool.backend import Backend
@@ -182,25 +181,11 @@ class Operations:
                     raise ToolError(str(exc)) from None
                 if name not in candidate.model.servers:
                     raise ToolError("Server absent from disk config; use reload to apply removals")
+            seconds = gateway.config.model.execution.drain_seconds
             if action == "disable":
-                backend.session_enabled = False
-            if action in {"disable", "restart"}:
-                backend.accepting = False
-                try:
-                    tasks = set(backend.active)
-                    if tasks:
-                        _, pending = await asyncio.wait(
-                            tasks, timeout=gateway.config.model.execution.drain_seconds
-                        )
-                        for task in pending:
-                            if task.cancel():
-                                backend.draining.add(task)
-                        with anyio.CancelScope(shield=True):
-                            await asyncio.gather(*pending, return_exceptions=True)
-                finally:
-                    with anyio.CancelScope(shield=True):
-                        await backend.close()
-                    backend.accepting = True
+                await backend.disable(seconds)
+            elif action == "restart":
+                await backend.drain(seconds)
             details: dict[str, Any] = {}
             if candidate is not None:
                 pending_names = [
@@ -251,20 +236,8 @@ class Operations:
                         "Interrupted outcomes are unknown; do not replay."
                     ),
                 }
-            if action in {"enable", "restart"}:
-                backend.session_enabled = True
-                if backend.state != "ready":
-                    backend.state = "connecting"
-                backend.forget_tools()
-                backend.allow_login = True  # An explicit enable or restart may sign in.
-                try:
-                    await backend.catalog()
-                except Exception:
-                    details["error_category"] = "unavailable"
-                finally:
-                    backend.allow_login = False
-            else:
-                backend.state = "disabled"
+            if action in {"enable", "restart"} and not await backend.enable():
+                details["error_category"] = "unavailable"
             return {"server": name, **gateway.reports.server_status(name), **details}
 
     async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
@@ -275,13 +248,11 @@ class Operations:
             raise ToolError(f"{name} is disabled; enable it first")
         before = {tool.name for tool in backend.tools or ()}
         backend.forget_tools()
-        backend.allow_login = login
         try:
-            after = {tool.name for tool in await backend.catalog()}
+            with backend.signing_in(login):
+                after = {tool.name for tool in await backend.catalog()}
         except Exception:
             return {**self.gateway.reports.server_status(name), "error_category": "unavailable"}
-        finally:
-            backend.allow_login = False
         return {
             **self.gateway.reports.server_status(name),
             "added": sorted(after - before),

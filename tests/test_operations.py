@@ -471,3 +471,41 @@ async def test_a_server_that_never_started_closes_quietly(tmp_path: Path) -> Non
             )
             assert not result.is_error or "FileNotFoundError" not in str(result.content), action
         assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}
+
+
+def test_backend_owns_its_state_transitions(tmp_path: Path) -> None:
+    """disable, drain, enable, ready and the sign-in window, on one Backend, with no client."""
+    from onetool.config import load_for_serve
+    from onetool.gateway import built
+
+    config = tmp_path / "config.yaml"
+    missing = {"transport": "stdio", "command": str(tmp_path / "no-such-server")}
+    servers = {"alpha": stdio(), "gone": missing}
+    config.write_text(yaml.safe_dump({"version": 4, "servers": servers}))
+
+    async def check() -> None:
+        with built(load_for_serve(config)) as gateway:
+            alpha = gateway.backends["alpha"]
+            assert alpha.state == "lazy" and alpha.enabled
+            alpha.ready(3)
+            assert (alpha.state, alpha.tool_count, alpha.last_error) == ("ready", 3, None)
+            alpha.ready()
+            assert alpha.tool_count == 3, "a call leaves the tool count alone"
+            with alpha.signing_in(login=True):
+                assert alpha.allow_login
+            try:
+                with alpha.signing_in():
+                    raise RuntimeError
+            except RuntimeError:
+                pass
+            assert not alpha.allow_login, "the window closes even on failure"
+            running = asyncio.create_task(asyncio.sleep(30))
+            alpha.active.add(running)
+            await alpha.disable(0.01)
+            assert running.cancelled() and running in alpha.draining
+            assert (alpha.state, alpha.enabled, alpha.accepting) == ("disabled", False, True)
+            gone = gateway.backends["gone"]
+            assert not await gone.enable()
+            assert (gone.state, gone.enabled, gone.allow_login) == ("error", True, False)
+
+    asyncio.run(check())

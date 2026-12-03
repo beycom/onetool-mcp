@@ -8,9 +8,10 @@ import logging
 import math
 import os
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import anyio
 from fastmcp import FastMCP
@@ -57,6 +58,10 @@ class UnknownOutcome(ToolError):
     def __init__(self, message: str, *, category: str = "outcome_unknown"):
         super().__init__(message)
         self.category = category
+
+
+# A server's state as status reports it.
+State = Literal["lazy", "disabled", "error", "ready", "connecting", "needs_login"]
 
 
 class Outcome(NamedTuple):
@@ -261,7 +266,7 @@ class Backend:
         self.name = name
         self.config = config
         self.loaded_config = loaded_config or gateway.config
-        self.state = "lazy" if config.enabled else "disabled"
+        self.state: State = "lazy" if config.enabled else "disabled"
         self.session_enabled: bool | None = None
         self.accepting = True
         self.active: set[asyncio.Task[Any]] = set()
@@ -367,8 +372,7 @@ class Backend:
         return self.client
 
     def observe_metadata(self, client: Any) -> None:
-        # An open connection is ready, whatever opened it.
-        self.state, self.last_error = "ready", None
+        self.ready()  # An open connection is ready, whatever opened it.
         raw = self.gateway.protection.redact(client.instructions or "").encode(
             "utf-8", errors="replace"
         )
@@ -594,9 +598,58 @@ class Backend:
                 self.observed_at = time.monotonic()
             return self.tools
 
-    async def drop_connection(self) -> None:
-        """Forget a lost connection so the next explicit operation reconnects; never replays."""
-        await self.close_client()
+    def ready(self, count: int | None = None) -> None:
+        """The server answered; `count` is its tool count when it listed its tools."""
+        self.state, self.last_error = "ready", None
+        if count is not None:
+            self.tool_count = count
+
+    @contextmanager
+    def signing_in(self, login: bool = True) -> Iterator[None]:
+        """Only an explicit enable, restart or refresh may start a browser login."""
+        self.allow_login = login
+        try:
+            yield
+        finally:
+            self.allow_login = False
+
+    async def drain(self, seconds: float) -> None:
+        """Stop new calls, let running ones finish for `seconds`, cancel the rest (their
+        outcome is unknown), then close the connection."""
+        self.accepting = False
+        try:
+            tasks = set(self.active)
+            if tasks:
+                _, pending = await asyncio.wait(tasks, timeout=seconds)
+                for task in pending:
+                    if task.cancel():
+                        self.draining.add(task)
+                with anyio.CancelScope(shield=True):
+                    await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.close()
+            self.accepting = True
+
+    async def disable(self, seconds: float) -> None:
+        """Turn the server off for this session, after draining its calls."""
+        self.session_enabled = False
+        await self.drain(seconds)
+        self.state = "disabled"
+
+    async def enable(self) -> bool:
+        """Turn the server on for this session and read its tools, signing in if needed.
+        False when the read failed; the failure is on the server's state."""
+        self.session_enabled = True
+        if self.state != "ready":
+            self.state = "connecting"
+        self.forget_tools()
+        with self.signing_in():
+            try:
+                await self.catalog()
+            except Exception:
+                return False
+        return True
 
     async def close_client(self) -> None:
         """Close the connection, if any, without raising: a server that failed to start or
@@ -681,7 +734,7 @@ class BackendCalls(Middleware):
         try:
             async with asyncio.timeout(self.timeout()):
                 tools = await call_next(context)
-            backend.state, backend.last_error, backend.tool_count = "ready", None, len(tools)
+            backend.ready(len(tools))
             return tools
         except Exception as exc:
             backend.failure(exc)
@@ -768,7 +821,7 @@ class BackendCalls(Middleware):
         try:
             async with asyncio.timeout(self.timeout()):
                 result = await call_next(context)
-            backend.state, backend.last_error = "ready", None
+            backend.ready()
             event(
                 gateway.logger,
                 "tool_completed",
@@ -800,7 +853,7 @@ class BackendCalls(Middleware):
             if category:
                 backend.failure(exc)
                 if category == "connection_lost":
-                    await backend.drop_connection()
+                    await backend.close_client()  # The next call reconnects; never a replay.
                 gateway.note_failure(
                     UnknownOutcome(
                         "Interrupted dispatched call",
