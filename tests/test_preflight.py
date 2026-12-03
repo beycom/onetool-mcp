@@ -116,4 +116,4 @@ async def test_valid_python_is_never_reported_as_an_unknown_tool(tmp_path: Path)
         assert "Unknown tool" not in text and "Preflight" not in text
         typo = await execute(client, "return await alhpa.add(a=1, b=2)", raise_on_error=False)
         assert typo.is_error and "Unknown tool alhpa_add" in str(typo.content)
-        assert "alpha_add" in str(typo.content)
+        assert "alpha.add" in str(typo.content)

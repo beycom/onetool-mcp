@@ -520,7 +520,8 @@ class OneToolSandbox:
                 if gateway.listing.code_blocked(name):
                     gateway.stats.stumble("code_false", name)
                     raise ToolError(
-                        f"{name} is set to code: false, so only the client calls it, directly"
+                        f"{name} has code: false, so Python cannot call it; call the listed "
+                        f"tool {name} directly from the client"
                     )
                 schema = tools[name].parameters
                 properties = schema.get("properties", {})
@@ -536,9 +537,10 @@ class OneToolSandbox:
                         sorted(unknown)[0], list(properties), n=3
                     )
                     raise ToolError(
-                        f"Unknown parameter {sorted(unknown)} for {name}; exact suggestions: "
-                        f"{suggestions}. Parameters: {', '.join(properties)}. "
-                        "help(tool) shows their types."
+                        f"Unknown parameter {', '.join(sorted(unknown))} for "
+                        f"{gateway.discovery.dotted(name)}; did you mean: "
+                        f"{', '.join(suggestions) or 'none'}? "
+                        + gateway.discovery.parameter_hint(tools[name])
                     )
                 if count >= execution.max_tool_calls:
                     raise CallBudgetExceeded(
@@ -700,7 +702,11 @@ class OneToolSandbox:
                     raise asyncio.CancelledError
                 names = RESULT_ARGUMENTS.get(action, ("handle",))
                 if len(args) > len(names) or any(key in kwargs for key in names[: len(args)]):
-                    raise ToolError("Invalid results arguments")
+                    raise ToolError(
+                        f"results.{action} takes "
+                        + ", ".join(names)
+                        + " in that order, or as keywords; each once"
+                    )
                 arguments = {**dict(zip(names, args, strict=False)), **kwargs}
                 task = asyncio.current_task()
                 assert task is not None
@@ -847,7 +853,10 @@ class OneToolSandbox:
                             requested, server = name + "_" + node.func.attr, name
                 if requested:
                     candidates = list(gateway.backends) if not server else list(tools)
-                    suggestions = difflib.get_close_matches(requested, candidates, n=3)
+                    suggestions = [
+                        gateway.discovery.dotted(item)
+                        for item in difflib.get_close_matches(requested, candidates, n=3)
+                    ]
                     message += (
                         "\nExact suggestions: " + ", ".join(suggestions)
                         if suggestions

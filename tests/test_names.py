@@ -42,7 +42,7 @@ def test_clean_rules() -> None:
 
 async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    servers = {"acme": vendor(events), "raw": vendor(names="as_is")}
+    servers = {"acme": vendor(events), "raw": vendor(naming="as_is")}
     async with connected(tmp_path, {"servers": servers}) as (client, _, _):
         found = (
             await client.call_tool("search", {"query": "page", "detail": "names", "limit": 20})

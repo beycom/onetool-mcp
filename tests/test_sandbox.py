@@ -286,7 +286,7 @@ async def test_empty_batch_is_lazy_and_errors_do_not_dispatch_suggestions(tmp_pa
         assert not result.is_error and result.content[0].text == "[]"
         assert not events.exists()
         failure = await execute(client, "return await alpha.ad(a=1,b=2)", raise_on_error=False)
-        assert failure.is_error and "alpha_add" in str(failure.content)
+        assert failure.is_error and "alpha.add" in str(failure.content)
         assert '"event": "add"' not in events.read_text()
 
 

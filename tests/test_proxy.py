@@ -54,8 +54,8 @@ async def test_top_level_mode_detail_and_allow_list(tmp_path: Path) -> None:
     alpha = stdio(
         allow_tools=["add", "echo", "square"],
         proxy=["add", "echo", "square", "counter"],
-        detail="name",
-        tools={"add": {"detail": "full"}, "echo": {"detail": "compact"}},
+        listing="name",
+        tools={"add": {"listing": "full"}, "echo": {"listing": "compact"}},
     )
     data = {"mode": "proxy", "servers": {"alpha": alpha, "beta": stdio(mode="code")}}
     async with connected(tmp_path, data) as (client, _, _):

@@ -162,10 +162,13 @@ class Operations:
         if action == "refresh" and name in gateway.backends:
             return {"server": name, **await self.refresh(name)}
         if name not in gateway.backends:
+            if name is None:
+                example = next(iter(gateway.backends), "github")
+                raise ToolError(f'{action} needs a server name, such as name="{example}"')
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
         assert name is not None
         if action == "status":
-            return {"server": name, **gateway.status_snapshot()["servers"][name]}
+            return gateway.server_detail(name)
         # Serialize controls with whole-composition reload; other-server calls continue.
         async with self.lock:
             backend = gateway.backends[name]

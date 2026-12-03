@@ -148,7 +148,10 @@ class Variables:
     def check_missing(self) -> None:
         if self.missing:
             names = ", ".join(sorted(self.missing))
-            raise ConfigError(f"environment variables are not set: {names}")
+            raise ConfigError(
+                f"environment variables are not set: {names}. Set each with "
+                "`onetool secrets set NAME` (secrets.yaml beside the config) or in the environment"
+            )
 
     def present(self, name: str) -> bool:
         return name in self.values or name in self.shared or name in os.environ
@@ -184,7 +187,10 @@ class Variables:
                 self.missing.add(name)
                 return match.group(0)
             else:
-                raise ConfigError(f"environment variable is not set: {name}")
+                raise ConfigError(
+                    f"environment variable is not set: {name}. Set it with "
+                    f"`onetool secrets set {name}` or in the environment"
+                )
             if secret and maskable(result):
                 self.masks.add(result)
             return result

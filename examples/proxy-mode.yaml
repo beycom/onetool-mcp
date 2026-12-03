@@ -1,0 +1,20 @@
+# Proxy mode: a few tools are also listed to the client and called directly, compactly.
+# A proxy list puts its server in proxy mode; everything allowed stays callable from Python.
+version: 4
+servers:
+  context7:
+    transport: http
+    url: https://mcp.context7.com/mcp
+    description: Current library documentation and code examples
+    proxy: [resolve_library_id, query_docs]
+  github:
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    description: GitHub repositories, issues and pull requests, read-only
+    headers:
+      Authorization: Bearer ${GITHUB_TOKEN}
+    allow_tools: ["get_*", "list_*", "search_*"]
+    proxy: [get_latest_release]
+    tools:
+      get_latest_release:
+        listing: full

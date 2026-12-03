@@ -53,13 +53,13 @@ class ArgumentCuration(StrictModel):
 
 
 Mode = Literal["code", "proxy"]
-Detail = Literal["compact", "full", "name"]
+Listing = Literal["compact", "full", "name"]
 
 
 class ToolCuration(StrictModel):
     description: str | None = None
     enabled: bool = True
-    detail: Detail | None = None
+    listing: Listing | None = None
     code: bool = True
     read_only: bool | None = None
     destructive: bool | None = None
@@ -76,11 +76,11 @@ class Server(StrictModel):
     include_tags: list[str] | None = None
     exclude_tags: list[str] | None = None
     allow_tools: list[str] | None = None
-    names: Literal["clean", "as_is"] = "clean"
+    naming: Literal["clean", "as_is"] = "clean"
     rename: dict[str, str] = Field(default_factory=dict)
     mode: Mode | None = None
     proxy: list[str] | None = None
-    detail: Detail = "compact"
+    listing: Listing = "compact"
 
     @field_validator("tools")
     @classmethod
@@ -204,6 +204,18 @@ class GatewayConfig(StrictModel):
             raise ValueError("version must be 4")
         return value
 
+    @model_validator(mode="after")
+    def code_false_needs_a_listing(self) -> Self:
+        """`code: false` leaves only the client's direct call, so the tool must be listed."""
+        for server in self.servers.values():
+            proxy = server.mode or ("proxy" if server.proxy is not None else self.mode)
+            if proxy != "proxy" and any(not item.code for item in server.tools.values()):
+                raise ValueError(
+                    "code: false needs the server in proxy mode (mode: proxy or a proxy list); "
+                    "otherwise nothing could call the tool"
+                )
+        return self
+
     @field_validator("descriptions")
     @classmethod
     def own_tools(cls, value: dict[str, str]) -> dict[str, str]:
@@ -248,13 +260,32 @@ class UniqueLoader(yaml.SafeLoader):
 def _schema_error(
     exc: ValidationError, source: Callable[[tuple[str, ...]], str] | None = None
 ) -> ConfigError:
-    # Pydantic's usual string form includes rejected values. Never emit it.
+    # Pydantic's usual string form includes rejected values. Never emit it. The context
+    # used below holds only the schema's own allowed values, never the input.
     failures = []
-    for item in exc.errors(include_input=False, include_context=False, include_url=False):
+    for item in exc.errors(include_input=False, include_url=False):
         location = ".".join(str(part) for part in item["loc"])
         origin = source(tuple(str(part) for part in item["loc"])) + " " if source else ""
-        failures.append(f"{origin}{location or 'config'}: {item['type']}")
+        failures.append(f"{origin}{location or 'config'}: {item['type']}{_hint(item)}")
     return ConfigError("invalid config: " + "; ".join(failures))
+
+
+def _hint(item: Any) -> str:
+    """What to write instead: the nearest key, the allowed values, or the transport."""
+    import difflib
+
+    kind, context = item["type"], item.get("ctx") or {}
+    if kind == "extra_forbidden" and item["loc"]:
+        near = difflib.get_close_matches(str(item["loc"][-1]), sorted(_KEYS), n=1)
+        return f" (did you mean {near[0]}?)" if near else " (not a known key)"
+    if kind == "literal_error" and "expected" in context:
+        return f" (use {context['expected']})"
+    if kind == "value_error" and "error" in context:
+        # Only OneTool's own validators raise these, with messages that hold no input.
+        return f" ({context['error']})"
+    if kind in {"union_tag_not_found", "union_tag_invalid"}:
+        return " (write transport: stdio or transport: http)"
+    return ""
 
 
 def _validate_url(value: str) -> None:
@@ -477,6 +508,25 @@ def load_config(
     )
 
 
+# Every key the config accepts, for "did you mean" hints.
+_KEYS = {
+    key
+    for model in (
+        GatewayConfig,
+        StdioServer,
+        HttpServer,
+        ToolCuration,
+        ArgumentCuration,
+        LoggingConfig,
+        Execution,
+        SessionConfig,
+        OAuthConfig,
+        BasicAuth,
+    )
+    for key in model.model_fields
+}
+
+
 def requirements(config: LoadedConfig) -> dict[str, str]:
     """For check-config: each server's transport, the variables and login it needs, and
     whether each variable is set. Reads no keychain and launches nothing."""
@@ -503,3 +553,23 @@ def requirements(config: LoadedConfig) -> dict[str, str]:
             )
         report[name] = "; ".join(parts)
     return report
+
+
+def warnings(model: GatewayConfig) -> list[str]:
+    """Settings that load but will not do what they seem to: for check-config."""
+    found = []
+    for name, server in model.servers.items():
+        if server.enabled and not server.description:
+            found.append(f"servers.{name}: no description; the model sees only the name")
+        proxy = server.mode or ("proxy" if server.proxy is not None else model.mode)
+        if server.mode == "code" and server.proxy is not None:
+            found.append(f"servers.{name}.proxy: has no effect with mode: code")
+        if proxy != "proxy":
+            if "listing" in server.model_fields_set:
+                found.append(f"servers.{name}.listing: has no effect outside proxy mode")
+            found += [
+                f"servers.{name}.tools.{key}.listing: has no effect outside proxy mode"
+                for key, item in server.tools.items()
+                if item.listing is not None
+            ]
+    return found

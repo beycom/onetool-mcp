@@ -32,7 +32,11 @@ class Listed(Provider):
         self.warnings: dict[str, str] = {}  # server -> why it was left out of the last list
 
     def mode(self, backend: Backend) -> str:
-        return backend.config.mode or self.gateway.config.model.mode
+        """A server's own mode; a `proxy` list implies proxy mode; else the top-level mode."""
+        config = backend.config
+        if config.mode is not None:
+            return config.mode
+        return "proxy" if config.proxy is not None else self.gateway.config.model.mode
 
     def proxied(self) -> list[Backend]:
         return [
@@ -62,7 +66,7 @@ class Listed(Provider):
 
     def present(self, backend: Backend, tool: Tool, member: str, original: str) -> Tool:
         _, item = curation(backend.config.tools, member, original)
-        detail = (item.detail if item is not None else None) or backend.config.detail
+        detail = (item.listing if item is not None else None) or backend.config.listing
         update: dict[str, Any] = {}
         if self.gateway.config.model.client_hints:
             update["meta"] = {**(tool.meta or {}), "anthropic/alwaysLoad": True}
@@ -101,7 +105,7 @@ class Listed(Provider):
             return None
         member = name[len(server) + 1 :]
         _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
-        return (item.detail if item is not None else None) or backend.config.detail
+        return (item.listing if item is not None else None) or backend.config.listing
 
     async def bounded(self, backend: Backend) -> None:
         try:
@@ -153,7 +157,7 @@ class Listed(Provider):
 
     def settings(self) -> dict[str, Any]:
         """Everything in the config that decides what proxy mode lists."""
-        keys = ("mode", "proxy", "detail", "tools", "allow_tools", "names", "rename", "enabled")
+        keys = ("mode", "proxy", "listing", "tools", "allow_tools", "naming", "rename", "enabled")
         return {
             name: {key: getattr(backend.config, key) for key in keys}
             for name, backend in self.gateway.backends.items()

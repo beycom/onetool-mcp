@@ -277,6 +277,7 @@ class Backend:
         # The server's tools after naming and curation, read once and kept until a refresh.
         self.tools: list[Tool] | None = None
         self.renamed: dict[str, str] = {}  # new name -> the server's own name
+        self.upstream_count: int | None = None  # tools the server offers, before allow_tools
         self.former: dict[str, str] = {}  # any earlier spelling -> new name
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
@@ -1209,6 +1210,22 @@ class Gateway:
         imports = await self.sandbox.probe_imports([check] if check else PROBED)
         return self.status_snapshot(imports, usage=True)
 
+    def server_detail(self, name: str) -> dict[str, Any]:
+        """One server's status with its instructions, which overviews leave out."""
+        backend = self.backends[name]
+        return cast(
+            dict[str, Any],
+            self.protect_value(
+                {
+                    "server": name,
+                    **self.status_snapshot()["servers"][name],
+                    "instructions": backend.native_instructions,
+                    "instructions_truncated": backend.instructions_truncated or None,
+                    "configured_instructions": backend.config.instructions,
+                }
+            ),
+        )
+
     def status_snapshot(
         self, imports: dict[str, bool] | None = None, *, usage: bool = False
     ) -> dict[str, Any]:
@@ -1221,22 +1238,28 @@ class Gateway:
         warnings.extend(self.proxy_warnings())
         if self.stats.warning:
             warnings.append(self.stats.warning)
-        warnings.extend(
-            f"{name}: {backend.state}; use onetool_servers status/enable"
+        # A server not used yet is not a problem; only a failure or a missing login is.
+        troubled = [
+            name
             for name, backend in self.backends.items()
-            if backend.enabled and backend.state != "ready"
+            if backend.enabled and backend.state in {"error", "needs_login"}
+        ]
+        warnings.extend(
+            f"{name}: {self.backends[name].state}; use onetool_servers status/enable"
+            for name in troubled
         )
         data = {
-            "state": "degraded"
-            if any(b.enabled and b.state != "ready" for b in self.backends.values())
-            else "ok",
+            "state": "degraded" if troubled else "ok",
             "warnings": warnings,
             "last_failure": self.last_failure,
             "sandbox": {
                 "session": self.sandbox.session_status(),
                 "imports": imports or dict(self.sandbox.import_cache),
                 "unsupported": sorted(UNSUPPORTED),
-                "limits": {**self.config.model.execution.model_dump(), "max_memory": 100_000_000},
+                "limits": {
+                    **self.config.model.execution.model_dump(),
+                    "max_memory": self.config.model.session.max_memory_bytes,
+                },
             },
             "runtime": {
                 "onetool": __version__,
@@ -1259,12 +1282,13 @@ class Gateway:
                     "session_enabled": backend.enabled,
                     "state": backend.state,
                     "tool_count": backend.tool_count,
+                    "allowed": f"{len(backend.tools)} of {backend.upstream_count}"
+                    if backend.tools is not None and backend.upstream_count is not None
+                    else None,
                     "last_error": backend.last_error,
                     "description": backend.config.description,
                     "source": backend.config.source,
-                    "instructions": backend.native_instructions,
                     "warnings": backend.warnings,
-                    "instructions_truncated": backend.instructions_truncated,
                     "renamed": backend.renamed,
                     "mode": self.listing.mode(backend),
                     "listed": listed.get(name),

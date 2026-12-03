@@ -77,14 +77,19 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
     forced = subprocess.run([*command, "--force"], capture_output=True, text=True)
     assert forced.returncode == 0 and str(path) + ".bak1" in forced.stderr
     assert Path(str(path) + ".bak1").read_text() == "old configuration"
-    examples = re.split(r"^# --- (.+) example ---\n", path.read_text(), flags=re.M)[1:]
-    assert examples[::2] == ["stdio", "HTTP"]
-    for name, block in zip(examples[::2], examples[1::2], strict=True):
-        sample = tmp_path / f"{name}.yaml"
-        sample.write_text(
-            "\n".join(line[2:] for line in block.splitlines() if line.startswith("# "))
-        )
-        load_config(sample)
+    # Uncommenting the hosted example gives a config that still loads.
+    head, block = path.read_text().split("  # github:")
+    uncommented = head + re.sub(r"^  # ", "  ", "  # github:" + block, flags=re.M)
+    sample = tmp_path / "uncommented.yaml"
+    sample.write_text(uncommented)
+    import os
+
+    os.environ["GITHUB_TOKEN"] = "starter-token-value"
+    try:
+        servers = load_config(sample).model.servers
+    finally:
+        del os.environ["GITHUB_TOKEN"]
+    assert set(servers) == {"time", "github"} and all(s.description for s in servers.values())
     symlink = tmp_path / "symlink.yaml"
     symlink.symlink_to(path)
     assert (
@@ -94,6 +99,21 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
         ).returncode
         == 2
     )
+
+
+def test_init_uses_the_default_path(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "onetool", "init"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 0 and (tmp_path / ".onetool" / "onetool.yaml").is_file()
+    assert "onetool serve --config .onetool/onetool.yaml" in result.stderr
+    checked = subprocess.run(
+        [sys.executable, "-m", "onetool", "check-config"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert checked.returncode == 0, checked.stderr
 
 
 def test_init_failed_write_restores_original(

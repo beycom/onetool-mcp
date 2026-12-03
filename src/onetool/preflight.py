@@ -234,6 +234,7 @@ def analyze(
                     {
                         **location,
                         "message": f"Unknown parameter {key} for {name}",
+                        "tool": name,
                         "suggestions": difflib.get_close_matches(
                             key, list(schema["properties"]), n=3
                         ),
@@ -268,9 +269,11 @@ class Preflight:
             failure = self.gateway.failure_context.get() or {}
             category = failure.get("category", "unavailable" if unavailable else "config")
             if "parameters" in first:
+                discovery = self.gateway.discovery
                 detail = (
-                    f"{first['message']}; exact suggestions: {first['suggestions']}. "
-                    f"Parameters: {', '.join(first['parameters'])}. help(tool) shows their types"
+                    f"{first['message'].replace(first['tool'], discovery.dotted(first['tool']))}; "
+                    f"did you mean: {', '.join(first['suggestions']) or 'none'}? "
+                    + discovery.parameter_hint(tools[first["tool"]])
                 )
             elif first.get("misuse") and first.get("tool"):
                 name = first["tool"]

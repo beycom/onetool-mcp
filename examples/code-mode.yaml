@@ -1,0 +1,16 @@
+# Code mode: the client sees only OneTool's own tools and calls servers from Python.
+# Store tokens beside this file: onetool secrets init, then onetool secrets set GITHUB_TOKEN.
+version: 4
+servers:
+  time:
+    transport: stdio
+    command: uvx
+    args: [mcp-server-time]
+    description: Current time and time-zone conversion
+  github:
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    description: GitHub repositories, issues and pull requests, read-only
+    headers:
+      Authorization: Bearer ${GITHUB_TOKEN}
+    allow_tools: ["get_*", "list_*", "search_*"]

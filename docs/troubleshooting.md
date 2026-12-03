@@ -6,7 +6,7 @@ Start with `onetool check-config --config PATH`. A gateway that cannot start pri
 
 Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. Discovery skips unavailable servers and names them under `unavailable`. Each server's tool list is read once, by the first search or by the first execution whose code names it (or any execution that computes a tool name), and kept until a change notice, reload, restart, enable or `refresh`. A tool the server added without a notice appears after `onetool_servers(action="refresh")`. A hung HTTP server can delay either by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server. OneTool's own tools list never connects to an upstream.
 
-States are disabled, lazy, connecting, ready and error. Status includes observed tool counts, versions, process/config paths, timeouts and referenced environment-variable presence. It never opens an upstream connection.
+States are disabled, lazy, connecting, ready, needs_login and error; only error and needs_login make the gateway `degraded`. Status includes observed tool counts, versions, process/config paths, timeouts and referenced environment-variable presence. It never opens an upstream connection.
 
 The last error has the server name, exception type and redacted text, capped at about 300 characters. Check executable paths and working directories. Preserve virtualenv executable symlinks: their directory identifies the environment.
 
@@ -20,7 +20,7 @@ For credentials, prefer `${NAME}` references. Values of eight characters or more
 
 ## Server controls and reload
 
-`onetool_servers(action, name=None)` replaces the old restart tool. Actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values. Unknown names list configured names.
+`onetool_servers(action, name=None)` controls servers for this session. Actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values. Unknown names list configured names.
 
 Enable connects immediately and reports a tool count; an already-ready server is unchanged. Disable removes that server from discovery, waits up to five seconds for its calls, cancels the rest and closes its process. Calls to other servers continue. Toggles never edit YAML and reset on successful reload or gateway process restart. Interrupted outcomes are unknown and must not be replayed.
 
@@ -29,8 +29,6 @@ Restart validates the whole disk config first, refreshes only the named definiti
 `onetool_reload()` validates the complete candidate before draining all work and replacing all backends. Invalid config leaves connections and overrides untouched. A changed `logging.level` applies at once; changed execution, session, `client_hints`, `logging.file` and `logging.format` settings require a gateway process restart, and the error names them. A successful reload clears overrides, discards the Python session and reconnects lazily.
 
 Client cancellation and shutdown propagate without a new tool response. Cancelling an admin drain reopens execution admission; only drain-initiated cancellations become unknown-outcome errors. Reconnect the gateway from the MCP client to restart the process.
-
-A single ingress connection stayed open for 60 restart/reload pairs. RSS after pairs 20/40/60 was 102400/102544/102640 KiB, with 11 file descriptors throughout and all retired backend processes gone. Growth flattened. A weakref/GC control found no live client accumulation; it does not prove a continuing object leak.
 
 ## Reading the log
 

@@ -302,6 +302,21 @@ class Discovery:
             return f"{name} is now named {server}_{new}; call it as await {server}.{new}(...)"
         return None
 
+    def dotted(self, name: str) -> str:
+        """A full tool name in the form the model writes: server.tool."""
+        server = self.gateway.server_of(name)
+        if server is None:
+            return name
+        member = name[len(server) + 1 :]
+        return f"{server}.{member}" if dot_callable(server, member) else name
+
+    def parameter_hint(self, tool: Tool) -> str:
+        required = [n for n in tool.parameters.get("required", [])]
+        return (
+            f"Required: {', '.join(required) or 'none'}. "
+            f'ot.tool_info("{self.dotted(tool.name)}") shows every argument and its type'
+        )
+
     def kind(self, name: str) -> str:
         """The stumble kind for a tool name that does not resolve."""
         server = self.gateway.server_of(name)
@@ -315,9 +330,9 @@ class Discovery:
 
     def unknown(self, name: str, tools: dict[str, Any]) -> str:
         """Why a tool name does not resolve, and what to write instead."""
-        suggestions = difflib.get_close_matches(name, list(tools), n=3)
+        suggestions = [self.dotted(s) for s in difflib.get_close_matches(name, list(tools), n=3)]
         return self.missing(name) or (
-            f"Unknown tool {name}; exact suggestions: {suggestions}. "
+            f"Unknown tool {self.dotted(name)}; did you mean: {', '.join(suggestions) or 'none'}? "
             "Find exact names with search or ot.search(words)"
         )
 
@@ -385,9 +400,7 @@ class Discovery:
         elif query in servers:
             backend = gateway.backends[query]
             data = {
-                "server": query,
-                **servers[query],
-                "configured_instructions": backend.config.instructions,
+                **gateway.server_detail(query),
                 "tools": [self.tool_detail(tool, detail) for tool in backend.tools or ()],
             }
             if backend.state == "ready":

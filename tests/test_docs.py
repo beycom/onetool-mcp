@@ -48,10 +48,20 @@ async def test_python_and_native_request_examples(tmp_path: Path) -> None:
 
 def test_yaml_examples_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FIXTURE_TOKEN", "owned-doc-secret")
-    for name in ["ATLASSIAN_EMAIL", "ATLASSIAN_TOKEN", "GITHUB_WORK_TOKEN", "GITHUB_HOME_TOKEN"]:
+    for name in [
+        "ATLASSIAN_EMAIL",
+        "ATLASSIAN_TOKEN",
+        "GITHUB_WORK_TOKEN",
+        "GITHUB_HOME_TOKEN",
+        "GITHUB_TOKEN",
+    ]:
         monkeypatch.setenv(name, "owned-doc-value")
-    for example in (ROOT / "examples").glob("*.yaml"):
+    examples = list((ROOT / "examples").glob("*.yaml"))
+    for example in examples:
         shutil.copyfile(example, tmp_path / example.name)
+    for example in examples:
+        if example.name != "prompts.yaml":  # prompts.yaml is only ever included.
+            load_config(tmp_path / example.name)
     for path in documents():
         text = path.read_text()
         for number, yaml in enumerate(re.findall(r"```yaml\n(.*?)```", text, re.S)):

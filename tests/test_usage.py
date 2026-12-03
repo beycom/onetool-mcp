@@ -54,12 +54,18 @@ async def test_suggestions_name_the_tool_file_and_lines(tmp_path: Path) -> None:
         before = config.read_text()
         suggestions = (await client.call_tool("onetool_status", {})).data["usage"]["suggestions"]
         assert config.read_text() == before, "asking for suggestions changes nothing"
-        by_tool = {item["tool"]: item for item in suggestions}
-        proxy = by_tool["alpha_add"]
-        assert proxy["counts"]["python"] == 20 and proxy["file"] == str(config)
-        assert proxy["yaml"] == "servers:\n  alpha:\n    mode: proxy\n    proxy: [add]"
-        unlist = by_tool["beta_echo"]
+        by_server = {item["server"]: item for item in suggestions}
+        assert len(by_server) == len(suggestions), "one suggestion per server"
+        proxy = by_server["alpha"]
+        assert proxy["tools"] == ["alpha_add"] and proxy["counts"] == {"alpha_add": 20}
+        assert proxy["file"] == str(config)
+        assert proxy["yaml"] == "servers:\n  alpha:\n    proxy: [add]"
+        unlist = by_server["beta"]
+        assert "beta_echo" in unlist["tools"] and "beta_add" not in unlist["tools"]
         assert unlist["yaml"] == "servers:\n  beta:\n    proxy: [add]"
+        # A report for one tool still suggests from every record.
+        one = await execute(client, 'return await ot.stats(tool="beta.add")')
+        assert '"alpha"' in one.content[0].text
         # Apply the first suggestion from outside OneTool, then reload.
         edited = yaml.safe_load(config.read_text())
         edited["servers"]["alpha"].update(yaml.safe_load(proxy["yaml"])["servers"]["alpha"])

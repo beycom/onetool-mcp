@@ -1,10 +1,10 @@
 # Configuration
 
-Create a starter with `onetool init --config PATH`, then run its printed validation command. Missing parent directories are created. Existing files are unchanged unless `--force` is supplied; force names the backup and refuses symlinks. A failed replacement restores the original when possible.
+Create a starter with `onetool init`, which writes `.onetool/onetool.yaml` (or `--config PATH`), then run the printed commands. The starter has one described server and a commented hosted server that reads its token from `secrets.yaml` beside the config. Missing parent directories are created. Existing files are unchanged unless `--force` is supplied; force names the backup and refuses symlinks. A failed replacement restores the original when possible.
 
-With no `--config`, `onetool serve` and `onetool check-config` use `.onetool/onetool.yaml` in the working folder, and `.onetool/secrets.yaml` beside it when that file exists; a missing default is an error that names the path. `--config PATH` uses that file, with a secrets file only when `--secrets PATH` is given too. OneTool does not search parent directories, load `.env` or migrate older configs.
+With no `--config`, `onetool serve` and `onetool check-config` use `.onetool/onetool.yaml` in the working folder; a missing default is an error that names the path. Whatever the config path, a `secrets.yaml` beside the config is used when it exists, unless `--secrets PATH` names another. OneTool does not search parent directories, load `.env` or migrate older configs.
 
-`onetool check-config` reports every unset variable in one run, then lists each server with its source file, its transport, the variables it needs and whether each is set, and the login it needs. It exits 2 when anything is missing. Validation never launches a process, connects to a server, reads the keychain or opens an OAuth login.
+`onetool check-config` reports every unset variable in one run, then lists each server with its source file, its transport, the variables it needs and whether each is set, and the login it needs. It exits 2 when anything is missing. Validation never launches a process, connects to a server, reads the keychain or opens an OAuth login. It also warns about a server with no description and a setting that will have no effect, such as `listing` on a server that is not in proxy mode. An invalid key or value names what to write instead: the nearest key, the allowed values, or `transport: stdio` or `transport: http`.
 
 Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate keys, unsafe tags, anchors and aliases fail validation. Types are strict. A boolean is not a timeout or byte count.
 
@@ -66,7 +66,9 @@ servers:
       type: basic
       username: ${ATLASSIAN_EMAIL}
       password: ${ATLASSIAN_TOKEN}
-``` See [server authentication](servers.md#authentication).
+```
+
+See [server authentication](servers.md#authentication).
 
 ## Environment references
 
@@ -123,8 +125,8 @@ Both server transports accept `description`, `source` and `instructions`. OneToo
 Each server's tool names go through one pipeline when its list is read: clean, then `rename`, then `allow_tools`. The result is what search, help and Python use.
 
 - Hyphens always become underscores, so every tool can be called as `server.tool(...)`.
-- `names: clean`, the default, also turns capitals into lower case with underscores (`getPage` becomes `get_page`) and drops a prefix that every tool on a server of three or more tools shares (`confluence_search` becomes `search`).
-- `names: as_is` keeps the server's names apart from the hyphens.
+- `naming: clean`, the default, also turns capitals into lower case with underscores (`getPage` becomes `get_page`) and drops a prefix that every tool on a server of three or more tools shares (`confluence_search` becomes `search`). If the server later adds a tool without that prefix, the prefix no longer applies and the existing tools are renamed; OneTool logs `names_changed` at WARNING with the old and new names. Pin names with `naming: as_is` or `rename` where that matters.
+- `naming: as_is` keeps the server's names apart from the hyphens.
 - `rename` maps a pattern to a new name, in file order; the first match wins. `*` in the pattern matches any run of characters and `*` in the new name puts it back. An exact name is also a rule. Rules match the cleaned name, and a new name must be a Python name.
 
 Two tools that end up with one name fail when the server's tools are read, with both original names in the message. The old name of a renamed tool is refused, and the error gives the new one. `onetool_status` shows each server's `renamed` map, new name to the server's own.
@@ -174,10 +176,10 @@ In `code` mode, the default, a server's tools are reached from Python in `execut
 
 | Key | Where | Meaning |
 | --- | --- | --- |
-| `mode` | top level, server | `code` or `proxy`; a server's own value wins |
+| `mode` | top level, server | `code` or `proxy`; a server's own value wins, and a server with a `proxy` list is in proxy mode without it |
 | `proxy` | server | Names or `*` patterns, matched on the clean or the server's own name; only these are listed. Without it, every allowed tool is listed |
-| `detail` | server, `tools` entry | `compact` (default): the first sentence and the argument names with the required list. `full`: as the server sends it. `name`: the name alone |
-| `code` | `tools` entry | `false` keeps the tool out of Python, so every use is a direct call |
+| `listing` | server, `tools` entry | `compact` (default): the first sentence and the argument names with the required list. `full`: as the server sends it. `name`: the name alone |
+| `code` | `tools` entry | `false` keeps the tool out of Python, so every use is a direct call; only valid on a server in proxy mode |
 | `read_only`, `destructive` | `tools` entry | Override the server's marks, everywhere OneTool shows them |
 
 ```yaml
@@ -191,7 +193,7 @@ servers:
     proxy: [get_latest_release, "search_*"]
     tools:
       get_latest_release:
-        detail: full
+        listing: full
       "delete_*":
         code: false
 ```
@@ -221,7 +223,7 @@ The keyring protects secrets at rest only. On Windows Credential Manager and Lin
 
 ## Secrets
 
-Pass `--secrets PATH` to `serve` or `check-config`, or rely on the default `.onetool/secrets.yaml` when no `--config` is given either. The file is a flat mapping of variable names to strings, using the same strict one-document, 1 MiB YAML limits. `check-config` checks references and shape without decrypting or accessing the keychain. Serve decrypts an `age1enc:` value only when a connection references it. A missing identity, insecure keyring or malformed value fails that server only, with no plaintext fallback.
+Keep the file as `secrets.yaml` beside the config, or pass `--secrets PATH` to `serve` or `check-config`. An unset variable's error says how to set it. The file is a flat mapping of variable names to strings, using the same strict one-document, 1 MiB YAML limits. `check-config` checks references and shape without decrypting or accessing the keychain. Serve decrypts an `age1enc:` value only when a connection references it. A missing identity, insecure keyring or malformed value fails that server only, with no plaintext fallback.
 
 Owner commands are `onetool secrets init|encrypt|status|rotate|audit`, `onetool secrets set NAME` and `onetool secrets unset NAME`; each takes `--secrets PATH` and defaults to `.onetool/secrets.yaml`. Set prompts without echo, or reads one line from piped input without a warning; never put values in arguments. Unset removes a name and needs no identity.
 
@@ -229,7 +231,7 @@ Each secrets file has its own age X25519 identity. `init` creates it in the supp
 
 `rotate` re-encrypts one file under a new identity and a new ID, then removes the old keyring entry. Other secrets files are unaffected. At every step the file on disk names an identity that is in the keyring; on failure the prior file is restored. A copy of the file made before a rotation, such as a backup or another worktree's copy, can no longer be decrypted afterwards. No plaintext backup is made. Status and audit show key names, storage form, permissions and identity presence, never values; audit also names plain values too short to redact.
 
-Secrets-file values of eight characters or more, including decrypted values, are masked in diagnostics and in returned and stored results. `set` warns when a value is shorter. Real platform keychain prompts remain an owner check.
+Secrets-file values of eight characters or more, including decrypted values, are masked in diagnostics and in returned and stored results. `set` warns when a value is shorter.
 
 ## Prompts
 
@@ -283,6 +285,6 @@ execution:
   max_tool_calls: 10
 ```
 
-Includes resolve from the declaring file, depth first in listed order; the declaring file wins last. Each server entry replaces its whole definition. Other sections merge one immediate property, and lists replace. Empty `servers: {}` adds no overrides. Root version is required4; an included file may omit version, but any declared version must be4. No globs, URLs, variable expansion, optional files or packaged fallback.
+Includes resolve from the declaring file, depth first in listed order; the declaring file wins last. Each server entry replaces its whole definition. Other sections merge one immediate property, and lists replace. Empty `servers: {}` adds no overrides. Root version is required and must be 4; an included file may omit version, but any declared version must be 4. No globs, URLs, variable expansion, optional files or packaged fallback.
 
-Limits are8levels including root,32file reads and1MiB combined. Cycles, missing files, unsafe/duplicate YAML and invalid final values fail with file/line/field context, without rejected values. Command/cwd resolve from the winning server definition's file; logging.file resolves from its winning property's file. Arguments stay literal. Check-config lists the files read and each server's source; status reports those sources too. Reload and named restart validate every include before changing runtime state. Defaults still need review against the owner's real shared configs.
+Limits are 8 levels including root, 32 file reads and 1 MiB combined. Cycles, missing files, unsafe/duplicate YAML and invalid final values fail with file/line/field context, without rejected values. Command/cwd resolve from the winning server definition's file; logging.file resolves from its winning property's file. Arguments stay literal. Check-config lists the files read and each server's source; status reports those sources too. Reload and named restart validate every include before changing runtime state.

@@ -110,7 +110,10 @@ async def test_subset_matches_monty_status_and_docs(tmp_path: Path) -> None:
 
 ERRORS = {
     "unknown tool": ('return await call_tool("alpha_ad", {})', "Find exact names with search"),
-    "bad argument": ("return await alpha.add(a=1, c=2)", "Parameters: a, b"),
+    "bad argument": (
+        "return await alpha.add(a=1, c=2)",
+        'Required: a, b. ot.tool_info("alpha.add")',
+    ),
     "built-in subclass": ("class E(Exception): pass", "Subclass only your own classes"),
     "super": (
         "class A:\n    def f(self): return 1\n"

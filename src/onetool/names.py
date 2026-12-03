@@ -72,7 +72,7 @@ def matches(text: str, *names: str) -> bool:
 
 
 # ToolCuration fields OneTool reads itself; the rest go to FastMCP's ToolTransformConfig.
-ONETOOL_FIELDS = {"enabled", "detail", "code", "read_only", "destructive"}
+ONETOOL_FIELDS = {"enabled", "listing", "code", "read_only", "destructive"}
 
 
 def curation(tools: dict[str, ToolCuration], name: str, original: str) -> tuple[str, Any]:
@@ -96,11 +96,12 @@ class ToolNames(Transform):
         self.backend = backend
         self.original: dict[str, str] = {}  # final name -> upstream name, from the last list
         self.admitted: set[str] = set()
+        self.final: dict[str, str] = {}  # upstream name -> final name, from the last list
 
     def names(self, upstream: Sequence[str]) -> dict[str, str]:
         """{upstream: final}; two tools with one final name are a configuration error."""
         config = self.backend.config
-        cleaned = clean(upstream, config.names)
+        cleaned = clean(upstream, config.naming)
         final = {name: rename(cleaned[name], config.rename) for name in upstream}
         # Earlier spellings of each tool, so a call that uses one is told the new name.
         self.backend.former = {
@@ -117,6 +118,22 @@ class ToolNames(Transform):
                     "add a rename rule for one of them"
                 )
             seen[new] = name
+        # A tool the server adds can change the shared prefix and so rename tools that
+        # were already there. Say so: calls written with the old names will fail.
+        moved = [
+            f"{self.final[name]}->{new}"
+            for name, new in final.items()
+            if name in self.final and self.final[name] != new
+        ]
+        if moved:
+            event(
+                self.backend.gateway.logger,
+                "names_changed",
+                level=logging.WARNING,
+                server=self.backend.name,
+                tool=" ".join(moved),
+            )
+        self.final = final
         return final
 
     def admit(self, tool: Tool, name: str, used: set[str]) -> Tool | None:
@@ -151,6 +168,7 @@ class ToolNames(Transform):
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         config = self.backend.config
         final = self.names([tool.name for tool in tools])
+        self.backend.upstream_count = len(tools)
         used: set[str] = set()
         result = [
             kept for tool in tools if (kept := self.admit(tool, final[tool.name], used)) is not None

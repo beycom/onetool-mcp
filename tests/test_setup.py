@@ -74,9 +74,12 @@ def test_default_paths_are_the_project_onetool_folder(tmp_path: Path) -> None:
     found = onetool("check-config", cwd=tmp_path)
     assert found.returncode == 0, found.stderr
     assert "Secrets: " in found.stderr and "KEY (set)" in found.stderr
-    # An explicit --config keeps today's rule: no secrets file unless --secrets is given.
+    # Any --config uses a secrets.yaml beside it.
     explicit = onetool("check-config", "--config", str(folder / "onetool.yaml"), cwd=tmp_path)
-    assert explicit.returncode == 2 and "KEY" in explicit.stderr
+    assert explicit.returncode == 0 and "KEY (set)" in explicit.stderr
+    (folder / "secrets.yaml").unlink()
+    unset = onetool("check-config", "--config", str(folder / "onetool.yaml"), cwd=tmp_path)
+    assert unset.returncode == 2 and "onetool secrets set NAME" in unset.stderr
 
 
 def test_secrets_unset_and_quiet_piped_set(tmp_path: Path) -> None:
@@ -196,7 +199,7 @@ async def test_camel_case_tools_list_with_signatures(tmp_path: Path) -> None:
         await client.call_tool("search", {"query": "page"})
         lines = (await client.call_tool("help", {"query": "acme", "detail": "signatures"})).data
         assert any(line.startswith("await acme.get_page(") for line in lines["tools"])
-        assert len(lines["tools"]) == 6
+        assert len(lines["tools"]) == 7
 
 
 async def test_an_oauth_server_without_a_login_is_never_opened_by_search(tmp_path: Path) -> None:

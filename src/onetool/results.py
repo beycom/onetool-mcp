@@ -460,7 +460,10 @@ class ResultFiles:
         try:
             answer = jmespath.search(expression, native)
         except (jmespath.exceptions.JMESPathError, RecursionError):
-            raise ToolError("Invalid query expression") from None
+            raise ToolError(
+                "Invalid query expression; write JMESPath, such as items[0].name or "
+                "items[?count > `1`].name"
+            ) from None
         return self.fit({"handle": handle, "value": answer, "is_error": entry.is_error})
 
     def search(
@@ -484,7 +487,9 @@ class ResultFiles:
         except TimeoutError:
             raise ToolError("Result search timed out; narrow the search") from None
         except regex.error:
-            raise ToolError("Invalid search pattern") from None
+            raise ToolError(
+                "Invalid search pattern; write a Python regular expression, such as error|warn"
+            ) from None
         return self.fit({"handle": handle, **data})
 
     async def action(
@@ -575,11 +580,13 @@ class ResultFiles:
         start, end = offset + 1, offset + limit
         if action == "slice":
             if not isinstance(select, str):
-                raise ToolError("slice needs N:M, #N or a heading")
+                raise ToolError(
+                    'slice needs select= "10:20" (lines), "#2" (a Markdown section) or heading text'
+                )
             if re.fullmatch(r"\d+:\d+", select):
                 start, end = map(int, select.split(":"))
                 if start < 1 or end < start:
-                    raise ToolError("Invalid line range")
+                    raise ToolError('Invalid line range; write "N:M" with 1 <= N <= M')
             else:
                 headings = self._toc(entry, envelope, text)
                 found = next(

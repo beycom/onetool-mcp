@@ -5,24 +5,25 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-STARTER = """# OneTool V4. Add only the servers you choose to run.
+STARTER = """# OneTool config. docs/config.md describes every key.
 version: 4
-servers: {}
+servers:
+  # A local server OneTool starts over stdio. The description is what the model reads
+  # first, so say what the server is for.
+  time:
+    transport: stdio
+    command: uvx
+    args: [mcp-server-time]
+    description: Current time and time-zone conversion
 
-# --- stdio example ---
-# version: 4
-# servers:
-#   local:
-#     transport: stdio
-#     command: /absolute/path/to/server
-#     args: []
-
-# --- HTTP example ---
-# version: 4
-# servers:
-#   remote:
-#     transport: http
-#     url: http://127.0.0.1:8765/mcp
+  # A hosted server. Uncomment the block below, then store its token beside this file:
+  # onetool secrets init, then onetool secrets set GITHUB_TOKEN.
+  # github:
+  #   transport: http
+  #   url: https://api.githubcopilot.com/mcp/
+  #   description: GitHub repositories, issues and pull requests
+  #   headers:
+  #     Authorization: Bearer ${GITHUB_TOKEN}
 """
 
 
@@ -68,7 +69,14 @@ def initialize(path: Path, *, force: bool = False) -> list[str]:
                 ) from None
             raise
         raise
+    config = ["--config", str(path)]
     messages.extend(
-        [f"Created {path}", shlex.join(["onetool", "check-config", "--config", str(path)])]
+        [
+            f"Created {path}",
+            "Next:",
+            "  " + shlex.join(["onetool", "check-config", *config]),
+            "  then add OneTool to your MCP client with the command: "
+            + shlex.join(["onetool", "serve", *config]),
+        ]
     )
     return messages

@@ -266,6 +266,13 @@ def build_vendor(events: Path | None = None) -> FastMCP:
     tool("acme_search", read_only)
     tool("acme_delete_page", mt.ToolAnnotations(destructiveHint=True))
 
+    @server.tool(name="acme_add_unprefixed")
+    async def add_unprefixed(ctx: Context) -> str:
+        """Add a tool without the shared prefix and announce it."""
+        tool("other_tool")
+        await ctx.send_notification(mt.ToolListChangedNotification())
+        return "added"
+
     @server.tool(name="acme_announce")
     async def announce(ctx: Context) -> str:
         """Add a tool and tell clients the tool list changed."""

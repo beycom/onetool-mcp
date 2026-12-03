@@ -28,7 +28,9 @@ def main() -> int:
         command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
         command.add_argument("--secrets", type=Path)
     init = commands.add_parser("init", help="create a starter config explicitly")
-    init.add_argument("--config", type=Path, required=True)
+    init.add_argument(
+        "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}"
+    )
     init.add_argument("--force", action="store_true")
     secrets_command = commands.add_parser("secrets", help="manage an explicit secrets file")
     secret_actions = secrets_command.add_subparsers(dest="secret_action", required=True)
@@ -86,15 +88,16 @@ def main() -> int:
             )
             return 2
         args.config = DEFAULT_CONFIG
-        if args.secrets is None and DEFAULT_SECRETS.is_file():
-            args.secrets = DEFAULT_SECRETS
+    beside = args.config.parent / "secrets.yaml"
+    if args.secrets is None and beside.is_file():
+        args.secrets = beside
     try:
         config = load_config(args.config, secrets_path=args.secrets, defer_errors=True)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         return 2
     if args.command == "check-config":
-        from onetool.config import requirements
+        from onetool.config import requirements, warnings
 
         print(
             "Config valid" if not config.server_errors else "Config has problems", file=sys.stderr
@@ -108,6 +111,8 @@ def main() -> int:
             print(f"  {line}", file=sys.stderr)
         for message in config.server_errors.values():
             print(message, file=sys.stderr)
+        for message in warnings(config.model):
+            print(f"Warning: {message}", file=sys.stderr)
         return 2 if config.server_errors else 0
     try:
         # These imports can create runtime objects; validation never imports them.

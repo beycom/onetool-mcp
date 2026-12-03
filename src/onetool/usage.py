@@ -84,16 +84,32 @@ class Usage:
         return found
 
     def read(self, period: str = "all", tool: str = "") -> dict[str, Any]:
-        """Counts per tool and stumbles by kind, with suggestions. Connects nothing."""
+        """Counts per tool and stumbles by kind, with suggestions. Connects nothing.
+
+        Suggestions always come from every record, even when the report is for one tool.
+        """
         records = self.records(period)
-        tools: dict[str, dict[str, Any]] = {}
         stumbles: dict[str, int] = {}
         for record in records:
             if record.get("type") == "stumble":
                 stumbles[record["kind"]] = stumbles.get(record["kind"], 0) + 1
-                continue
+        every = self.aggregate(records)
+        shown = {name: entry for name, entry in every.items() if not tool or name == tool}
+        return {
+            "file": str(self.path),
+            "period": period,
+            "calls": sum(entry["calls"] for entry in shown.values()),
+            "tools": shown,
+            "stumbles": stumbles,
+            "suggestions": self.suggest(every),
+        }
+
+    @staticmethod
+    def aggregate(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        tools: dict[str, dict[str, Any]] = {}
+        for record in records:
             name = record.get("tool")
-            if not isinstance(name, str) or (tool and name != tool):
+            if record.get("type") != "call" or not isinstance(name, str):
                 continue
             entry = tools.setdefault(
                 name,
@@ -113,37 +129,29 @@ class Usage:
             if record.get("outcome") != "success":
                 kinds = entry.setdefault("failure_kinds", {})
                 kinds[record.get("kind")] = kinds.get(record.get("kind"), 0) + 1
-        ranked = dict(sorted(tools.items(), key=lambda item: -item[1]["calls"]))
-        return {
-            "file": str(self.path),
-            "period": period,
-            "calls": sum(entry["calls"] for entry in ranked.values()),
-            "tools": ranked,
-            "stumbles": stumbles,
-            "suggestions": self.suggest(ranked),
-        }
+        return dict(sorted(tools.items(), key=lambda item: -item[1]["calls"]))
 
     def suggest(self, tools: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        """Changes the counts argue for. Nothing is ever written to the config."""
+        """Changes the counts argue for, one per server. Nothing is written to the config."""
         gateway = self.gateway
-        listing = gateway.listing
-        listed = listing.snapshot()
+        listed = gateway.listing.snapshot()
         total = sum(entry["calls"] for entry in tools.values())
-        found: list[dict[str, Any]] = []
+        busy: dict[str, dict[str, int]] = {}
         for name, entry in tools.items():
             server = gateway.server_of(name)
-            if server is None or server in listed or entry["python"] < PROXY_AFTER_CALLS:
-                continue
-            member = name[len(server) + 1 :]
-            proxy = [*(gateway.backends[server].config.proxy or []), member]
+            if server is not None and server not in listed and entry["python"] >= PROXY_AFTER_CALLS:
+                busy.setdefault(server, {})[name] = entry["python"]
+        found: list[dict[str, Any]] = []
+        for server, counts in busy.items():
+            members = [name[len(server) + 1 :] for name in counts]
+            proxy = [*(gateway.backends[server].config.proxy or []), *members]
             found.append(
                 self.suggestion(
                     server,
-                    name,
-                    f"called {entry['python']} times from Python; listing it lets the client "
-                    "call it directly",
-                    entry,
-                    f"mode: proxy\nproxy: [{', '.join(proxy)}]",
+                    list(counts),
+                    "called often from Python; listing them lets the client call them directly",
+                    counts,
+                    f"proxy: [{', '.join(proxy)}]",
                 )
             )
         if total >= UNLIST_AFTER_RECORDS:
@@ -152,28 +160,26 @@ class Usage:
                 if not unused:
                     continue
                 keep = [name[len(server) + 1 :] for name in names if name not in unused]
-                lines = f"proxy: [{', '.join(keep)}]" if keep else "mode: code"
-                for name in unused:
-                    found.append(
-                        self.suggestion(
-                            server,
-                            name,
-                            f"listed but never called in {total} recorded calls; it costs "
-                            "context on every request",
-                            {"calls": 0},
-                            lines,
-                        )
+                found.append(
+                    self.suggestion(
+                        server,
+                        unused,
+                        f"listed but never called in {total} recorded calls; each costs context "
+                        "on every request",
+                        dict.fromkeys(unused, 0),
+                        f"proxy: [{', '.join(keep)}]" if keep else "mode: code",
                     )
+                )
         return found
 
     def suggestion(
-        self, server: str, tool: str, reason: str, counts: dict[str, Any], lines: str
+        self, server: str, tools: list[str], reason: str, counts: dict[str, Any], lines: str
     ) -> dict[str, Any]:
         source = self.gateway.config.server_sources.get(server, self.gateway.config.path)
         indented = "\n".join("    " + line for line in lines.splitlines())
         return {
             "server": server,
-            "tool": tool,
+            "tools": tools,
             "reason": reason,
             "counts": counts,
             "file": str(source),
