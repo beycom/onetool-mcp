@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import connected, execute, gone, stdio
+from test_gateway import connected, eventually, execute, gone, stdio
 
 
 def monty_workers(gateway_pid: int) -> list[int]:
@@ -88,13 +88,13 @@ async def test_concurrent_executions_queue_and_share_names(tmp_path: Path) -> No
 
 
 async def test_idle_expiry_and_host_call_cap(tmp_path: Path) -> None:
-    session = {"idle_timeout_seconds": 0.5, "max_host_calls": 3}
+    session = {"idle_timeout_seconds": 0.2, "max_host_calls": 3}
     data = {"servers": {"alpha": stdio()}, "session": session}
     async with connected(tmp_path, data) as (client, _, _):
         await execute(client, "v = 1")
-        await asyncio.sleep(0.8)
+        await asyncio.sleep(0.3)  # Idle expiry is the contract: wait just past it.
         idle = await execute(client, "return 5")
-        assert "idle for more than 0.5 seconds" in str(idle.content)
+        assert "idle for more than 0.2 seconds" in str(idle.content)
         capped = await execute(
             client, "for i in range(5):\n    await alpha.add(a=i, b=1)", raise_on_error=False
         )
@@ -121,15 +121,21 @@ async def test_pool_is_reused_replaced_and_cleaned_up(tmp_path: Path) -> None:
             assert (await execute(client, f'return {{"v": {value}}}')).data == {"v": value}
         assert monty_workers(pid) == before, "a warm execute must not start a new worker"
         os.kill(before[0], 9)
-        await asyncio.sleep(0.3)
+        # The pool reaps the killed worker when it next serves an execution.
         assert (await execute(client, 'return {"v": 6}')).data == {"v": 6}
         assert gone(before[0])
         await client.call_tool("onetool_reload", {})
-        await asyncio.sleep(0.3)
-        assert len(monty_workers(pid)) == 1
+
+        async def one_worker() -> bool:
+            return len(monty_workers(pid)) == 1
+
+        await eventually(one_worker)
         workers = monty_workers(pid)
-    await asyncio.sleep(0.5)
-    assert all(gone(worker) for worker in workers)
+
+    async def all_gone() -> bool:
+        return all(gone(worker) for worker in workers)
+
+    await eventually(all_gone)
     assert gone(pid)
 
 

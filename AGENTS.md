@@ -66,4 +66,5 @@ just lint     # linters
 - Never use `example.com` in tests or examples. Use the fixture servers or omit URLs.
 - Develop, test, evaluate and run POCs against the Python package (`uv run onetool`). The self-contained executable is for a release and its final testing only: `just package`, then `just test-package`.
 - Tests run on macOS until release testing. Run only the tests a change needs, not the whole suite after every edit. Do not add or trigger CI.
-- Test through a real MCP client against the fixture servers. Test what OneTool owns, not FastMCP's behavior.
+- Ask before release-only proofs: the executable, the installed wheel, both protocol eras, another platform or the skill evaluation. A small change never needs them. The budget and harness choice are in `dev-guides/practices/testing.md`.
+- Test through a real MCP client against the fixture servers when the contract crosses MCP; rules decided without MCP stay in plain tests. Test what OneTool owns, not FastMCP's behavior.

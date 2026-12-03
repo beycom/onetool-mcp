@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from onetool import __version__
-from onetool.config import ConfigError, load_config
+from onetool.config import ConfigError, load_for_serve
 
 # Used when no path is given: the project's own OneTool folder in the working directory.
 DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
@@ -88,11 +88,8 @@ def main() -> int:
             )
             return 2
         args.config = DEFAULT_CONFIG
-    beside = args.config.parent / "secrets.yaml"
-    if args.secrets is None and beside.is_file():
-        args.secrets = beside
     try:
-        config = load_config(args.config, secrets_path=args.secrets, defer_errors=True)
+        config = load_for_serve(args.config, args.secrets)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         return 2

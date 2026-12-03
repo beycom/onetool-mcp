@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from mcp import types as mt
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, local, stdio
 
 from onetool.preflight import references
 
@@ -39,7 +39,7 @@ async def test_static_third_call_stops_before_first_business_call(
 
 async def test_check_is_cached_nonexecuting_and_computed_calls_run(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
 
         async def check(code: str):
             result = await client.session.send_request(
@@ -65,16 +65,16 @@ async def test_check_is_cached_nonexecuting_and_computed_calls_run(tmp_path: Pat
         assert advisory["valid"] and advisory["warnings"]
         assert events.read_text() == before  # no refresh, worker or business call from check
         assert (await execute(client, computed)).data == {"value": 5}
-        local = 'alpha={"x":1}\nreturn alpha.get("x")'
-        assert (await check(local))["warnings"]
-        assert (await execute(client, local)).content[0].text == "1"
+        shadowed = 'alpha={"x":1}\nreturn alpha.get("x")'
+        assert (await check(shadowed))["warnings"]
+        assert (await execute(client, shadowed)).content[0].text == "1"
         syntax = await check("x =")
         assert not syntax["valid"] and syntax["errors"][0]["line"] == 1
 
 
 async def test_native_syntax_failure_has_no_upstream_activity(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
         result = await client.session.send_request(
             mt.CallToolRequest(
                 params=mt.CallToolRequestParams(
@@ -96,7 +96,7 @@ def test_static_walk_leaves_computed_and_shadowed_names_unresolved() -> None:
 
 
 async def test_valid_python_is_never_reported_as_an_unknown_tool(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         # Monty itself lacks with_traceback; the point is that preflight lets it run.
         caught = await execute(
             client,

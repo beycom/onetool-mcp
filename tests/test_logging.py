@@ -68,7 +68,7 @@ async def test_json_format_and_no_file(tmp_path: Path) -> None:
     assert not (tmp_path / "off" / "runtime").exists()
 
 
-async def test_reload_and_environment_change_the_level(tmp_path: Path) -> None:
+async def test_reload_changes_the_level(tmp_path: Path) -> None:
     data = {"servers": {"alpha": stdio()}}
     log = default_log(tmp_path)
     async with connected(tmp_path, data) as (client, config, _):
@@ -86,10 +86,13 @@ async def test_reload_and_environment_change_the_level(tmp_path: Path) -> None:
         config.write_text(yaml.safe_dump({"version": 4, **data, "logging": {"format": "json"}}))
         refused = await client.call_tool("onetool_reload", {}, raise_on_error=False)
         assert refused.is_error and "logging.format" in str(refused.content)
+
+
+async def test_environment_sets_the_level(tmp_path: Path) -> None:
     env = {**os.environ, "ONETOOL_LOG_LEVEL": "debug"}
-    async with connected(tmp_path / "env", {"servers": {}}, env=env) as (client, _, _):
+    async with connected(tmp_path, {"servers": {}}, env=env) as (client, _, _):
         await client.call_tool("help", {})
-    assert " | DEBUG " in default_log(tmp_path / "env").read_text()
+    assert " | DEBUG " in default_log(tmp_path).read_text()
 
 
 async def test_no_secret_reaches_the_log_at_debug(tmp_path: Path) -> None:

@@ -86,14 +86,14 @@ def test_yaml_examples_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 assert anchor in anchors, (path, target)
 
 
-@pytest.mark.parametrize("name", ["fixtures.yaml", "composed.yaml"])
-async def test_documented_fixture_config_runs(name: str, tmp_path: Path) -> None:
+async def test_documented_fixture_config_runs(tmp_path: Path) -> None:
+    """composed.yaml includes fixtures.yaml, so serving it serves both documented files."""
     # Run copies, so the usage counts the gateway keeps beside its config stay out of the
     # checkout. Only the fixtures' working folder is pinned to the checkout.
     for example in ("fixtures.yaml", "composed.yaml"):
         text = (ROOT / "examples" / example).read_text()
         (tmp_path / example).write_text(text.replace("cwd: ..", f"cwd: {ROOT}"))
-    config = tmp_path / name
+    config = tmp_path / "composed.yaml"
     env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
     transport = StdioTransport(
         sys.executable, ["-m", "onetool", "serve", "--config", str(config)], env=env

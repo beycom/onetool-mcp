@@ -199,7 +199,7 @@ servers:
         code: false
 ```
 
-`proxy` never widens what is allowed: a pattern that names a tool `allow_tools` hides is ignored, with a status warning, as is a pattern that matches nothing. When the client lists tools, every proxy-mode server is read at once, each for at most 10 seconds; a server that does not answer in time is left out with a status warning. A direct call keeps masking, payload-free logs, the server's timeout and the never-replay rule. When a compact or name-only tool fails on its arguments, the error carries its full argument schema. Listed tools carry `anthropic/alwaysLoad` when `client_hints` is on. Status shows each server's `mode` and which tools it lists, with the setting that listed each.
+`proxy` never widens what is allowed: a pattern that names a tool `allow_tools` hides is ignored, with a status warning, as is a pattern that matches nothing. When the client lists tools, every proxy-mode server is read at once, each for at most 10 seconds or its own `timeout_seconds` if that is shorter; a server that does not answer in time is left out with a status warning. A direct call keeps masking, payload-free logs, the server's timeout and the never-replay rule. When a compact or name-only tool fails on its arguments, the error carries its full argument schema. Listed tools carry `anthropic/alwaysLoad` when `client_hints` is on. Status shows each server's `mode` and which tools it lists, with the setting that listed each.
 
 When a reload, restart, enable, disable or refresh changes what is listed, the response has `client_reconnect_required: true` and OneTool sends a tool-list-changed notice. Clients differ in whether they re-read the list, so reconnect.
 

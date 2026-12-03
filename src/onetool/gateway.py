@@ -16,8 +16,8 @@ import platform
 import re
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -1528,7 +1528,13 @@ class Gateway:
         return await self.operations.servers(action, name)
 
 
-def serve(config: LoadedConfig) -> None:
+@contextmanager
+def built(config: LoadedConfig) -> Iterator[Gateway]:
+    """The gateway as `onetool serve` builds it, with its log sinks, ready for a transport."""
     with logging_context(config) as (logger, redact):
-        gateway = Gateway(config, logger, redact)
+        yield Gateway(config, logger, redact)
+
+
+def serve(config: LoadedConfig) -> None:
+    with built(config) as gateway:
         gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")

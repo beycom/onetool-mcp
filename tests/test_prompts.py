@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import connected, stdio
+from test_gateway import local, stdio
 
 from onetool.config import ConfigError, load_config
 
@@ -13,7 +13,7 @@ PROMPTS = Path(__file__).parents[1] / "examples" / "prompts.yaml"
 
 
 async def listing(directory: Path, data: dict) -> tuple[str, dict[str, str | None]]:
-    async with connected(directory, data) as (client, _, _):
+    async with local(directory, data) as (client, _, _):
         tools = {tool.name: tool.description for tool in await client.list_tools()}
         return client.instructions or "", tools
 
@@ -36,7 +36,7 @@ async def test_overrides_reach_the_client_and_reload_reports_them(tmp_path: Path
         "descriptions": {"execute": "Run code as {example}.", "onetool_status": "State."},
         "servers": {"alpha": stdio(description="Fixture arithmetic")},
     }
-    async with connected(tmp_path, data) as (client, config, _):
+    async with local(tmp_path, data) as (client, config, _):
         assert client.instructions.startswith("Mine: call await alpha.<tool>(arg=value).")
         assert "- alpha: Fixture arithmetic" in client.instructions
         tools = {tool.name: tool.description for tool in await client.list_tools()}

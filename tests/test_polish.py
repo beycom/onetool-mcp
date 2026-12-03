@@ -4,13 +4,13 @@ Items covered elsewhere: 6 and 7 in test_guidance/test_preflight/test_sandbox, 8
 test_setup, 10 in test_cli, 12 in test_usage, 17 in test_config.
 """
 
-import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, eventually, execute, stdio
 from test_names import vendor
 from test_setup import onetool
 
@@ -32,8 +32,15 @@ def write(path: Path, data: dict) -> Path:
 )
 def test_config_errors_say_what_to_write(tmp_path: Path, server: dict, hint: str) -> None:
     config = write(tmp_path / "c.yaml", {"servers": {"a": server}})
+    with pytest.raises(ConfigError, match=re.escape(hint)):
+        load_config(config)
+
+
+def test_check_config_prints_the_hint(tmp_path: Path) -> None:
+    config = write(tmp_path / "c.yaml", {"servers": {"a": {"command": "x"}}})
     result = onetool("check-config", "--config", str(config), cwd=tmp_path)
-    assert result.returncode == 2 and hint in result.stderr, result.stderr
+    assert result.returncode == 2
+    assert "write transport: stdio or transport: http" in result.stderr
 
 
 def test_code_false_needs_a_listing(tmp_path: Path) -> None:
@@ -96,10 +103,12 @@ async def test_a_new_prefix_breaking_tool_is_logged(tmp_path: Path) -> None:
     async with connected(tmp_path, data) as (client, _, _):
         assert (await execute(client, "return await acme.search()")).data["tool"] == "acme_search"
         await execute(client, "return await acme.add_unprefixed()")
-        await asyncio.sleep(0.3)
-        assert (await execute(client, "return await acme.acme_search()")).data["tool"] == (
-            "acme_search"
-        )
+
+        async def renamed() -> bool:
+            result = await execute(client, "return await acme.acme_search()", raise_on_error=False)
+            return not result.is_error and result.data["tool"] == "acme_search"
+
+        await eventually(renamed)
     log = tmp_path / "runtime" / "logs" / "onetool.log"
     changes = [json.loads(line) for line in log.read_text().splitlines() if "names_changed" in line]
     assert changes and changes[0]["severity"] == "WARNING"

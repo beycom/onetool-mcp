@@ -12,10 +12,25 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Names through which a test opens a gateway or MCP client. An async test that uses none of
+# them is a plain test: it belongs in the quick tier, written as a sync test.
+GATEWAY_HELPERS = ("connected(", "local(", "Client(", "StdioTransport(", "run(", "listing(")
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    misfiled = []
     for item in items:
         if isinstance(item, pytest.Function) and inspect.iscoroutinefunction(item.function):
             item.add_marker(pytest.mark.mcp)
+            source = inspect.getsource(item.function)
+            if not any(helper in source for helper in GATEWAY_HELPERS):
+                misfiled.append(item.nodeid)
+    if misfiled:
+        raise pytest.UsageError(
+            "async tests that open no gateway are marked mcp and skipped by the quick tier; "
+            "make them sync (asyncio.run) or add their helper to GATEWAY_HELPERS: "
+            + ", ".join(misfiled)
+        )
 
 
 def runtime_folders() -> set[Path]:

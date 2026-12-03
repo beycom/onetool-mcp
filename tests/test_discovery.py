@@ -1,0 +1,114 @@
+"""Help and discovery over the kept tool lists, through a real client."""
+
+import json
+from pathlib import Path
+
+from mcp import types as mt
+from test_gateway import connected, execute, stdio
+
+
+async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path: Path) -> None:
+    data = {
+        "instructions": "Owner gateway guidance",
+        "servers": {
+            "alpha": {
+                **stdio(),
+                "description": "Arithmetic",
+                "instructions": "Owner alpha guidance",
+                "tools": {
+                    "add": {
+                        "description": "Curated addition",
+                        "tags": ["approved"],
+                        "arguments": {"b": {"hide": True, "default": 7}, "a": {"examples": [2]}},
+                    },
+                    "counter": {"enabled": False},
+                    "missing": {"description": "Unused"},
+                },
+                "include_tags": ["approved"],
+            },
+            "beta": stdio(),
+        },
+    }
+    async with connected(tmp_path, data) as (client, _, _):
+        assert "Owner gateway guidance" in client.instructions and "## alpha" in client.instructions
+        assert "## beta" not in client.instructions
+        assert "- alpha: Arithmetic\n- beta" in client.instructions
+        schema = await client.call_tool("search", {"query": "addition", "detail": "full"})
+        assert "Curated addition" in str(schema.content)
+        assert (await execute(client, "return await alpha.add(a=2)")).data == {"value": 9}
+        override = await execute(client, "return await alpha.add(a=2,b=100)", raise_on_error=False)
+        assert override.is_error
+        disabled = await execute(client, "return await alpha.counter()", raise_on_error=False)
+        assert disabled.is_error
+        state = (await client.call_tool("onetool_status", {})).data["servers"]["alpha"]
+        assert "instructions" not in state, "overviews leave server instructions out"
+        alpha = await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+        assert alpha.data["instructions"] == "Fixture native usage instructions"
+        assert state["warnings"] == ["Unknown curation target: missing"]
+        assert (await execute(client, 'return await beta.echo(value="007")')).content[
+            0
+        ].text == "007"
+
+
+async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
+    disabled_events = tmp_path / "disabled.jsonl"
+    lazy_events = tmp_path / "lazy.jsonl"
+    async with connected(
+        tmp_path,
+        {
+            "servers": {
+                "alpha": stdio(lazy_events),
+                "down": {"transport": "stdio", "command": "/missing/owned-command"},
+                "disabled": stdio(disabled_events, enabled=False),
+            }
+        },
+    ) as (client, _, _):
+        first = await client.session.send_request(
+            mt.CallToolRequest(params=mt.CallToolRequestParams(name="help", arguments={})),
+            mt.CallToolResult,
+        )
+        assert not first.is_error and not lazy_events.exists() and not disabled_events.exists()
+        await client.call_tool("search", {"query": "add"})
+        overview = (await client.call_tool("help", {})).data
+        assert overview["servers"]["down"]["state"] == "error"
+        detail = (await client.call_tool("help", {"query": "alpha", "detail": "signatures"})).data
+        assert any(line.startswith("await alpha.add(a, b) ->") for line in detail["tools"])
+        grouped = (await client.call_tool("help", {"query": "arithmetci"})).data
+        assert "Nothing matches" in grouped["message"]
+        grouped = (await client.call_tool("help", {"query": "add"})).data
+        assert any(tool["name"] == "alpha_add" for tool in grouped["tools"])
+        await execute(client, "return await alpha.change_catalog(enabled=True)")
+        await client.call_tool("onetool_servers", {"action": "refresh", "name": "alpha"})
+        fresh = (await client.call_tool("help", {"query": "alpha_dynamic", "detail": "full"})).data
+        assert fresh["name"] == "alpha_dynamic"
+        assert not disabled_events.exists()
+
+
+async def test_help_and_namespaces_share_dot_callability(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with connected(tmp_path, {"servers": {"alpha": stdio(events), "len": stdio()}}) as (
+        client,
+        _,
+        _,
+    ):
+        await client.call_tool("search", {"query": "hidden"})
+        for name in ["alpha__hidden", "len_add"]:
+            help_result = (await client.call_tool("help", {"query": name, "detail": "full"})).data
+            assert help_result["call"].startswith("await call_tool(")
+        failed = await execute(
+            client, 'return await alpha._hidden(value="not-dispatched")', raise_on_error=False
+        )
+        assert failed.is_error
+        assert '"event": "underscore"' not in events.read_text()
+        native = await execute(client, 'return await call_tool("alpha__hidden", {"value":"works"})')
+        assert native.data == {"value": "works"}
+        assert (
+            sum(
+                json.loads(line)["event"] == "underscore"
+                for line in events.read_text().splitlines()
+            )
+            == 1
+        )
+        assert (await execute(client, 'return await call_tool("len_add", {"a":1,"b":2})')).data == {
+            "value": 3
+        }

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 from fastmcp.exceptions import ToolError
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, local, stdio
 
 from onetool.sandbox import prepare, safe_value
 
@@ -102,20 +102,20 @@ async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> 
         )
 
 
-@pytest.mark.parametrize("format", ["json", "json-indent", "yaml", "yaml-block", "text"])
-async def test_formats_preserve_native_value(tmp_path: Path, format: str) -> None:
-    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
-        result = await execute(
-            client, f'set_format("{format}")\nreturn {{"name":"café","items":[1,2]}}'
-        )
-        assert result.data == {"name": "café", "items": [1, 2]}
-        if format != "text":
-            decoder = yaml.safe_load if format.startswith("yaml") else json.loads
-            assert decoder(result.content[0].text) == result.data
+async def test_formats_preserve_native_value(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
+        for format in ["json", "json-indent", "yaml", "yaml-block", "text"]:
+            result = await execute(
+                client, f'set_format("{format}")\nreturn {{"name":"café","items":[1,2]}}'
+            )
+            assert result.data == {"name": "café", "items": [1, 2]}, format
+            if format != "text":
+                decoder = yaml.safe_load if format.startswith("yaml") else json.loads
+                assert decoder(result.content[0].text) == result.data, format
 
 
 async def test_batch_partial_order_budget_and_shape(tmp_path: Path) -> None:
-    async with connected(
+    async with local(
         tmp_path, {"servers": {"alpha": stdio()}, "execution": {"max_tool_calls": 60}}
     ) as (client, _, _):
         result = await execute(
@@ -139,7 +139,7 @@ async def test_batch_partial_order_budget_and_shape(tmp_path: Path) -> None:
         assert invalid.is_error
         next_counter = await execute(client, "return await alpha.counter()")
         assert next_counter.data["count"] == 61
-    async with connected(
+    async with local(
         tmp_path / "limited", {"servers": {"alpha": stdio()}, "execution": {"max_tool_calls": 2}}
     ) as (client, _, _):
         result = await execute(
@@ -155,7 +155,7 @@ async def test_batch_partial_order_budget_and_shape(tmp_path: Path) -> None:
 
 
 async def test_shadowing_helpers_and_source_locations(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"len": stdio(), "alpha": stdio()}}) as (
+    async with local(tmp_path, {"servers": {"len": stdio(), "alpha": stdio()}}) as (
         client,
         _,
         _,
@@ -187,7 +187,7 @@ async def test_shadowing_helpers_and_source_locations(tmp_path: Path) -> None:
 
 
 async def test_print_cap_and_stored_native_value(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {}, "execution": {"max_output_bytes": 1024}}) as (
+    async with local(tmp_path, {"servers": {}, "execution": {"max_output_bytes": 1024}}) as (
         client,
         _,
         _,
@@ -210,7 +210,7 @@ async def test_print_cap_and_stored_native_value(tmp_path: Path) -> None:
 
 async def test_batch_deadline_keeps_order_and_unknowns(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(
+    async with local(
         tmp_path, {"servers": {"alpha": stdio(events)}, "execution": {"timeout_seconds": 3}}
     ) as (client, _, _):
         # Warm the catalog before the deadline proof; three seconds survives a loaded machine.
@@ -230,7 +230,7 @@ async def test_batch_deadline_keeps_order_and_unknowns(tmp_path: Path) -> None:
 
 async def test_batch_concurrency_bounds(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
         for concurrency in [1, 4, 16]:
             before = len(events.read_text().splitlines()) if events.exists() else 0
             result = await execute(
@@ -249,7 +249,7 @@ async def test_batch_concurrency_bounds(tmp_path: Path) -> None:
 
 async def test_dot_client_cancellation_and_next_request(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
         task = asyncio.create_task(execute(client, "return await alpha.delay(seconds=30)"))
         for _ in range(100):
             if events.exists() and "delay-start" in events.read_text():
@@ -263,7 +263,7 @@ async def test_dot_client_cancellation_and_next_request(tmp_path: Path) -> None:
 
 
 async def test_freeform_schema_delegates_arguments(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         result = await execute(
             client, 'return await alpha.freeform(extra=1, nested={"key":"value"})'
         )
@@ -274,7 +274,7 @@ async def test_empty_batch_is_lazy_and_errors_do_not_dispatch_suggestions(tmp_pa
     from mcp import types as mt
 
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
         result = await client.session.send_request(
             mt.CallToolRequest(
                 params=mt.CallToolRequestParams(
@@ -315,26 +315,27 @@ async def test_batch_secret_error_and_transport_unknown(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "code",
-    [
-        "return await alpha.add(a=1,b=2)",
-        'return await call_tool("alpha_add", {"a":1,"b":2})',
-        'return await call_tools([("alpha_add",{"a":1,"b":2})])',
-    ],
-)
-async def test_all_dispatch_paths_check_catalog_collisions(tmp_path: Path, code: str) -> None:
+async def test_all_dispatch_paths_check_catalog_collisions(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(
-        tmp_path, {"servers": {"alpha": stdio(events), "alpha_beta": stdio()}}
-    ) as (client, _, _):
-        result = await execute(client, code, raise_on_error=False)
-        assert "collision" in str(result.content).lower()
+    async with local(tmp_path, {"servers": {"alpha": stdio(events), "alpha_beta": stdio()}}) as (
+        client,
+        _,
+        _,
+    ):
+        for code in [
+            "return await alpha.add(a=1,b=2)",
+            'return await call_tool("alpha_add", {"a":1,"b":2})',
+            'return await call_tools([("alpha_add",{"a":1,"b":2})])',
+        ]:
+            result = await execute(client, code, raise_on_error=False)
+            text = str(result.content)
+            assert "collision" in text.lower(), code
+            assert "alpha/beta_add" in text and "alpha_beta/add" in text, code
         assert '"event": "add"' not in events.read_text()
 
 
 async def test_formatted_expansion_uses_native_result_file(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {}, "execution": {"max_output_bytes": 1024}}) as (
+    async with local(tmp_path, {"servers": {}, "execution": {"max_output_bytes": 1024}}) as (
         client,
         _,
         _,
@@ -348,7 +349,7 @@ async def test_formatted_expansion_uses_native_result_file(tmp_path: Path) -> No
 
 
 async def test_final_unsupported_values_render_without_tags(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
         result = await execute(
             client,
             'set_format("yaml-block")\nreturn {"set":{1,2},"nan":float("nan"),"inf":float("inf")}',
@@ -360,7 +361,7 @@ async def test_final_unsupported_values_render_without_tags(tmp_path: Path) -> N
 
 
 async def test_dot_cpu_deadline_stops_and_recovers(tmp_path: Path) -> None:
-    async with connected(
+    async with local(
         tmp_path, {"servers": {"alpha": stdio()}, "execution": {"timeout_seconds": 0.4}}
     ) as (client, _, _):
         await client.call_tool("search", {"query": "add"})
@@ -375,7 +376,7 @@ async def test_cancellation_joins_pending_catalog_callback(tmp_path: Path) -> No
     events = tmp_path / "pending-catalog.jsonl"
     alpha = stdio(events)
     alpha["args"] += ["--catalog-delay", "0.4"]
-    async with connected(tmp_path, {"servers": {"alpha": alpha}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": alpha}}) as (client, _, _):
         task = asyncio.create_task(
             execute(client, 'return await call_tool("alpha_append_once", {})')
         )
@@ -395,7 +396,7 @@ async def test_cancellation_joins_pending_catalog_callback(tmp_path: Path) -> No
 
 async def test_batch_bound_across_servers(tmp_path: Path) -> None:
     paths = {name: tmp_path / f"{name}.jsonl" for name in ("alpha", "beta")}
-    async with connected(
+    async with local(
         tmp_path, {"servers": {name: stdio(path) for name, path in paths.items()}}
     ) as (client, _, _):
         result = await execute(

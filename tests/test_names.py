@@ -1,12 +1,10 @@
 """Clean names, rename rules, wildcard allow lists, kept tool lists and the ot namespace."""
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
 
-import pytest
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, eventually, execute, local, stdio
 
 from onetool.names import clean, rename, shared_prefix
 
@@ -43,7 +41,7 @@ def test_clean_rules() -> None:
 async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     servers = {"acme": vendor(events), "raw": vendor(naming="as_is")}
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
         found = (
             await client.call_tool("search", {"query": "page", "detail": "names", "limit": 20})
         ).data
@@ -67,7 +65,7 @@ async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Pa
 async def test_rename_rules_and_old_names_are_refused(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     server = vendor(events, rename={"get_page_*": "page_*", "search": "find"})
-    async with connected(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
         assert (await execute(client, "return await acme.find()")).data["tool"] == "acme_search"
         names = (await client.call_tool("help", {"query": "acme", "detail": "names"})).data
         assert {"acme_page_children", "acme_find", "acme_get_page"} <= set(names["tools"])
@@ -87,7 +85,7 @@ async def test_rename_rules_and_old_names_are_refused(tmp_path: Path) -> None:
 
 async def test_names_that_collide_fail_with_both_originals(tmp_path: Path) -> None:
     server = vendor(rename={"search": "get_page"})
-    async with connected(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
         result = await execute(client, "return await acme.get_page()", raise_on_error=False)
         text = str(result.content) + str(
             (await client.call_tool("onetool_status", {})).data["servers"]["acme"]
@@ -100,8 +98,13 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
     events = tmp_path / "events.jsonl"
     server = vendor(events, allow_tools=["get_*", "acme_announce", "nothing_*"])
     log = tmp_path / "gateway.log"
-    data = {"servers": {"acme": server}, "logging": {"file": str(log), "format": "json"}}
-    async with connected(tmp_path, data) as (client, _, _):
+    servers = {"acme": server, "alpha": stdio(allow_tools=["add"])}
+    data = {"servers": servers, "logging": {"file": str(log), "format": "json"}}
+    async with local(tmp_path, data) as (client, _, _):
+        # allow_tools hides tools only: a server's resources and prompts stay visible.
+        await execute(client, "return await alpha.add(a=1, b=2)")
+        assert [str(r.uri) for r in await client.list_resources()] == ["fixture://alpha/value"]
+        assert [p.name for p in await client.list_prompts()] == ["alpha_greeting"]
         names = await execute(client, 'return await ot.tools("acme.*", "names")')
         assert json.loads(names.content[0].text) == [
             "acme_announce",
@@ -118,10 +121,12 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
         assert "call:acme_delete_page" not in calls(events)
         # A tool the server adds later that matches a pattern is exposed after its notice.
         await execute(client, "return await acme.announce()")
-        await asyncio.sleep(0.3)
-        assert (await execute(client, "return await acme.get_extra()")).data["tool"] == (
-            "acme_get_extra"
-        )
+
+        async def exposed() -> bool:
+            extra = await execute(client, "return await acme.get_extra()", raise_on_error=False)
+            return not extra.is_error and extra.data["tool"] == "acme_get_extra"
+
+        await eventually(exposed)
         status = (await client.call_tool("onetool_status", {})).data
         assert "acme: allow_tools matches nothing: nothing_*" in status["warnings"]
     changes = [json.loads(line) for line in log.read_text().splitlines() if "tools_changed" in line]
@@ -130,14 +135,17 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
 
 async def test_search_reads_each_server_once_until_told(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"acme": vendor(events)}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"acme": vendor(events)}}) as (client, _, _):
         await client.call_tool("search", {"query": "page"})
         await client.call_tool("search", {"query": "items"})
         assert calls(events).count("list-tools") == 1
         await execute(client, "return await acme.announce()")
-        await asyncio.sleep(0.3)
-        hits = (await client.call_tool("search", {"query": "extra", "detail": "names"})).data
-        assert hits["tools"] == ["acme_get_extra"]
+
+        async def found() -> bool:
+            hits = await client.call_tool("search", {"query": "extra", "detail": "names"})
+            return hits.data.get("tools") == ["acme_get_extra"]
+
+        await eventually(found)
         assert calls(events).count("list-tools") == 2
         for action in [{"action": "refresh"}, {"action": "enable", "name": "acme"}]:
             await client.call_tool("onetool_servers", action)
@@ -149,7 +157,7 @@ async def test_marks_search_filter_and_server_lines(tmp_path: Path) -> None:
         "acme": vendor(description="Pages, read and delete"),
         "off": stdio(enabled=False, description="Never listed"),
     }
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
         assert "- acme: Pages, read and delete" in client.instructions
         assert "Never listed" not in client.instructions
         assert "await acme.<tool>(arg=value)" in client.instructions
@@ -173,7 +181,7 @@ async def test_marks_search_filter_and_server_lines(tmp_path: Path) -> None:
 
 
 async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"acme": vendor()}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"acme": vendor()}}) as (client, _, _):
         searched = (await client.call_tool("search", {"query": "page children"})).data
         python = await execute(client, 'return await ot.search("page children")')
         assert python.data == searched
@@ -189,24 +197,25 @@ async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
         assert missing.is_error and "ot.tools()" in str(missing.content)
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-async def test_a_tool_on_an_unavailable_server_names_the_state(
-    tmp_path: Path, enabled: bool
-) -> None:
-    down = (
-        {"transport": "stdio", "command": "/missing/owned-command"}
-        if enabled
-        else stdio(enabled=False)
-    )
-    async with connected(tmp_path, {"servers": {"alpha": stdio(), "down": down}}) as (client, _, _):
-        result = await execute(client, "return await down.add(a=1, b=2)", raise_on_error=False)
-        text = str(result.content)
-        assert result.is_error and "Server down is" in text, text
-        assert 'onetool_servers(action="enable", name="down")' in text
+async def test_a_tool_on_an_unavailable_server_names_the_state(tmp_path: Path) -> None:
+    # Stays on stdio: in process, shutting down a server whose command never started raises
+    # FileNotFoundError out of Backend.close (reported in the Batch 6 review).
+    servers = {
+        "alpha": stdio(),
+        "down": {"transport": "stdio", "command": "/missing/owned-command"},
+        "off": stdio(enabled=False),
+    }
+    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+        for server in ["down", "off"]:
+            code = f"return await {server}.add(a=1, b=2)"
+            result = await execute(client, code, raise_on_error=False)
+            text = str(result.content)
+            assert result.is_error and f"Server {server} is" in text, text
+            assert f'onetool_servers(action="enable", name="{server}")' in text
 
 
 async def test_positional_arguments_follow_the_call_line(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         assert (await execute(client, "return await alpha.add(1, 2)")).data == {"value": 3}
         assert (await execute(client, "return await alpha.add(1, b=5)")).data == {"value": 6}
         for code in ["return await alpha.add(1, 2, 3)", "return await alpha.add(1, a=2)"]:
@@ -215,7 +224,7 @@ async def test_positional_arguments_follow_the_call_line(tmp_path: Path) -> None
 
 
 async def test_batch_entries_accept_name(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         result = await execute(
             client,
             'return await call_tools([{"name": "alpha_add", "arguments": {"a": 1, "b": 2}}])',

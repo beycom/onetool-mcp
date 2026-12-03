@@ -22,7 +22,9 @@ from onetool.names import curation, matches
 if TYPE_CHECKING:
     from onetool.gateway import Backend, Gateway
 
-LIST_TIMEOUT = 10  # Seconds one proxy-mode server may take to list when the client lists.
+# Seconds one proxy-mode server may take to list when the client lists, at most; a server
+# with a shorter timeout_seconds is waited on no longer than that.
+LIST_TIMEOUT = 10
 
 
 class Listed(Provider):
@@ -108,14 +110,19 @@ class Listed(Provider):
         return (item.listing if item is not None else None) or backend.config.listing
 
     async def bounded(self, backend: Backend) -> None:
+        limit = min(LIST_TIMEOUT, backend.config.timeout_seconds)
         try:
-            async with asyncio.timeout(LIST_TIMEOUT):
+            async with asyncio.timeout(limit):
                 await backend.catalog()
             self.warnings.pop(backend.name, None)
-        except TimeoutError:
-            self.warnings[backend.name] = f"left out of the tool list: no answer in {LIST_TIMEOUT}s"
         except Exception as exc:
-            self.warnings[backend.name] = f"left out of the tool list: {type(exc).__name__}"
+            # The server's own timeout can fire first, as a recorded timeout failure.
+            late = isinstance(exc, TimeoutError) or (
+                (backend.failure_info or {}).get("category") == "timeout"
+            )
+            self.warnings[backend.name] = "left out of the tool list: " + (
+                f"no answer in {limit:g}s" if late else type(exc).__name__
+            )
 
     async def _list_tools(self) -> Sequence[Tool]:
         backends = self.proxied()

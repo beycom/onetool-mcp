@@ -95,14 +95,14 @@ async def test_marks_can_be_overridden(tmp_path: Path) -> None:
 
 
 async def test_a_slow_server_is_left_out_of_the_list(tmp_path: Path) -> None:
-    slow = stdio(mode="proxy", proxy=["add"])
-    slow["args"] += ["--catalog-delay", "11"]
+    slow = stdio(mode="proxy", proxy=["add"], timeout_seconds=1)
+    slow["args"] += ["--catalog-delay", "3"]
     servers = {"slow": slow, "alpha": stdio(mode="proxy", proxy=["add"])}
     async with connected(tmp_path, {"servers": servers}) as (client, _, _):
         listed = upstream(await client.list_tools())
         assert set(listed) == {"alpha_add"}
         status = (await client.call_tool("onetool_status", {})).data
-        assert "slow: left out of the tool list: no answer in 10s" in status["warnings"]
+        assert "slow: left out of the tool list: no answer in 1s" in status["warnings"]
 
 
 async def test_changes_to_the_listed_set_ask_for_a_reconnect(tmp_path: Path) -> None:

@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from test_gateway import connected, execute, stdio
+from test_gateway import execute, local, stdio
 from test_names import vendor
 
 WRITTEN = "Find pages by plain words. Never pass a regular expression."
@@ -21,7 +21,7 @@ async def test_written_descriptions_reach_every_view(tmp_path: Path) -> None:
             }
         },
     )
-    async with connected(tmp_path, {"servers": {"acme": acme}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"acme": acme}}) as (client, _, _):
         listed = {tool.name: tool for tool in await client.list_tools()}["acme_search"]
         assert listed.description == WRITTEN
         assert listed.input_schema["properties"]["value"] == {"description": "Plain words only"}
@@ -36,7 +36,7 @@ async def test_written_descriptions_reach_every_view(tmp_path: Path) -> None:
 
 async def test_a_hit_is_small_and_the_reply_is_bounded(tmp_path: Path) -> None:
     servers = {"alpha": stdio(description="Arithmetic helpers"), "acme": vendor()}
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
         hit = (await client.call_tool("search", {"query": "configure setting"})).data["tools"][0]
         assert hit["call"] == "await alpha.configure(name=...)"
         assert hit["optional"] == "o1, o2, o3, +7 more"
@@ -60,7 +60,7 @@ async def test_search_reads_server_descriptions_and_plurals(tmp_path: Path) -> N
     alpha = stdio(
         description="Arithmetic helpers", tools={"echo": {"description": "Echo an issue."}}
     )
-    async with connected(tmp_path, {"servers": {"alpha": alpha}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": alpha}}) as (client, _, _):
         arithmetic = (
             await client.call_tool("search", {"query": "arithmetic", "detail": "names"})
         ).data
@@ -70,6 +70,6 @@ async def test_search_reads_server_descriptions_and_plurals(tmp_path: Path) -> N
 
 
 async def test_a_stored_preview_is_at_most_two_kilobytes(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
         receipt = (await execute(client, 'return "x" * 100000')).data
     assert receipt["handle"] and len(receipt["preview"].encode()) <= 2048

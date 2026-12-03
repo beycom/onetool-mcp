@@ -19,13 +19,14 @@ lint:
 typecheck:
     uv run mypy src scripts/release.py scripts/skill_reference.py
 
-# All tests, in parallel. Pass pytest arguments to pick files or tests.
+# All tests, in parallel. Pass pytest arguments to pick files or tests. Work stealing keeps
+# a few slow tests from stretching the run.
 test *args:
-    uv run pytest -n auto {{ args }}
+    uv run pytest -n auto --dist worksteal {{ args }}
 
 # Only the tests that start no gateway or MCP client: config, secrets, CLI and docs checks
 test-quick *args:
-    uv run pytest -m "not mcp" {{ args }}
+    uv run pytest -n auto --dist worksteal -m "not mcp" {{ args }}
 
 # Run the real-client tests on the 2025-11-25 handshake era as well as the default
 test-eras *args:

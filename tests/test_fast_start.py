@@ -5,8 +5,9 @@ import json
 import os
 from pathlib import Path
 
+import pytest
 import yaml
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, eventually, execute, stdio
 
 SECRET = "cache-secret-value-0123"
 
@@ -72,7 +73,7 @@ async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path:
     assert started(events) == before + 1
 
 
-async def test_a_changed_definition_or_fast_start_off_reads_the_server(tmp_path: Path) -> None:
+async def test_a_changed_definition_discards_the_cache(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     alpha = stdio(events)
     await run(tmp_path, {"servers": {"alpha": alpha}})
@@ -80,13 +81,21 @@ async def test_a_changed_definition_or_fast_start_off_reads_the_server(tmp_path:
     alpha["args"] += ["--catalog-delay", "0"]
     await run(tmp_path, {"servers": {"alpha": alpha}})
     assert started(events) == count + 1, "a changed argument discards the cache"
-    for data in (
-        {"servers": {"alpha": alpha}, "fast_start": False},
-        {"servers": {"alpha": {**alpha, "fast_start": False}}},
-    ):
-        count = started(events)
-        await run(tmp_path, data)
-        assert started(events) == count + 1
+
+
+@pytest.mark.parametrize("where", ["top level", "server"])
+async def test_fast_start_off_reads_the_server(tmp_path: Path, where: str) -> None:
+    events = tmp_path / "events.jsonl"
+    alpha = stdio(events)
+    await run(tmp_path, {"servers": {"alpha": alpha}})
+    count = started(events)
+    data = (
+        {"servers": {"alpha": alpha}, "fast_start": False}
+        if where == "top level"
+        else {"servers": {"alpha": {**alpha, "fast_start": False}}}
+    )
+    await run(tmp_path, data)
+    assert started(events) == count + 1
 
 
 async def test_a_new_version_rereads_before_the_call(tmp_path: Path) -> None:
@@ -112,8 +121,12 @@ async def test_a_change_without_a_new_version_is_caught_in_the_background(tmp_pa
     async with connected(tmp_path, data) as (client, _, _):
         await client.call_tool("search", {"query": "add"})
         await execute(client, "return await alpha.add(a=1, b=1)")
-        await asyncio.sleep(0.5)
-    assert "kind=background" in log(tmp_path) and "tool=+extra" in log(tmp_path)
+
+        async def recached() -> bool:
+            return "kind=background" in log(tmp_path)
+
+        await eventually(recached)
+    assert "tool=+extra" in log(tmp_path)
     assert "extra" in {
         item["name"] for item in json.loads(cache_file(tmp_path).read_text())["tools"]
     }

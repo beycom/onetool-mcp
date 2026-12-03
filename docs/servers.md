@@ -8,6 +8,21 @@ Copy a server's documented command/args or URL/headers into a named YAML entry. 
 
 Connections are lazy. Discovery or an authenticated tool operation can connect; status and config validation do not. An unavailable server does not disable healthy servers. When tools are missing from search, inspect `onetool_status`.
 
+## Codex
+
+Add OneTool to Codex's `~/.codex/config.toml`:
+
+```toml
+# Wait up to 5 s for every MCP server's first load before the model's first step.
+mcp_optional_startup_grace_ms = 5000
+
+[mcp_servers.ot]
+command = "onetool"
+args = ["serve", "--config", "/absolute/path/to/.onetool/onetool.yaml"]
+```
+
+Codex builds the model's first tool list after waiting only `mcp_optional_startup_grace_ms` (1,000 ms by default) for an optional server. OneTool can take longer on its first load, so its tools are then missing from the model's first step. Either raise `mcp_optional_startup_grace_ms` at the top level, as above, which applies to every MCP server Codex starts (`0` waits for each server's full `startup_timeout_sec`), or set `required = true` on the OneTool entry, which waits for OneTool only but stops Codex starting if OneTool fails. With [fast start](config.md#fast-start) this matters only for the first load, before OneTool's tool-list cache exists.
+
 ## Local fixtures
 
 [examples/fixtures.yaml](../examples/fixtures.yaml) runs the owned stdio fixture twice as alpha and beta. To try HTTP, start the same fixture from the checkout:

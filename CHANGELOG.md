@@ -26,6 +26,8 @@ Polish: config errors name the nearest key or the allowed values; a `proxy` list
 
 Fast start: tool lists and search are answered from a small per-server cache under `runtime/cache/tools/`, so a start launches no server; a server starts when first called, its version is checked, and its list is re-read and re-cached when it changed. `fast_start: false` turns it off. Several OneTool processes can share one config folder: log lines carry the process id and client, the log rotates safely across processes, and usage records name their client.
 
+When the client lists tools, a proxy-mode server is waited on for at most 10 seconds or its own `timeout_seconds`, whichever is shorter.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 

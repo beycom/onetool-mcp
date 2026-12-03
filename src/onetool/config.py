@@ -576,3 +576,12 @@ def warnings(model: GatewayConfig) -> list[str]:
                 if item.listing is not None
             ]
     return found
+
+
+def load_for_serve(path: Path, secrets_path: Path | None = None) -> LoadedConfig:
+    """Load a config the way `onetool serve` does: a secrets.yaml beside it is used when no
+    other secrets file is named, and one server's error leaves the others usable."""
+    beside = path.parent / "secrets.yaml"
+    if secrets_path is None and beside.is_file():
+        secrets_path = beside
+    return load_config(path, secrets_path=secrets_path, defer_errors=True)

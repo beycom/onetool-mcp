@@ -70,20 +70,6 @@ async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
         assert failure.is_error
 
 
-async def test_namespaced_collision_is_explicit(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio(), "alpha_beta": stdio()}}) as (
-        client,
-        _,
-        _,
-    ):
-        failure = await execute(
-            client, 'return await call_tool("alpha_add", {"a":1,"b":2})', raise_on_error=False
-        )
-        assert failure.is_error
-        text = str(failure.content)
-        assert "collision" in text.lower() and "alpha/beta_add" in text and "alpha_beta/add" in text
-
-
 async def test_large_result_and_error_are_retained_once(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     paths = []

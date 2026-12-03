@@ -29,35 +29,6 @@ async def test_client_hints_switch_off(tmp_path: Path) -> None:
     assert not any("anthropic/alwaysLoad" in (tool.meta or {}) for tool in tools)
 
 
-async def test_allow_tools_exposes_only_named_tools(tmp_path: Path) -> None:
-    events = tmp_path / "events.jsonl"
-    server = stdio(events, allow_tools=["add", "echo", "change_catalog", "not_offered"])
-    async with connected(tmp_path, {"servers": {"alpha": server}}) as (client, _, _):
-        assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}
-        detail = (await client.call_tool("help", {"query": "alpha", "detail": "names"})).data
-        assert sorted(detail["tools"]) == [
-            "alpha_add",
-            "alpha_change_catalog",
-            "alpha_echo",
-        ]
-        for code in [
-            "return await alpha.append_once()",
-            'return await call_tool("alpha_append_once", {})',
-        ]:
-            refused = await execute(client, code, raise_on_error=False)
-            assert refused.is_error and "append_once" in str(refused.content)
-        direct = await client.call_tool("alpha_append_once", {}, raise_on_error=False)
-        assert direct.is_error
-        await execute(client, "return await alpha.change_catalog(enabled=True)")
-        detail = (await client.call_tool("help", {"query": "alpha", "detail": "names"})).data
-        assert "alpha_dynamic" not in str(detail)
-        assert [str(r.uri) for r in await client.list_resources()] == ["fixture://alpha/value"]
-        assert [p.name for p in await client.list_prompts()] == ["alpha_greeting"]
-        status = (await client.call_tool("onetool_status", {})).data
-        assert "alpha: allow_tools matches nothing: not_offered" in status["warnings"]
-    assert "append" not in events.read_text().replace("list-tools", "")
-
-
 async def test_successful_calls_are_logged_at_info(tmp_path: Path) -> None:
     log = tmp_path / "gateway.log"
     data = {"servers": {"alpha": stdio()}, "logging": {"file": str(log), "format": "json"}}
