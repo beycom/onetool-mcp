@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -17,18 +16,13 @@ from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
 from onetool.diagnostics import event
+from onetool.discovery import first_sentence
 from onetool.names import curation, matches
 
 if TYPE_CHECKING:
     from onetool.gateway import Backend, Gateway
 
 LIST_TIMEOUT = 10  # Seconds one proxy-mode server may take to list when the client lists.
-
-
-def first_sentence(text: str | None) -> str:
-    line = (text or "").strip().split("\n")[0]
-    match = re.search(r"[.!?](\s|$)", line)
-    return line[: match.start() + 1] if match else line
 
 
 class Listed(Provider):
@@ -74,10 +68,22 @@ class Listed(Provider):
             update["meta"] = {**(tool.meta or {}), "anthropic/alwaysLoad": True}
         properties = tool.parameters.get("properties", {})
         if detail == "compact":
-            update["description"] = first_sentence(tool.description)
+            # Words the user wrote stay whole: the tool's description and any argument's.
+            written = item is not None and item.description is not None
+            update["description"] = (
+                tool.description if written else first_sentence(tool.description)
+            )
+            notes = {
+                name: argument.description
+                for name, argument in (item.arguments.items() if item is not None else ())
+                if argument.description
+            }
             update["parameters"] = {
                 "type": "object",
-                "properties": {name: {} for name in properties},
+                "properties": {
+                    name: {"description": notes[name]} if name in notes else {}
+                    for name in properties
+                },
                 "required": [n for n in tool.parameters.get("required", []) if n in properties],
             }
             update["output_schema"] = None

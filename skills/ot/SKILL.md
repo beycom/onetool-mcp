@@ -19,7 +19,7 @@ OneTool adds to your own tools; it does not replace them. Its Python can call th
 
 ## The fast path: one search, one execute
 
-Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line, its arguments and what it returns:
+Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line with its required arguments, a few optional ones, and what it returns. `help(name, detail="full")` or `ot.tool_info(name)` shows every argument when you need one the hit leaves out:
 
 ```json
 {"tool": "search", "arguments": {"query": "add two numbers"}}

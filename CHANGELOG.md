@@ -20,6 +20,8 @@ Prompts: a top-level `descriptions` mapping replaces the descriptions of OneTool
 
 Logging: one readable line per event, written by default to `runtime/logs/onetool.log` beside the config (`logging.format: json` for JSON, `logging.file: none` for no file). The INFO log now follows a session: the client and its protocol, servers connecting or failing, what was listed or left out, searches and reloads. `logging.level` applies on reload, `ONETOOL_LOG_LEVEL` overrides it, and a client's `logging/setLevel` is honoured.
 
+Search hits are smaller: the call line with required arguments, up to three optional names and a count, and one sentence of description; the whole reply stays near 4,000 characters. Descriptions you write for a tool or its arguments are shown whole everywhere, including the compact listing. Search also matches server descriptions and plurals. A stored result's preview is at most 2 KB.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 

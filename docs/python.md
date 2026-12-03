@@ -4,11 +4,11 @@ OneTool lists `search`, `help`, `check` and `execute`, plus its `onetool_*` cont
 
 ## Find and inspect tools
 
-One `search` call returns matching tools, at most eight by default. Every hit carries `call`, the exact line to write in `execute`, with `returns` (what Python receives), the description and the server's `read_only` or `destructive` marks. `read_only: true` keeps only read-only tools. Search reads each server's tool list once and keeps it in memory, so later searches contact no server; see [kept tool lists](#kept-tool-lists).
+One `search` call returns matching tools, at most eight by default. Every hit carries `call`, the exact line to write in `execute` with the required arguments; `optional`, up to three optional argument names and how many more; `returns`, what Python receives; the first sentence of the description; and the server's `read_only` or `destructive` marks. A description you wrote in the config is shown whole, and argument descriptions you wrote appear under `arguments`. The whole reply stays near 4,000 characters: when more hits match than fit, it keeps the best and says how many more matched and how to narrow. Search matches tool names, descriptions, argument names and the server's description, and treats a plural as its singular. `read_only: true` keeps only read-only tools. Search reads each server's tool list once and keeps it in memory, so later searches contact no server; see [kept tool lists](#kept-tool-lists).
 
 `help()` gives the server overview, with empty fields left out. An exact tool name, as `github_get_me` or `github.get_me`, shows that tool; an exact server name shows its state, instructions and kept tools. Other words return matching servers and tools. Help never calls a tool or connects a server.
 
-`search` and `help` take the same `detail` words: `names`; `signatures`, one line per tool; `default`; and `full`, which adds the argument schema, the server name and the server's own name for the tool. Every level above `names` includes the call line.
+`search` and `help` take the same `detail` words: `names`; `signatures`, one line per tool; `default`; and `full`, which shows the whole description and adds the argument schema, the server name and the server's own name for the tool. Every level above `names` includes the call line.
 
 The following MCP requests use the repository fixtures:
 
@@ -91,7 +91,7 @@ Cancellation or a lost transport after dispatch leaves that call's outcome unkno
 
 ## Large output
 
-At or below the inline cap, the selected result returns inline. Larger output becomes a UTF-8 JSON file. The response has a local path, exact bytes, SHA-256, preview and a no-repeat message. Errors retain their error status.
+At or below the inline cap, the selected result returns inline. Larger output becomes a UTF-8 JSON file. The response has a local path, exact bytes, SHA-256, a preview of at most 2 KB and a no-repeat message. Errors retain their error status.
 
 The receipt also contains an opaque process-local handle. Use `onetool_results(action="read", handle=...)` without file access, or the `results` namespace in Python. Your client's file tools can also read the path. The directory and files are owner-only. Individual results over 16 MiB are not retained. The directory keeps at most 256 MiB and evicts oldest files first; orderly shutdown removes it. A crash can leave temp files for OS cleanup.
 

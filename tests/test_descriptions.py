@@ -1,0 +1,75 @@
+"""The user's own descriptions everywhere, and smaller search hits (Batch 5b)."""
+
+import json
+from pathlib import Path
+
+from test_gateway import connected, execute, stdio
+from test_names import vendor
+
+WRITTEN = "Find pages by plain words. Never pass a regular expression."
+
+
+async def test_written_descriptions_reach_every_view(tmp_path: Path) -> None:
+    acme = vendor(
+        description="Wiki pages",
+        mode="proxy",
+        proxy=["search"],
+        tools={
+            "search": {
+                "description": WRITTEN,
+                "arguments": {"value": {"description": "Plain words only"}},
+            }
+        },
+    )
+    async with connected(tmp_path, {"servers": {"acme": acme}}) as (client, _, _):
+        listed = {tool.name: tool for tool in await client.list_tools()}["acme_search"]
+        assert listed.description == WRITTEN
+        assert listed.input_schema["properties"]["value"] == {"description": "Plain words only"}
+        hit = (await client.call_tool("search", {"query": "find pages"})).data["tools"][0]
+        assert hit["name"] == "acme_search" and hit["description"] == WRITTEN
+        assert hit["arguments"] == {"value": "Plain words only"}
+        helped = (await client.call_tool("help", {"query": "acme.search"})).data
+        assert helped["description"] == WRITTEN
+        info = await execute(client, 'return await ot.tool_info("acme.search")')
+        assert info.data["description"] == WRITTEN
+
+
+async def test_a_hit_is_small_and_the_reply_is_bounded(tmp_path: Path) -> None:
+    servers = {"alpha": stdio(description="Arithmetic helpers"), "acme": vendor()}
+    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+        hit = (await client.call_tool("search", {"query": "configure setting"})).data["tools"][0]
+        assert hit["call"] == "await alpha.configure(name=...)"
+        assert hit["optional"] == "o1, o2, o3, +7 more"
+        assert hit["description"] == "Configure a named setting."
+        line = (
+            await client.call_tool("search", {"query": "configure", "detail": "signatures"})
+        ).data["tools"][0]
+        assert line.startswith("await alpha.configure(name, o1=None, o2=None, o3=None, +7 more)")
+        assert line.endswith("# Configure a named setting.")
+        wide = (
+            await client.call_tool(
+                "search",
+                {"query": "value name a b n o1 seconds size token", "limit": 50, "detail": "full"},
+            )
+        ).data
+        assert wide["matched"] > len(wide["tools"]) >= 1 and "more matched" in wide["more"]
+        assert len(json.dumps(wide["tools"])) <= 4000 or len(wide["tools"]) == 1
+
+
+async def test_search_reads_server_descriptions_and_plurals(tmp_path: Path) -> None:
+    alpha = stdio(
+        description="Arithmetic helpers", tools={"echo": {"description": "Echo an issue."}}
+    )
+    async with connected(tmp_path, {"servers": {"alpha": alpha}}) as (client, _, _):
+        arithmetic = (
+            await client.call_tool("search", {"query": "arithmetic", "detail": "names"})
+        ).data
+        assert "alpha_add" in arithmetic["tools"]
+        issues = (await client.call_tool("search", {"query": "issues", "detail": "names"})).data
+        assert issues["tools"][0] == "alpha_echo"
+
+
+async def test_a_stored_preview_is_at_most_two_kilobytes(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+        receipt = (await execute(client, 'return "x" * 100000')).data
+    assert receipt["handle"] and len(receipt["preview"].encode()) <= 2048

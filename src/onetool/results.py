@@ -71,6 +71,10 @@ class ResultEntry:
     created: float
 
 
+# A stored result's preview: enough to see its shape, never most of the inline cap.
+PREVIEW_BYTES = 2048
+
+
 class ResultFiles:
     def __init__(
         self, logger: logging.Logger, cap: int, *, protect: Callable[[Any], Any] | None = None
@@ -186,7 +190,7 @@ class ResultFiles:
             ),
         }
         # Serialized JSON escaping and the receipt itself count toward the inline cap.
-        low, high = 0, min(len(raw), self.cap)
+        low, high = 0, min(len(raw), self.cap, PREVIEW_BYTES)
         bounded = self.receipt(receipt, "", result.is_error)
         while low <= high:
             middle = (low + high) // 2

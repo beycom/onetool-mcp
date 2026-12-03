@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import json
 import math
 import re
 import time
@@ -14,7 +15,7 @@ from fastmcp.tools import Tool
 from pydantic import Field
 
 from onetool.diagnostics import event
-from onetool.names import matches, snake
+from onetool.names import curation, matches, snake
 from onetool.sandbox import dot_callable
 
 if TYPE_CHECKING:
@@ -37,18 +38,49 @@ def compact(value: Any) -> Any:
     return value
 
 
+# Optional arguments a compact hit names before it says how many more there are.
+OPTIONAL_SHOWN = 3
+# About how many characters a whole search reply may take; the best hits that fit are kept.
+SEARCH_BUDGET = 4000
+
+
+def singular(word: str) -> str:
+    """issues -> issue, libraries -> library; enough for tool search, not a stemmer."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
 def words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", snake(text))
+    return [singular(word) for word in re.findall(r"[a-z0-9]+", snake(text))]
 
 
-def rank(tools: list[Tool], query: str) -> list[Tool]:
-    """BM25 over name, description and argument names.
+def first_sentence(text: str | None) -> str:
+    line = (text or "").strip().split("\n")[0]
+    match = re.search(r"[.!?](\s|$)", line)
+    return line[: match.start() + 1] if match else line
+
+
+def rank(tools: list[Tool], query: str, context: dict[str, str] | None = None) -> list[Tool]:
+    """BM25 over name, description, argument names and the server's own description.
 
     Stand-in: FastMCP's BM25 index is private and its Search renderer cannot carry a call
     line. Upstream gap: planning [gateway]-proxied-tools evidence.md, search.
     """
+    context = context or {}
     documents = [
-        words(" ".join([tool.name, tool.description or "", *tool.parameters.get("properties", {})]))
+        words(
+            " ".join(
+                [
+                    tool.name,
+                    tool.description or "",
+                    *tool.parameters.get("properties", {}),
+                    context.get(tool.name, ""),
+                ]
+            )
+        )
         for tool in tools
     ]
     if not documents:
@@ -190,35 +222,64 @@ class Discovery:
         arguments = "{" + ", ".join(f'"{n}": ...' for n in required) + "}"
         return f'await call_tool("{tool.name}", {arguments})'
 
+    def curated(self, tool: Tool) -> Any:
+        """The user's `tools` entry for this tool, if any."""
+        backend = self.owner(tool.name)
+        member = tool.name[len(backend.name) + 1 :]
+        return curation(backend.config.tools, member, backend.renamed.get(member, member))[1]
+
     def tool_detail(self, tool: Tool, detail: str) -> Any:
         if detail == "names":
             return tool.name
         backend = self.owner(tool.name)
+        item = self.curated(tool)
         call = self.call_line(tool)
         returns = return_shape(tool)
-        line = (tool.description or "").strip().split("\n")[0]
+        properties = tool.parameters.get("properties", {})
+        required = set(tool.parameters.get("required", []))
+        optional = [name for name in properties if name not in required]
+        shown = optional[:OPTIONAL_SHOWN]
+        more = f"+{len(optional) - len(shown)} more" if len(optional) > len(shown) else None
+        # A description the user wrote is shown whole; a server's is cut to one sentence.
+        written = item is not None and item.description is not None
+        summary = tool.description if written else first_sentence(tool.description)
         if detail == "signatures":
-            properties = tool.parameters.get("properties", {})
-            required = set(tool.parameters.get("required", []))
-            optional = [f"{n}=None" for n in properties if n not in required]
             head = call.rsplit("(", 1)[0]
-            arguments = [n for n in properties if n in required] + optional
+            arguments = [n for n in properties if n in required] + [f"{n}=None" for n in shown]
+            arguments += [more] if more else []
             flags = "".join(f" [{mark}]" for mark in marks(tool))
-            return f"{head}({', '.join(arguments)}) -> {returns}{flags}  # {line}"
-        data: dict[str, Any] = {
-            "name": tool.name,
-            "call": call,
-            "returns": returns,
-            "description": tool.description,
-            "marks": marks(tool),
-        }
+            return f"{head}({', '.join(arguments)}) -> {returns}{flags}  # {summary}"
         if detail == "full":
             member = tool.name[len(backend.name) + 1 :]
-            data["server"] = backend.name
-            data["original_name"] = backend.renamed.get(member)
-            data["parameters"] = tool.parameters
-            data["output_schema"] = tool.output_schema
-        return compact(data)
+            return compact(
+                {
+                    "name": tool.name,
+                    "call": call,
+                    "returns": returns,
+                    "description": tool.description,
+                    "marks": marks(tool),
+                    "server": backend.name,
+                    "original_name": backend.renamed.get(member),
+                    "parameters": tool.parameters,
+                    "output_schema": tool.output_schema,
+                }
+            )
+        notes = {
+            name: argument.description
+            for name, argument in (item.arguments.items() if item is not None else ())
+            if argument.description and name in properties
+        }
+        return compact(
+            {
+                "name": tool.name,
+                "call": call,
+                "optional": ", ".join([*shown, *([more] if more else [])]) or None,
+                "arguments": notes,
+                "returns": returns,
+                "description": summary,
+                "marks": marks(tool),
+            }
+        )
 
     def missing(self, name: str) -> str | None:
         """Why a tool of a configured server does not resolve: its state, or a rename."""
@@ -267,7 +328,8 @@ class Discovery:
         tools = list((await self.everything()).values())
         if read_only:
             tools = [tool for tool in tools if "read_only" in marks(tool)]
-        hits = rank(tools, query)
+        context = {tool.name: self.owner(tool.name).config.description or "" for tool in tools}
+        hits = rank(tools, query, context)
         # Hit count and time only: a query can hold private words.
         event(
             self.gateway.logger,
@@ -276,12 +338,27 @@ class Discovery:
             count=len(tools),
             duration=time.monotonic() - start,
         )
+        # The best hits that fit the budget; always at least one.
+        shown: list[Any] = []
+        size = 0
+        for tool in hits[: max(limit, 0)]:
+            entry = self.tool_detail(tool, detail)
+            cost = len(json.dumps(entry, ensure_ascii=False))
+            if shown and size + cost > SEARCH_BUDGET:
+                break
+            shown.append(entry)
+            size += cost
         data: dict[str, Any] = {
-            "tools": [self.tool_detail(tool, detail) for tool in hits[: max(limit, 0)]],
+            "tools": shown,
             "matched": len(hits),
             "of": len(tools),
             "unavailable": self.unavailable(),
         }
+        if len(shown) < min(len(hits), max(limit, 0)):
+            data["more"] = (
+                f"{len(hits) - len(shown)} more matched. Narrow with more words, "
+                'read_only=true or detail="names", or look one up with help(name).'
+            )
         if not hits:
             data["hint"] = "No match. Try other words, or help() for the servers."
         return cast(dict[str, Any], compact(data))

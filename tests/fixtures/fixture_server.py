@@ -166,6 +166,23 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         return get_http_request().headers.get("X-Fixture-Token", "absent")
 
     @server.tool
+    def configure(
+        name: str,
+        o1: str = "",
+        o2: str = "",
+        o3: str = "",
+        o4: str = "",
+        o5: str = "",
+        o6: str = "",
+        o7: str = "",
+        o8: str = "",
+        o9: str = "",
+        o10: str = "",
+    ) -> dict:
+        """Configure a named setting. This second sentence is long and only full detail shows it."""
+        return {"name": name}
+
+    @server.tool
     def authorization_digest() -> str:
         """SHA-256 of the Authorization header, so tests check it without seeing it."""
         import hashlib
