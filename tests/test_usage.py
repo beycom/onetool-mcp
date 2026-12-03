@@ -1,6 +1,7 @@
 """Usage counts, stumbles and suggestions, through a real client against the fixtures."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -85,5 +86,5 @@ def test_a_gateway_that_cannot_start_says_why(tmp_path: Path) -> None:
         timeout=30,
     )
     assert result.returncode != 0
-    assert "gateway failed: NotADirectoryError: " in result.stderr
+    assert re.search(r"gateway failed: (NotADirectory|FileExists)Error: ", result.stderr)
     assert "not-a-directory" in result.stderr

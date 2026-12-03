@@ -11,6 +11,7 @@ import builtins
 import difflib
 import json
 import keyword
+import logging
 import math
 import re
 import sys
@@ -38,6 +39,7 @@ from pydantic_monty import (
     ResourceLimits,
 )
 
+from onetool.diagnostics import event
 from onetool.operations import UnknownOutcome
 from onetool.results import ACTIONS
 from onetool.usage import call_path
@@ -376,6 +378,8 @@ class OneToolSandbox:
             # Record why first: a cancellation can arrive as the close finishes.
             if reason:
                 self.notice = reason
+            # The reason is OneTool's own fixed wording, never user text.
+            event(self.gateway.logger, "session_reset", level=logging.DEBUG, kind=reason)
             await close()
 
     async def reset(self, reason: str) -> None:
@@ -389,6 +393,7 @@ class OneToolSandbox:
             await self.close()
             if had_session:
                 self.notice = reason
+                event(self.gateway.logger, "session_reset", level=logging.DEBUG, kind=reason)
             await self.open()
 
     async def current(self) -> AsyncMontySession:

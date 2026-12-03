@@ -40,7 +40,7 @@ Show servers, state and rules; or one server's tools; or one tool in detail. Oth
 
 ### onetool_reload
 
-Reread the config file, then reset every server and the Python session. Changed execution, session, logging or client_hints settings need a process restart.
+Reread the config file, then reset every server and the Python session. logging.level applies at once; changed execution, session, client_hints, logging.file or logging.format settings need a process restart.
 
 ### onetool_results
 

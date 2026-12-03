@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -169,6 +170,14 @@ class ToolNames(Transform):
                 outcome="changed",
             )
         self.admitted = admitted
+        event(
+            self.backend.gateway.logger,
+            "names_applied",
+            level=logging.DEBUG,
+            server=self.backend.name,
+            count=len(result),
+            changed=str(sum(new != old for old, new in final.items())),
+        )
         self.original = {new: old for old, new in final.items()}
         self.backend.renamed = {new: old for new, old in self.original.items() if new != old}
         self.backend.warnings = [

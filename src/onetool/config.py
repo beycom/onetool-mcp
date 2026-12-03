@@ -159,7 +159,9 @@ class SessionConfig(StrictModel):
 
 class LoggingConfig(StrictModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
-    file: str | None = None
+    # Relative to the config's folder, as V3 laid it out; `none` writes no file.
+    file: str | None = "runtime/logs/onetool.log"
+    format: Literal["text", "json"] = "text"
 
 
 # OneTool's own tools, whose descriptions `descriptions` may replace.
@@ -453,10 +455,13 @@ def load_config(
             errors[name] = detail
             resolved[name] = server
     logging = model.logging
-    if logging.file is not None:
-        logging = logging.model_copy(
-            update={"file": _path(logging.file, composed.origin(("logging", "file")).parent)}
-        )
+    if logging.file in (None, "none"):
+        logging = logging.model_copy(update={"file": None})
+    else:
+        assert logging.file is not None
+        declared = "file" in logging.model_fields_set
+        folder = composed.origin(("logging", "file")).parent if declared else path.parent
+        logging = logging.model_copy(update={"file": _path(logging.file, folder)})
     model = model.model_copy(update={"servers": resolved, "logging": logging})
     return LoadedConfig(
         path,

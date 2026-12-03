@@ -42,7 +42,7 @@
         "tags": []
       }
     },
-    "description": "Reread the config file, then reset every server and the Python session.\n\nChanged execution, session, logging or client_hints settings need a process restart.",
+    "description": "Reread the config file, then reset every server and the Python session.\n\nlogging.level applies at once; changed execution, session, client_hints, logging.file\nor logging.format settings need a process restart.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},

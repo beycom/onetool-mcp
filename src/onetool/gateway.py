@@ -47,7 +47,14 @@ from pydantic import Field
 
 from onetool import __version__
 from onetool.config import BasicAuth, HttpServer, LoadedConfig, StdioServer
-from onetool.diagnostics import Redactor, event, failure_details, logging_context
+from onetool.diagnostics import (
+    Redactor,
+    event,
+    failure_details,
+    log_level,
+    logging_context,
+    span,
+)
 from onetool.listing import Listed
 from onetool.names import ToolNames, matches
 from onetool.operations import SERVER_ACTIONS, Operations, UnknownOutcome
@@ -130,6 +137,12 @@ class LoginGuard(OAuth):
 
     async def redirect_handler(self, authorization_url: str) -> None:
         if not self.backend.allow_login:
+            event(
+                self.backend.gateway.logger,
+                "login_refused",
+                level=logging.DEBUG,
+                server=self.backend.name,
+            )
             raise NeedsLogin(self.backend.login_message())
         await super().redirect_handler(authorization_url)
 
@@ -268,6 +281,7 @@ class Backend:
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
         self.allow_login = False  # Only an explicit enable, restart or refresh signs in.
+        self.observed_once = False
         self.oauth: LoginGuard | None = None
         self.capabilities: dict[str, bool] = {}
         if name in self.loaded_config.server_errors:
@@ -389,9 +403,16 @@ class Backend:
                     raise
                 if login:
                     self.state, self.last_error = "needs_login", self.login_message()
+                    event(self.gateway.logger, "server_needs_login", server=self.name)
                     raise NeedsLogin(self.login_message())
             if self.tools is None:
-                self.tools = list(await self.provider.list_tools())
+                name = "tools_reread" if self.observed_once else "server_connected"
+                with span(
+                    self.gateway.logger, name, server=self.name, transport=self.config.transport
+                ) as fields:
+                    self.tools = list(await self.provider.list_tools())
+                    fields["count"] = len(self.tools)
+                self.observed_once = True
                 self.observed_at = time.monotonic()
             return self.tools
 
@@ -715,11 +736,45 @@ class GatewayCalls(Middleware):
             "prompts/list",
             "prompts/get",
         } and not str(name).startswith("onetool_")
-        token = self.gateway.catalog_allowed.set(allowed)
+        gateway = self.gateway
+        gateway.note_client(context)
+        if context.method == "logging/setLevel":
+            gateway.set_log_level(getattr(context.message, "level", None))
+        token = gateway.catalog_allowed.set(allowed)
+        start = time.monotonic()
+        outcome = "error"
         try:
-            return await call_next(context)
+            result = await call_next(context)
+            outcome = "success"
+            return result
         finally:
-            self.gateway.catalog_allowed.reset(token)
+            gateway.catalog_allowed.reset(token)
+            event(
+                gateway.logger,
+                "request",
+                level=logging.DEBUG,
+                method=context.method,
+                tool=str(name) or None,
+                duration=time.monotonic() - start,
+                outcome=outcome,
+            )
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        listing = self.gateway.listing
+        with span(self.gateway.logger, "tools_listed") as fields:
+            tools = await call_next(context)
+            listed = listing.snapshot()
+            fields.update(
+                count=len(tools),
+                listed=",".join(f"{name}={len(items)}" for name, items in listed.items()) or None,
+                left_out=",".join(f"{name}:{why}" for name, why in listing.warnings.items())
+                or None,
+            )
+        return tools
 
     async def on_call_tool(
         self,
@@ -853,6 +908,7 @@ class Gateway:
             "failure_context", default=None
         )
         self.last_failure: dict[str, str] | None = None
+        self.client: tuple[str, str, str] | None = None
         self.catalog_allowed: ContextVar[bool] = ContextVar("catalog_allowed", default=False)
         # The servers one execution's code names; None lists every enabled server.
         self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
@@ -997,6 +1053,36 @@ class Gateway:
             return error
         return f"{error}\nArguments of {name}: {json.dumps(tool.parameters, separators=(',', ':'))}"
 
+    def note_client(self, context: MiddlewareContext[Any]) -> None:
+        """Log the client once: its name, version and protocol, from public request state."""
+        ctx = context.fastmcp_context
+        params = ctx.session.client_params if ctx is not None else None
+        if params is None:
+            return
+        client = (params.client_info.name, params.client_info.version, params.protocol_version)
+        if client != self.client:
+            self.client = client
+            event(
+                self.logger,
+                "client_connected",
+                client=client[0],
+                client_version=client[1],
+                protocol=client[2],
+            )
+
+    def set_log_level(self, level: Any) -> None:
+        """Honour the client's logging/setLevel for OneTool's own log, at run time."""
+        names = {"debug": "DEBUG", "info": "INFO", "notice": "INFO", "warning": "WARNING"}
+        name = names.get(str(level), "ERROR")
+        self.logger.setLevel(name)
+        event(self.logger, "log_level_changed", log_level=name, kind="client")
+
+    def apply_log_level(self) -> None:
+        name = log_level(self.config)
+        if logging.getLevelName(self.logger.level) != name:
+            self.logger.setLevel(name)
+            event(self.logger, "log_level_changed", log_level=name, kind="config")
+
     async def announce_list_change(self) -> None:
         """Tell the client its tool list changed, on either protocol era where possible."""
         await self.server.notify_tools_changed()
@@ -1060,7 +1146,12 @@ class Gateway:
 
     @asynccontextmanager
     async def lifespan(self, server: FastMCP[Any]) -> AsyncIterator[None]:
-        event(self.logger, "gateway_started")
+        event(
+            self.logger,
+            "gateway_started",
+            count=len(self.backends),
+            log_level=log_level(self.config),
+        )
         await self.sandbox.open()
         try:
             yield
@@ -1183,7 +1274,10 @@ class Gateway:
             },
             "config": {
                 "execution": self.config.model.execution.model_dump(),
-                "logging": self.config.model.logging.model_dump(),
+                "logging": {
+                    **self.config.model.logging.model_dump(),
+                    "current_level": logging.getLevelName(self.logger.getEffectiveLevel()),
+                },
                 "server_timeouts": {
                     name: backend.config.timeout_seconds for name, backend in self.backends.items()
                 },
@@ -1203,7 +1297,8 @@ class Gateway:
     async def reload(self) -> dict[str, object]:
         """Reread the config file, then reset every server and the Python session.
 
-        Changed execution, session, logging or client_hints settings need a process restart.
+        logging.level applies at once; changed execution, session, client_hints, logging.file
+        or logging.format settings need a process restart.
         """
         return await self.operations.reload()
 

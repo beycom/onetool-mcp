@@ -100,7 +100,7 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
     events = tmp_path / "events.jsonl"
     server = vendor(events, allow_tools=["get_*", "acme_announce", "nothing_*"])
     log = tmp_path / "gateway.log"
-    data = {"servers": {"acme": server}, "logging": {"file": str(log)}}
+    data = {"servers": {"acme": server}, "logging": {"file": str(log), "format": "json"}}
     async with connected(tmp_path, data) as (client, _, _):
         names = await execute(client, 'return await ot.tools("acme.*", "names")')
         assert json.loads(names.content[0].text) == [

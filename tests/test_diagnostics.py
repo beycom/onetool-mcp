@@ -9,7 +9,9 @@ from onetool.diagnostics import event, logging_context
 
 def test_rotation_and_no_duplicate_handlers(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text("version: 4\nservers: {}\nlogging: {level: DEBUG, file: gateway.log}\n")
+    path.write_text(
+        "version: 4\nservers: {}\nlogging: {level: DEBUG, file: gateway.log, format: json}\n"
+    )
     config = load_config(path)
     for _ in range(2):
         with logging_context(config) as (logger, redact):
@@ -32,7 +34,7 @@ def test_rotation_and_no_duplicate_handlers(tmp_path: Path) -> None:
 
 def test_log_cap_is_valid_json_for_unicode_fields(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text("version: 4\nservers: {}\nlogging: {file: gateway.log}\n")
+    path.write_text("version: 4\nservers: {}\nlogging: {file: gateway.log, format: json}\n")
     with logging_context(load_config(path)) as (logger, _):
         event(logger, "x" * 20000, request_id="🧿" * 2000, server="🧿" * 2000, tool="🧿" * 2000)
     line = (tmp_path / "gateway.log").read_text().strip()

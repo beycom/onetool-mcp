@@ -95,7 +95,11 @@ async def test_status_is_lazy_and_secret_free(tmp_path: Path) -> None:
 
 async def test_native_contract_chain_projection_and_callbacks(tmp_path: Path) -> None:
     async with connected(
-        tmp_path, {"servers": {"alpha": stdio(), "beta": stdio()}, "logging": {"level": "DEBUG"}}
+        tmp_path,
+        {
+            "servers": {"alpha": stdio(), "beta": stdio()},
+            "logging": {"level": "DEBUG", "format": "json"},
+        },
     ) as (client, _, stderr):
         tools = await client.list_tools()
         code_tools = [
@@ -154,11 +158,11 @@ async def test_native_contract_chain_projection_and_callbacks(tmp_path: Path) ->
         assert (await client.get_prompt("alpha_greeting", {"name": "Ada"})).messages[
             0
         ].content.text == "Hello Ada"
-    records = [json.loads(line) for line in stderr.read_text().splitlines()]
+    log = tmp_path / "runtime" / "logs" / "onetool.log"
+    records = [json.loads(line) for line in log.read_text().splitlines()]
     assert all(len(json.dumps(record).encode()) <= 8192 for record in records)
-    assert not any(
-        '"a":2' in line or "saved = 123" in line for line in stderr.read_text().splitlines()
-    )
+    for text in (log.read_text(), stderr.read_text()):
+        assert not any('"a":2' in line or "saved = 123" in line for line in text.splitlines())
     calls = [
         record
         for record in records

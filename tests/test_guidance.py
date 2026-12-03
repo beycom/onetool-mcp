@@ -60,7 +60,7 @@ async def test_allow_tools_exposes_only_named_tools(tmp_path: Path) -> None:
 
 async def test_successful_calls_are_logged_at_info(tmp_path: Path) -> None:
     log = tmp_path / "gateway.log"
-    data = {"servers": {"alpha": stdio()}, "logging": {"file": str(log)}}
+    data = {"servers": {"alpha": stdio()}, "logging": {"file": str(log), "format": "json"}}
     async with connected(tmp_path, data) as (client, _, _):
         await execute(
             client,

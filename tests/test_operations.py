@@ -142,7 +142,7 @@ async def test_execution_and_backend_deadlines_cancel_without_replay(tmp_path: P
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
     assert recorded.count("delay-start") == 1 and "delay-cancelled" in recorded
     assert "delay-complete" not in recorded
-    assert '"error_category": "timeout"' in stderr.read_text()
+    assert "error_category=timeout" in stderr.read_text()
 
 
 async def test_interrupted_side_effect_is_not_replayed(tmp_path: Path) -> None:

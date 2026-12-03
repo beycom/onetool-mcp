@@ -7,6 +7,7 @@ Proved in planning/tmp/2026-12-03-proxied-tools/poc_gateway.py.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ from fastmcp.server.providers import Provider
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
+from onetool.diagnostics import event
 from onetool.names import curation, matches
 
 if TYPE_CHECKING:
@@ -108,7 +110,19 @@ class Listed(Provider):
     async def _list_tools(self) -> Sequence[Tool]:
         backends = self.proxied()
         await asyncio.gather(*(self.bounded(backend) for backend in backends))
-        return [tool for backend in backends for tool, _ in self.choose(backend).values()]
+        tools = []
+        for backend in backends:
+            chosen = self.choose(backend)
+            event(
+                self.gateway.logger,
+                "listing",
+                level=logging.DEBUG,
+                server=backend.name,
+                listed=len(chosen),
+                count=len(backend.tools or ()),
+            )
+            tools += [tool for tool, _ in chosen.values()]
+        return tools
 
     async def _get_tool(self, name: str, version: VersionSpec | None = None) -> Tool | None:
         server = self.gateway.server_of(name)

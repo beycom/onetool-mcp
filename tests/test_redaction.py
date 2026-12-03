@@ -15,7 +15,7 @@ async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: 
     }
     data = {
         "servers": {"alpha": stdio(env=env)},
-        "logging": {"file": str(log), "level": "DEBUG"},
+        "logging": {"file": str(log), "level": "DEBUG", "format": "json"},
     }
     process_env = {"ENV_SECRET": "owned-environment-secret", "SHORT_VALUE": "ab"}
     async with connected(tmp_path, data, env=process_env) as (client, _, stderr):

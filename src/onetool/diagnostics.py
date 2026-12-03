@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 from onetool.config import LoadedConfig
@@ -34,38 +36,97 @@ class Redactor:
         return self._pattern.sub("[redacted]", value)
 
 
-class EventFormatter(logging.Formatter):
-    """Only explicitly approved record fields reach a sink, with an 8 KiB cap."""
+# The only record fields that reach a log sink: identifiers, counts, categories, timings.
+# Never code, arguments, results, header values or env values, at any level.
+FIELDS = (
+    "request_id",
+    "client",
+    "client_version",
+    "protocol",
+    "method",
+    "server",
+    "tool",
+    "transport",
+    "count",
+    "listed",
+    "left_out",
+    "hits",
+    "size",
+    "kind",
+    "changed",
+    "log_level",
+    "duration",
+    "outcome",
+    "error_category",
+)
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
-    def __init__(self, redact: Redactor):
+
+class EventFormatter(logging.Formatter):
+    """Only approved record fields reach a sink, redacted, with an 8 KiB cap.
+
+    `text` is one readable line, `time | LEVEL | event | key=value | ...`; `json` is one
+    JSON object per line.
+    """
+
+    def __init__(self, redact: Redactor, style: str = "json"):
         super().__init__()
         self.redact = redact
+        self.style = style
 
-    def format(self, record: logging.LogRecord) -> str:
+    def fields(self, record: logging.LogRecord) -> dict[str, Any]:
         # Redact each value before serialization; redacting the serialized line could
         # remove JSON syntax and break every record that follows.
         def clean(value: Any) -> Any:
             return self.redact(value) if isinstance(value, str) else value
 
+        found = {name: clean(getattr(record, name)) for name in FIELDS if hasattr(record, name)}
+        return {name: value for name, value in found.items() if value not in (None, "-", "")}
+
+    def format(self, record: logging.LogRecord) -> str:
+        stamp = datetime.fromtimestamp(record.created, UTC)
+        name = self.redact(record.getMessage())
+        fields = self.fields(record)
+        if self.style == "text":
+            parts = [
+                stamp.strftime("%Y-%m-%d %H:%M:%S.") + f"{stamp.microsecond // 1000:03d}",
+                f"{record.levelname:<7}",
+                name,
+            ]
+            for key, value in fields.items():
+                if key == "duration" and isinstance(value, int | float):
+                    value = f"{value * 1000:.0f}ms"
+                parts.append(f"{key}={value}")
+            text = " | ".join(parts)
+            encoded = text.encode()
+            if len(encoded) > 8192:
+                text = encoded[:8150].decode(errors="ignore") + " | [line truncated]"
+            return text
         event: dict[str, Any] = {
-            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "timestamp": stamp.isoformat(),
             "severity": record.levelname,
-            "event": clean(record.getMessage()),
-            "request_id": clean(getattr(record, "request_id", "-")),
-            "server": clean(getattr(record, "server", "-")),
-            "tool": clean(getattr(record, "tool", "-")),
-            "duration": getattr(record, "duration", None),
-            "outcome": clean(getattr(record, "outcome", "-")),
-            "error_category": clean(getattr(record, "error_category", None)),
+            "event": name,
+            "request_id": "-",
+            "server": "-",
+            "tool": "-",
+            "duration": None,
+            "outcome": "-",
+            "error_category": None,
+            **fields,
         }
         text = json.dumps(event, ensure_ascii=False, default=str)
         if len(text.encode()) > 8192:
             # Retain valid JSON even for a pathological external log record.
+            event = {key: str(value)[:128] for key, value in event.items()}
             event["event"] = "message_too_large"
-            for key in ("request_id", "server", "tool", "outcome", "error_category"):
-                event[key] = str(event[key])[:128]
             text = json.dumps(event, ensure_ascii=True, default=str)
         return text
+
+
+def log_level(config: LoadedConfig) -> str:
+    """ONETOOL_LOG_LEVEL overrides the config, so detail can be turned on from outside."""
+    override = os.environ.get("ONETOOL_LOG_LEVEL", "").upper()
+    return override if override in LEVELS else config.model.logging.level
 
 
 @contextmanager
@@ -78,25 +139,24 @@ def logging_context(config: LoadedConfig) -> Iterator[tuple[logging.Logger, Reda
         (item, item.level, item.propagate, item.handlers[:])
         for item in [logger, *(logging.getLogger(name) for name in names)]
     ]
-    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
+    stderr = logging.StreamHandler(sys.stderr)
+    stderr.setFormatter(EventFormatter(redact, "text"))
+    handlers: list[logging.Handler] = [stderr]
     try:
-        if config.model.logging.file:
-            handlers.append(
-                RotatingFileHandler(
-                    config.model.logging.file,
-                    maxBytes=10 * 1024 * 1024,
-                    backupCount=3,
-                    encoding="utf-8",
-                )
+        settings = config.model.logging
+        if settings.file:
+            Path(settings.file).parent.mkdir(parents=True, exist_ok=True)
+            file = RotatingFileHandler(
+                settings.file, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8"
             )
+            file.setFormatter(EventFormatter(redact, settings.format))
+            handlers.append(file)
         for item, _, _, _ in saved:
             item.handlers = []
             item.propagate = False
             item.setLevel(logging.CRITICAL + 1)
         logger.handlers = handlers
-        logger.setLevel(config.model.logging.level)
-        for handler in handlers:
-            handler.setFormatter(EventFormatter(redact))
+        logger.setLevel(log_level(config))
         yield logger, redact
     finally:
         for handler in handlers:
@@ -110,6 +170,41 @@ def logging_context(config: LoadedConfig) -> Iterator[tuple[logging.Logger, Reda
 def event(logger: logging.Logger, name: str, *, level: int = logging.INFO, **fields: Any) -> None:
     """Call sites supply identifiers/categories only, never exception or payload text."""
     logger.log(level, name, extra=fields)
+
+
+@contextmanager
+def span(
+    logger: logging.Logger, name: str, *, level: int = logging.INFO, **fields: Any
+) -> Iterator[dict[str, Any]]:
+    """One record for one operation, on exit, with its duration and outcome.
+
+    The caller may add approved fields to the yielded dict. A failure is recorded at
+    WARNING with its category, and re-raised.
+    """
+    import time
+
+    start = time.monotonic()
+    try:
+        yield fields
+    except BaseException as exc:
+        event(
+            logger,
+            name,
+            level=max(level, logging.WARNING),
+            **{
+                **fields,
+                "duration": time.monotonic() - start,
+                "outcome": "error",
+                "error_category": failure_details(exc)["category"],
+            },
+        )
+        raise
+    event(
+        logger,
+        name,
+        level=level,
+        **{"outcome": "success", **fields, "duration": time.monotonic() - start},
+    )
 
 
 # Failure categories and what to do next; recovery instructions never imply replay.

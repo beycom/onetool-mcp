@@ -84,14 +84,20 @@ class Operations:
                 )
             except ConfigError as exc:
                 raise ToolError(str(exc)) from None
-            fixed = ("execution", "session", "logging", "client_hints")
-            if any(
-                getattr(candidate.model, key) != getattr(gateway.config.model, key) for key in fixed
-            ):
+            restart = restart_only(gateway.config.model, candidate.model)
+            if restart:
                 raise ToolError(
-                    "execution, session, logging or client_hints changes require a gateway "
-                    "process restart"
+                    "These settings need a gateway process restart, not a reload: "
+                    + ", ".join(restart)
+                    + ". Nothing was changed."
                 )
+            old, new = gateway.config.model.servers, candidate.model.servers
+            changes = {
+                "added": sorted(set(new) - set(old)),
+                "removed": sorted(set(old) - set(new)),
+                "changed": sorted(name for name in set(old) & set(new) if old[name] != new[name]),
+                "errors": sorted(candidate.server_errors),
+            }
             try:
                 old_instructions = gateway.instructions()
                 old_descriptions = gateway.config.model.descriptions
@@ -106,11 +112,23 @@ class Operations:
                 await gateway.sandbox.restart("the config was reloaded")
             finally:
                 self.accepting = True
-            event(gateway.logger, "config_reloaded", outcome="success")
+            gateway.apply_log_level()
+            event(
+                gateway.logger,
+                "config_reloaded",
+                outcome="success",
+                changed=" ".join(
+                    f"{sign}{name}"
+                    for sign, key in (("+", "added"), ("-", "removed"), ("~", "changed"))
+                    for name in changes[key]
+                )
+                or None,
+            )
             if old_listing != gateway.listing.settings():
                 await gateway.announce_list_change()
             return {
                 "revision": gateway.revision,
+                "servers": {key: names for key, names in changes.items() if names},
                 "client_reconnect_required": old_instructions != gateway.instructions()
                 or old_descriptions != gateway.config.model.descriptions
                 or old_listing != gateway.listing.settings(),
@@ -269,3 +287,24 @@ class Operations:
             "added": sorted(after - before),
             "removed": sorted(before - after) if before else [],
         }
+
+
+def restart_only(old: Any, new: Any) -> list[str]:
+    """Changed settings a reload cannot apply, by name. logging.level is applied by reload."""
+    changed = [
+        key
+        for key in ("execution", "session", "client_hints")
+        if getattr(old, key) != getattr(new, key)
+    ]
+    for key in ("file", "format"):
+        if getattr(old.logging, key) != getattr(new.logging, key):
+            changed.append(f"logging.{key}")
+    sections = {"execution", "session"}
+    detailed = []
+    for key in changed:
+        if key in sections:
+            before, after = getattr(old, key).model_dump(), getattr(new, key).model_dump()
+            detailed += [f"{key}.{field}" for field in before if before[field] != after[field]]
+        else:
+            detailed.append(key)
+    return detailed

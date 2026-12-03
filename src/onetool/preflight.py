@@ -5,11 +5,14 @@ from __future__ import annotations
 import ast
 import builtins
 import difflib
+import logging
 import time
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
+
+from onetool.diagnostics import event
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -288,6 +291,7 @@ class Preflight:
             else:
                 kind = self.gateway.discovery.kind(first.get("tool") or "")
             self.gateway.stats.stumble(kind, first.get("tool"))
+            event(self.gateway.logger, "preflight_refused", level=logging.DEBUG, kind=kind)
             raise InvalidCall(
                 f"Preflight line {first['line']}, column {first['column']}: {detail}; "
                 "nothing was run.",

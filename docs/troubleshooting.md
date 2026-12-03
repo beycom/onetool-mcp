@@ -26,22 +26,28 @@ Enable connects immediately and reports a tool count; an already-ready server is
 
 Restart validates the whole disk config first, refreshes only the named definition and reconnects it enabled for the session; with no name it restarts every enabled server the same way. Other connections/overrides stay intact; the response lists definitions needing reload and settings needing a gateway restart. The Python session is kept. Refresh rereads a server's tool list, or every enabled server's with no name. Invalid disk config changes nothing. Controls are serialized against reload.
 
-`onetool_reload()` validates the complete candidate before draining all work and replacing all backends. Invalid config leaves connections and overrides untouched. Changed execution, session, logging and `client_hints` settings require a gateway process restart. A successful reload clears overrides, discards the Python session and reconnects lazily.
+`onetool_reload()` validates the complete candidate before draining all work and replacing all backends. Invalid config leaves connections and overrides untouched. A changed `logging.level` applies at once; changed execution, session, `client_hints`, `logging.file` and `logging.format` settings require a gateway process restart, and the error names them. A successful reload clears overrides, discards the Python session and reconnects lazily.
 
 Client cancellation and shutdown propagate without a new tool response. Cancelling an admin drain reopens execution admission; only drain-initiated cancellations become unknown-outcome errors. Reconnect the gateway from the MCP client to restart the process.
 
 A single ingress connection stayed open for 60 restart/reload pairs. RSS after pairs 20/40/60 was 102400/102544/102640 KiB, with 11 file descriptors throughout and all retired backend processes gone. Growth flattened. A weakref/GC control found no live client accumulation; it does not prove a continuing object leak.
 
-## Reading the call log
+## Reading the log
 
-At the default `INFO` level, each completed upstream call writes a `tool_completed` record and each `execute` writes an `execution_completed` record. Calls made inside an execution carry that execution's `request_id`:
+By default OneTool writes one readable line per event to `runtime/logs/onetool.log` beside its config, and the same lines to stderr: time, level, event, then `key=value` fields. `onetool_status` shows the file and the current level under `config.logging`.
 
 ```text
-{"event": "tool_completed", "request_id": "7", "server": "alpha", "tool": "add", "duration": 0.004, "outcome": "success", ...}
-{"event": "execution_completed", "request_id": "7", "server": "-", "tool": "execute", "duration": 0.03, "outcome": "success", ...}
+2026-12-03 18:40:01.204 | INFO    | client_connected | client=claude-code | client_version=2.1.0 | protocol=2026-07-28
+2026-12-03 18:40:01.950 | INFO    | server_connected | server=github | transport=http | count=26 | duration=742ms | outcome=success
+2026-12-03 18:40:02.011 | INFO    | tools_listed | count=17 | listed=github=2,context7=2 | left_out=notion:no answer in 10s | duration=802ms | outcome=success
+2026-12-03 18:40:09.330 | INFO    | search | hits=6 | count=205 | duration=3ms
+2026-12-03 18:40:12.114 | INFO    | tool_completed | request_id=7 | server=github | tool=get_latest_release | duration=410ms | outcome=success
+2026-12-03 18:40:12.120 | INFO    | execution_completed | request_id=7 | tool=execute | duration=431ms | outcome=success
 ```
 
-Records never contain code, arguments, results, header values or env values. Set `logging.level: WARNING` to keep only failures.
+At `INFO` the log follows a session: the client, each server connecting (with its tool count and time) or failing (with a category) or needing a login, what was listed and what was left out, reloads and what they changed, searches (hit count, never the query), and every call. At `DEBUG` it adds each client request by method, the naming and listing steps, preflight refusals, session resets and refused logins. Calls made inside an execution carry that execution's `request_id`.
+
+Turn detail on without a restart: set `logging.level: DEBUG` and call `onetool_reload`, set `ONETOOL_LOG_LEVEL=DEBUG` in the gateway's environment, or send the MCP `logging/setLevel` request from a client that offers it. `logging.format: json` writes one JSON object per line instead. Records never contain code, arguments, results, header values or env values, at any level. Set `logging.level: WARNING` to keep only failures.
 
 ## Large responses and memory
 

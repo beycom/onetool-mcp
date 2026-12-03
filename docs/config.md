@@ -104,14 +104,15 @@ Session settings need a gateway restart, like execution settings. See [the Pytho
 | `execution.timeout_seconds` | `60` | Finite, greater than 0, at most 3,600 |
 | `execution.max_tool_calls` | `50` | Integer, 1 through 1,000 |
 | `execution.max_output_bytes` | `65536` | Integer, 1,024 through 1,048,576 |
-| `logging.level` | `INFO` | DEBUG, INFO, WARNING, ERROR or CRITICAL |
-| `logging.file` | `null` | Optional path relative to the config directory |
+| `logging.level` | `INFO` | DEBUG, INFO, WARNING, ERROR or CRITICAL; `ONETOOL_LOG_LEVEL` overrides it |
+| `logging.file` | `runtime/logs/onetool.log` | Path relative to the config directory; `none` writes no file |
+| `logging.format` | `text` | `text`, one readable line per event, or `json` |
 
 Every execution has one deadline, including discovery needed by that execution. Calls use the lesser of the server timeout and time remaining. The upstream sandbox also limits compute time, memory and tool-call count.
 
-Logs go to stderr. A requested file also receives JSON event records and rotates at 10 MiB with three backups. Failure to open it is a startup error. Records omit code, arguments, results and credential values; wire logs and raw upstream stderr are suppressed.
+Logs go to stderr and, by default, to `runtime/logs/onetool.log` beside the config, which rotates at 10 MiB with three backups. Failure to open it is a startup error. See [reading the log](troubleshooting.md#reading-the-log). Records omit code, arguments, results, header values and env values at every level; wire logs and raw upstream stderr are suppressed.
 
-`onetool_reload()` validates the file, then replaces all upstreams. It rejects changed execution, session, logging and `client_hints` settings; restart the gateway process for those. Set `enabled: false` in YAML for a persistent setting, or use `onetool_servers(action="disable", name=...)` for a session override. See [operations](troubleshooting.md#server-controls-and-reload).
+`onetool_reload()` validates the file, then replaces all upstreams, and applies a changed `logging.level` at once. It rejects changed `execution`, `session`, `client_hints`, `logging.file` and `logging.format` settings, naming each; restart the gateway process for those. The response lists servers added, removed, changed and in error. Set `enabled: false` in YAML for a persistent setting, or use `onetool_servers(action="disable", name=...)` for a session override. See [operations](troubleshooting.md#server-controls-and-reload).
 
 ## Curation
 

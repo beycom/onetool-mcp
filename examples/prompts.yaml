@@ -23,7 +23,8 @@ descriptions:
   onetool_reload: |-
     Reread the config file, then reset every server and the Python session.
 
-    Changed execution, session, logging or client_hints settings need a process restart.
+    logging.level applies at once; changed execution, session, client_hints, logging.file
+    or logging.format settings need a process restart.
   onetool_servers: |-
     List servers or show one's status; enable, disable, restart or refresh one.
 

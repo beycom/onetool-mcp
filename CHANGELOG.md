@@ -18,6 +18,8 @@ Set-up: with no `--config`, OneTool uses `.onetool/onetool.yaml` and `.onetool/s
 
 Prompts: a top-level `descriptions` mapping replaces the descriptions of OneTool's own tools, as V3's prompts file did, and `instructions` keeps the server lines and `{example}`. `examples/prompts.yaml` holds the built-in texts to include and edit.
 
+Logging: one readable line per event, written by default to `runtime/logs/onetool.log` beside the config (`logging.format: json` for JSON, `logging.file: none` for no file). The INFO log now follows a session: the client and its protocol, servers connecting or failing, what was listed or left out, searches and reloads. `logging.level` applies on reload, `ONETOOL_LOG_LEVEL` overrides it, and a client's `logging/setLevel` is honoured.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 

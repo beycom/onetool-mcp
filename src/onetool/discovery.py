@@ -6,12 +6,14 @@ import asyncio
 import difflib
 import math
 import re
+import time
 from collections import Counter
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from fastmcp.tools import Tool
 from pydantic import Field
 
+from onetool.diagnostics import event
 from onetool.names import matches, snake
 from onetool.sandbox import dot_callable
 
@@ -261,10 +263,19 @@ class Discovery:
     async def search(
         self, query: str, detail: str = "default", limit: int = 8, read_only: bool = False
     ) -> dict[str, Any]:
+        start = time.monotonic()
         tools = list((await self.everything()).values())
         if read_only:
             tools = [tool for tool in tools if "read_only" in marks(tool)]
         hits = rank(tools, query)
+        # Hit count and time only: a query can hold private words.
+        event(
+            self.gateway.logger,
+            "search",
+            hits=len(hits),
+            count=len(tools),
+            duration=time.monotonic() - start,
+        )
         data: dict[str, Any] = {
             "tools": [self.tool_detail(tool, detail) for tool in hits[: max(limit, 0)]],
             "matched": len(hits),
