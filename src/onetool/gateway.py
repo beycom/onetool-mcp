@@ -558,19 +558,28 @@ class Backend:
 
     async def drop_connection(self) -> None:
         """Forget a lost connection so the next explicit operation reconnects; never replays."""
+        await self.close_client()
+
+    async def close_client(self) -> None:
+        """Close the connection, if any, without raising: a server that failed to start or
+        lost its connection has nothing left to close cleanly."""
         client, self.client = self.client, None
         if client is not None:
             with anyio.CancelScope(shield=True):
                 try:
                     async with asyncio.timeout(2):
                         await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
-                except Exception:
-                    pass  # The connection is already gone.
+                except Exception as exc:
+                    event(
+                        self.gateway.logger,
+                        "server_close_failed",
+                        level=logging.DEBUG,
+                        server=self.name,
+                        error_category=type(exc).__name__,
+                    )
 
     async def close(self) -> None:
-        if self.client:
-            client, self.client = self.client, None
-            await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
+        await self.close_client()
         self.state = "lazy" if self.config.enabled else "disabled"
         self.tool_count = None
         self.last_error = None

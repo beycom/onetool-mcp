@@ -147,6 +147,8 @@ class Execution(StrictModel):
     timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 60
     max_output_bytes: Annotated[int, Field(ge=1024, le=1048576)] = 65536
     max_tool_calls: Annotated[int, Field(ge=1, le=1000)] = 50
+    # How long reload, disable and restart let running calls finish before cancelling them.
+    drain_seconds: Annotated[float, Field(ge=0, le=60, allow_inf_nan=False)] = 5
 
 
 class SessionConfig(StrictModel):

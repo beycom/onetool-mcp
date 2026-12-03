@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import yaml
-from test_gateway import connected, execute, gone, stdio
+from test_gateway import connected, execute, gone, local, stdio
 
 
 async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
@@ -237,7 +237,8 @@ async def test_one_execution_deadline_covers_the_chain(tmp_path: Path) -> None:
 
 async def test_reload_drains_then_cancels_and_blocks_new_execution(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+    data = {"servers": {"alpha": stdio(events)}, "execution": {"drain_seconds": 0.2}}
+    async with connected(tmp_path, data) as (client, _, _):
         call = asyncio.create_task(
             execute(
                 client,
@@ -320,7 +321,11 @@ async def test_status_retains_redacted_error_text(tmp_path: Path) -> None:
 async def test_cancelled_admin_drain_reopens_execution(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     # Without a session, executions run side by side; with one they queue on it.
-    data = {"servers": {"alpha": stdio(events)}, "session": {"enabled": False}}
+    data = {
+        "servers": {"alpha": stdio(events)},
+        "session": {"enabled": False},
+        "execution": {"drain_seconds": 0.2},
+    }
     async with connected(tmp_path, data) as (client, _, _):
         work = asyncio.create_task(
             execute(
@@ -403,11 +408,11 @@ async def test_session_controls_and_disk_restart(tmp_path: Path) -> None:
 
 async def test_disable_drains_only_target_and_preserves_unknown_outcome(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events), "beta": stdio()}}) as (
-        client,
-        _,
-        _,
-    ):
+    data = {
+        "servers": {"alpha": stdio(events), "beta": stdio()},
+        "execution": {"drain_seconds": 0.2},
+    }
+    async with connected(tmp_path, data) as (client, _, _):
         call = asyncio.create_task(
             execute(client, "return await alpha.append_wait(seconds=30)", raise_on_error=False)
         )
@@ -450,3 +455,19 @@ async def test_concurrent_controls_leave_consistent_state_and_no_processes(tmp_p
         assert "alpha_" not in str((await client.call_tool("search", {"query": "add"})).content)
     for pid in {json.loads(line)["pid"] for line in events.read_text().splitlines()}:
         assert gone(pid)
+
+
+async def test_a_server_that_never_started_closes_quietly(tmp_path: Path) -> None:
+    """Disable, restart and shutdown close a failed connection without raising (F40)."""
+    servers = {
+        "alpha": stdio(),
+        "down": {"transport": "stdio", "command": "/missing/owned-command"},
+    }
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
+        for action in ["enable", "disable", "restart"]:
+            await execute(client, "return await down.add(a=1, b=2)", raise_on_error=False)
+            result = await client.call_tool(
+                "onetool_servers", {"action": action, "name": "down"}, raise_on_error=False
+            )
+            assert not result.is_error or "FileNotFoundError" not in str(result.content), action
+        assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}

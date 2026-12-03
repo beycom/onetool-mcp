@@ -204,6 +204,7 @@ Defaults; the user's config can change them.
 | `execution.timeout_seconds` | 60 |
 | `execution.max_output_bytes` | 65536 |
 | `execution.max_tool_calls` | 50 |
+| `execution.drain_seconds` | 5 |
 | `session.enabled` | True |
 | `session.idle_timeout_seconds` | 1800 |
 | `session.max_memory_bytes` | 100000000 |

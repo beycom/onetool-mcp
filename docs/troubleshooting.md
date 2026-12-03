@@ -22,7 +22,7 @@ For credentials, prefer `${NAME}` references. Values of eight characters or more
 
 `onetool_servers(action, name=None)` controls servers for this session. Actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values. Unknown names list configured names.
 
-Enable connects immediately and reports a tool count; an already-ready server is unchanged. Disable removes that server from discovery, waits up to five seconds for its calls, cancels the rest and closes its process. Calls to other servers continue. Toggles never edit YAML and reset on successful reload or gateway process restart. Interrupted outcomes are unknown and must not be replayed.
+Enable connects immediately and reports a tool count; an already-ready server is unchanged. Disable removes that server from discovery, waits up to `execution.drain_seconds` (5 by default) for its calls, cancels the rest and closes its process. Calls to other servers continue. Toggles never edit YAML and reset on successful reload or gateway process restart. Interrupted outcomes are unknown and must not be replayed.
 
 Restart validates the whole disk config first, refreshes only the named definition and reconnects it enabled for the session; with no name it restarts every enabled server the same way. Other connections/overrides stay intact; the response lists definitions needing reload and settings needing a gateway restart. The Python session is kept. Refresh rereads a server's tool list, or every enabled server's with no name. Invalid disk config changes nothing. Controls are serialized against reload.
 

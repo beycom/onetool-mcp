@@ -12,7 +12,7 @@ The inner FastMCP server applies native CodeMode. The outer server registers `on
 
 Runtime-owned ContextVars carry the execution deadline, catalog permission/memo and request log correlation. Each backend uses the smaller remaining/server timeout. One shared public Monty provider adds exact awaited dot calls, per-feed print capture, presentation and bounded batches; native CodeMode still owns tool dispatch. Monty owns compute/memory limits and CodeMode enforces the shared tool-call budget. The gateway owns admission and result handling, not an interpreter.
 
-`operations.py` validates a reload before draining active work for at most five seconds. It records cancellations it initiates so only those become explicit unknown-outcome tool errors. Client/shutdown cancellation propagates. Reload replaces all backends; restart closes one. Session controls drain only the target server; restart refreshes its validated disk definition. Public client clear and transport close handle connection/process cleanup.
+`operations.py` validates a reload before draining active work for at most `execution.drain_seconds`. It records cancellations it initiates so only those become explicit unknown-outcome tool errors. Client/shutdown cancellation propagates. Reload replaces all backends; restart closes one. Session controls drain only the target server; restart refreshes its validated disk definition. Public client clear and transport close handle connection/process cleanup.
 
 `preflight.py` inspects static references before dispatch. Its separate check tool uses cached catalogs and provisional syntax only; P25 proved native Monty type checking rejects valid top-level return. `discovery.py` adds help through public discovery_tools.
 

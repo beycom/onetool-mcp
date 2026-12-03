@@ -106,6 +106,7 @@ Session settings need a gateway restart, like execution settings. See [the Pytho
 | --- | --- | --- |
 | `execution.timeout_seconds` | `60` | Finite, greater than 0, at most 3,600 |
 | `execution.max_tool_calls` | `50` | Integer, 1 through 1,000 |
+| `execution.drain_seconds` | `5` | How long reload, disable and restart let running calls finish before cancelling them; 0 through 60 |
 | `execution.max_output_bytes` | `65536` | Integer, 1,024 through 1,048,576 |
 | `logging.level` | `INFO` | DEBUG, INFO, WARNING, ERROR or CRITICAL; `ONETOOL_LOG_LEVEL` overrides it |
 | `logging.file` | `runtime/logs/onetool.log` | Path relative to the config directory; `none` writes no file |

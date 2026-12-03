@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from test_gateway import connected, eventually, execute, local, stdio
+from test_gateway import eventually, execute, local, stdio
 
 from onetool.names import clean, rename, shared_prefix
 
@@ -198,14 +198,12 @@ async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
 
 
 async def test_a_tool_on_an_unavailable_server_names_the_state(tmp_path: Path) -> None:
-    # Stays on stdio: in process, shutting down a server whose command never started raises
-    # FileNotFoundError out of Backend.close (reported in the Batch 6 review).
     servers = {
         "alpha": stdio(),
         "down": {"transport": "stdio", "command": "/missing/owned-command"},
         "off": stdio(enabled=False),
     }
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
         for server in ["down", "off"]:
             code = f"return await {server}.add(a=1, b=2)"
             result = await execute(client, code, raise_on_error=False)

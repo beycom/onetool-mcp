@@ -28,6 +28,8 @@ Fast start: tool lists and search are answered from a small per-server cache und
 
 When the client lists tools, a proxy-mode server is waited on for at most 10 seconds or its own `timeout_seconds`, whichever is shorter.
 
+Disabling, restarting or shutting down a server whose command never started, or whose connection failed, no longer raises; a failed close is logged at DEBUG. `execution.drain_seconds` (5 by default) sets how long reload, disable and restart let running calls finish before cancelling them.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 

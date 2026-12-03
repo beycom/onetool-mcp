@@ -66,7 +66,9 @@ class Operations:
         self.accepting = False
         tasks = self.active - {asyncio.current_task()}
         if tasks:
-            _, pending = await asyncio.wait(tasks, timeout=5)
+            _, pending = await asyncio.wait(
+                tasks, timeout=self.gateway.config.model.execution.drain_seconds
+            )
             for task in pending:
                 if task.cancel("Dispatched call outcome unknown; do not replay"):
                     self.draining.add(task)
@@ -193,7 +195,9 @@ class Operations:
                 try:
                     tasks = set(backend.active)
                     if tasks:
-                        _, pending = await asyncio.wait(tasks, timeout=5)
+                        _, pending = await asyncio.wait(
+                            tasks, timeout=gateway.config.model.execution.drain_seconds
+                        )
                         for task in pending:
                             if task.cancel():
                                 backend.draining.add(task)
