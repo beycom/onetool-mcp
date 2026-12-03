@@ -49,7 +49,7 @@ class Status:
     async def status_report(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
         """The status snapshot with its usage section, which reads the usage file."""
         data = self.status_snapshot(imports)
-        data["usage"] = self.gateway.protect_value(await self.gateway.stats.summary())
+        data["usage"] = self.gateway.protection.protect_value(await self.gateway.stats.summary())
         return data
 
     def server_detail(self, name: str) -> dict[str, Any]:
@@ -57,7 +57,7 @@ class Status:
         backend = self.gateway.backends[name]
         return cast(
             dict[str, Any],
-            self.gateway.protect_value(
+            self.gateway.protection.protect_value(
                 {
                     "server": name,
                     **self.server_status(name),
@@ -77,7 +77,7 @@ class Status:
         )
         return cast(
             dict[str, Any],
-            self.gateway.protect_value(
+            self.gateway.protection.protect_value(
                 compact(
                     {
                         "transport": backend.config.transport,
@@ -174,4 +174,4 @@ class Status:
                 else None,
             },
         }
-        return cast(dict[str, Any], self.gateway.protect_value(data))
+        return cast(dict[str, Any], self.gateway.protection.protect_value(data))

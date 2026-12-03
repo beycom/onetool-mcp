@@ -48,6 +48,7 @@ from onetool.listing import Listed
 from onetool.names import split
 from onetool.operations import SERVER_ACTIONS, Operations
 from onetool.preflight import Preflight
+from onetool.protection import Protection
 from onetool.results import ACTIONS, ResultFiles, encoded
 from onetool.sandbox import (
     EXECUTE_DESCRIPTION,
@@ -241,7 +242,7 @@ class GatewayCalls(Middleware):
                     outcome="error" if result.is_error else "success",
                     duration=time.monotonic() - start,
                 )
-                return gateway.protect_result(gateway.sanitize_error(result))
+                return gateway.protection.protect_result(gateway.protection.sanitize_error(result))
             if (context.message.arguments or {}).get("reset") is True:
                 await gateway.sandbox.reset("reset was requested")
             deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
@@ -291,7 +292,7 @@ class GatewayCalls(Middleware):
                 raise
             except ToolError as exc:
                 gateway.note_failure(exc, fallback="config")
-                result = ToolResult(content=gateway.redact(str(exc)), is_error=True)
+                result = ToolResult(content=gateway.protection.redact(str(exc)), is_error=True)
             finally:
                 gateway.deadline.reset(deadline_token)
                 gateway.catalog_scope.reset(scope_token)
@@ -310,15 +311,17 @@ class GatewayCalls(Middleware):
                         "meta": {**(result.meta or {}), "onetool": gateway.failure_context.get()}
                     }
                 )
-            result = gateway.sandbox.compose(gateway.sanitize_error(result), presentation)
-            result = gateway.protect_result(result)
-            presentation.value = gateway.protect_value(presentation.value)
+            result = gateway.sandbox.compose(
+                gateway.protection.sanitize_error(result), presentation
+            )
+            result = gateway.protection.protect_result(result)
+            presentation.value = gateway.protection.protect_value(presentation.value)
             bounded = gateway.results.bound(result, native=presentation.value)
             if bounded is not result:
                 return bounded  # Reuse the first receipt/error; never retain the same result twice.
             rendered = gateway.sandbox.render(bounded, presentation)
             if rendered is not bounded:  # New text from printed output; the rest is protected.
-                rendered = gateway.protect_result(rendered)
+                rendered = gateway.protection.protect_result(rendered)
             if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
                 return gateway.results.bound(result, force=True, native=presentation.value)
             return rendered
@@ -333,9 +336,8 @@ class Gateway:
     ):
         self.config = config
         self.logger = logger
-        self.redact = redact
+        self.protection = Protection(self, redact)
         self.identity = identity  # The client, for log lines and usage records
-        self.protector = Redactor(())  # Secrets-file values, kept out of every result.
         self.start_time = datetime.now(UTC).isoformat()
         self.revision = 1
         self.deadline: ContextVar[float | None] = ContextVar("execution_deadline", default=None)
@@ -357,7 +359,7 @@ class Gateway:
             logger,
             config.model.execution.max_output_bytes,
             config.runtime / "results",
-            protect=self.protect_value,
+            protect=self.protection.protect_value,
         )
         self.operations = Operations(self)
         self.stats = Usage(self)
@@ -426,60 +428,6 @@ class Gateway:
         if context is not None:
             context.update(data)
         return data
-
-    def variable_snapshots(self) -> list[Any]:
-        snapshots = [self.config.variables]
-        snapshots.extend(
-            backend.loaded_config.variables for backend in getattr(self, "backends", {}).values()
-        )
-        return [snapshot for snapshot in snapshots if snapshot is not None]
-
-    def refresh_redaction(self) -> None:
-        values = set(self.config.secret_values)
-        for snapshot in self.variable_snapshots():
-            values.update(snapshot.masks)
-        self.redact.values = tuple(sorted(values, key=len, reverse=True))
-
-    def protect_value(self, value: Any) -> Any:
-        protected = {
-            secret for snapshot in self.variable_snapshots() for secret in snapshot.protected
-        }
-        if not protected:
-            return value
-        redact = self.protector
-        redact.values = tuple(sorted(protected, key=len, reverse=True))  # Recompiles on change.
-
-        def clean(item: Any) -> Any:
-            if isinstance(item, str):
-                return redact(item)
-            if isinstance(item, list):
-                return [clean(part) for part in item]
-            if isinstance(item, dict):
-                handle = item.get("handle")
-                owned = isinstance(handle, str) and handle in self.results.entries
-                return {
-                    clean(key): (
-                        part if owned and key in {"handle", "path", "sha256"} else clean(part)
-                    )
-                    for key, part in item.items()
-                }
-            return item
-
-        return clean(value)
-
-    def protect_result(self, result: ToolResult) -> ToolResult:
-        return result.model_copy(
-            update={
-                "content": [
-                    block.model_copy(update={"text": self.protect_value(block.text)})
-                    if isinstance(block, mt.TextContent)
-                    else block
-                    for block in result.content
-                ],
-                "structured_content": self.protect_value(result.structured_content),
-                "meta": self.protect_value(result.meta),
-            }
-        )
 
     def with_arguments(self, name: str, error: str) -> str:
         """A compact or name-only listed tool's argument error carries its full arguments."""
@@ -562,7 +510,7 @@ class Gateway:
         ]
         return cast(
             str,
-            self.protect_value(
+            self.protection.protect_value(
                 text
                 + ("\n\nMCP Server Instructions\n\n" + "\n\n".join(sections) if sections else "")
             ),
@@ -595,34 +543,6 @@ class Gateway:
 
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))
-
-    def sanitize_error(self, result: ToolResult) -> ToolResult:
-        if not result.is_error:
-            return result
-
-        # Error text can contain configured credential values supplied by a backend.
-        def clean(value: Any) -> Any:
-            if isinstance(value, str):
-                return self.redact(value)
-            if isinstance(value, list):
-                return [clean(item) for item in value]
-            if isinstance(value, dict):
-                return {self.redact(key): clean(item) for key, item in value.items()}
-            return value
-
-        content = [
-            block.model_copy(update={"text": self.redact(block.text)})
-            if isinstance(block, mt.TextContent)
-            else block
-            for block in result.content
-        ]
-        return result.model_copy(
-            update={
-                "content": content,
-                "structured_content": clean(result.structured_content),
-                "meta": clean(result.meta),
-            }
-        )
 
     async def status(
         self,
@@ -685,7 +605,7 @@ class Gateway:
             select=select,
         )
 
-        return self.results.fit(cast(dict[str, Any], self.protect_value(data)))
+        return self.results.fit(cast(dict[str, Any], self.protection.protect_value(data)))
 
     async def servers(
         self,

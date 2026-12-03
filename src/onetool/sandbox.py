@@ -623,7 +623,7 @@ class OneToolSandbox:
                             index=i,
                             tool=name,
                             status="unknown" if unknown else "error",
-                            error=gateway.redact(str(exc)),
+                            error=gateway.protection.redact(str(exc)),
                         )
 
             tasks = [asyncio.create_task(worker()) for _ in range(min(concurrency, len(parsed)))]

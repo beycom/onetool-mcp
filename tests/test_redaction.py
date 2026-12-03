@@ -30,3 +30,44 @@ async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: 
     assert not any("[redacted]" in json.loads(line)["timestamp"] for line in lines)
     for sink in [log.read_text(), stderr.read_text(), str(status), str(failed.content)]:
         assert "owned-environment-secret" not in sink
+
+
+def test_protection_refresh_is_the_one_writer_of_both_value_sets() -> None:
+    from types import SimpleNamespace
+
+    from fastmcp.tools import ToolResult
+
+    from onetool.diagnostics import Redactor
+    from onetool.protection import Protection
+
+    def snapshot(masks: set[str], protected: set[str]) -> SimpleNamespace:
+        return SimpleNamespace(masks=masks, protected=protected)
+
+    later = snapshot({"decrypted-later"}, {"file-secret"})
+    gateway = SimpleNamespace(
+        config=SimpleNamespace(secret_values=("config-value",), variables=snapshot(set(), set())),
+        backends={"alpha": SimpleNamespace(loaded_config=SimpleNamespace(variables=later))},
+        results=SimpleNamespace(entries={"h1": object()}),
+    )
+    protection = Protection(gateway, Redactor(()))  # type: ignore[arg-type]
+    protection.refresh()
+    assert protection.redact.values == ("decrypted-later", "config-value")
+    assert protection.protector.values == ("file-secret",)
+    later.masks.add("x" * 40)  # A server that connects adds a mask; the next refresh sees it.
+    protection.refresh()
+    assert protection.redact.values[0] == "x" * 40
+    stored = {"handle": "h1", "path": "/r/file-secret", "text": "file-secret"}
+    assert protection.protect_value(stored) == {
+        "handle": "h1",
+        "path": "/r/file-secret",
+        "text": "[redacted]",
+    }
+    assert protection.protect_value({**stored, "handle": "other"})["path"] == "/r/[redacted]"
+    error = protection.sanitize_error(
+        ToolResult(content="bad config-value", structured_content={"config-value": ["x"]})
+    )
+    assert error.content == ToolResult(content="bad config-value").content, "not an error"
+    failed = ToolResult(content="bad config-value", structured_content={"config-value": "y"})
+    failed = protection.sanitize_error(failed.model_copy(update={"is_error": True}))
+    assert failed.content[0].text == "bad [redacted]"  # type: ignore[union-attr]
+    assert failed.structured_content == {"[redacted]": "y"}

@@ -434,9 +434,13 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
     with built(load_for_serve(config, secrets)) as gateway:
         async with Client(gateway.server, timeout=20) as client:
             assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}
-            assert gateway.redact(hidden) == "[redacted]", "alpha's first connect adds the mask"
+            assert gateway.protection.redact(hidden) == "[redacted]", (
+                "alpha's first connect adds the mask"
+            )
             await client.call_tool("onetool_servers", {"action": "restart", "name": "beta"})
-            error = gateway.sanitize_error(ToolResult(content=f"failed: {hidden}", is_error=True))
+            error = gateway.protection.sanitize_error(
+                ToolResult(content=f"failed: {hidden}", is_error=True)
+            )
             event(gateway.logger, "probe", error_category=f"field {hidden}")
     assert hidden not in str(error.content)
     probes = [json.loads(line) for line in log.read_text().splitlines()]

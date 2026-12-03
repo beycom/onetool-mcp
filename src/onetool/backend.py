@@ -299,7 +299,7 @@ class Backend:
         if self.client is None:
             config = self.loaded_config.resolve_server(self.name)
             self.config = config
-            self.gateway.refresh_redaction()
+            self.gateway.protection.refresh()
             if isinstance(config, StdioServer):
                 env = {**os.environ, **config.env} if config.inherit_env else config.env
                 target: dict[str, Any] = {
@@ -344,7 +344,9 @@ class Backend:
     def observe_metadata(self, client: Any) -> None:
         # An open connection is ready, whatever opened it.
         self.state, self.last_error = "ready", None
-        raw = self.gateway.redact(client.instructions or "").encode("utf-8", errors="replace")
+        raw = self.gateway.protection.redact(client.instructions or "").encode(
+            "utf-8", errors="replace"
+        )
         self.instructions_truncated = len(raw) > 8192
         self.native_instructions = (
             raw[:8150].decode("utf-8", errors="ignore") + "\n[Instructions truncated]"
@@ -610,7 +612,9 @@ class Backend:
 
     def failure(self, exc: Exception) -> None:
         self.state = "error"
-        self.last_error = self.gateway.redact(f"{self.name}: {type(exc).__name__}: {exc}")[:300]
+        self.last_error = self.gateway.protection.redact(
+            f"{self.name}: {type(exc).__name__}: {exc}"
+        )[:300]
         self.failure_info = self.gateway.note_failure(exc)
 
 
@@ -725,7 +729,7 @@ class BackendCalls(Middleware):
                 "tool_error" if result.is_error else None,
             )
             if result.is_error:
-                return gateway.sanitize_error(result)
+                return gateway.protection.sanitize_error(result)
             return result
         except TimeoutError as exc:
             backend.failure(exc)
@@ -797,7 +801,7 @@ class BackendCalls(Middleware):
                 error_category="tool_error",
             )
             self.count(context, start, "error", "tool_error")
-            raise ToolError(gateway.redact(str(exc))) from None
+            raise ToolError(gateway.protection.redact(str(exc))) from None
         except Exception as exc:
             backend.failure(exc)
             gateway.note_failure(UnknownOutcome("Interrupted dispatched call"))
