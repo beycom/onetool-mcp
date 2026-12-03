@@ -25,3 +25,6 @@ planning
 .gitworktree.json
 .vscode/
 .idea/
+
+# Local OneTool config and encrypted secrets for testing against real servers
+.onetool/
