@@ -692,7 +692,7 @@ class OneToolSandbox:
         discovery = gateway.discovery
 
         async def status() -> dict[str, Any]:
-            return await gateway.status_report()
+            return await gateway.reports.status_report()
 
         async def stats(period: str = "all", tool: str = "") -> dict[str, Any]:
             return await gateway.stats.read(period, discovery.resolve(tool) if tool else "")

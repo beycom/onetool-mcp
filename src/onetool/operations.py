@@ -148,7 +148,7 @@ class Operations:
         if action not in SERVER_ACTIONS:
             raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))
         if action == "list":
-            return {"servers": {n: gateway.server_status(n) for n in gateway.backends}}
+            return {"servers": {n: gateway.reports.server_status(n) for n in gateway.backends}}
         if action == "refresh" and name is None:
             # Concurrently: one slow or dead server must not hold up the others' re-read.
             names = [n for n, backend in gateway.backends.items() if backend.enabled]
@@ -166,7 +166,7 @@ class Operations:
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
         assert name is not None
         if action == "status":
-            return gateway.server_detail(name)
+            return gateway.reports.server_detail(name)
         # Serialize controls with whole-composition reload; other-server calls continue.
         async with self.lock:
             backend = gateway.backends[name]
@@ -263,7 +263,7 @@ class Operations:
                     backend.allow_login = False
             else:
                 backend.state = "disabled"
-            return {"server": name, **gateway.server_status(name), **details}
+            return {"server": name, **gateway.reports.server_status(name), **details}
 
     async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
         """Read one enabled server's tools again; connects it if needed. A named refresh may
@@ -277,11 +277,11 @@ class Operations:
         try:
             after = {tool.name for tool in await backend.catalog()}
         except Exception:
-            return {**self.gateway.server_status(name), "error_category": "unavailable"}
+            return {**self.gateway.reports.server_status(name), "error_category": "unavailable"}
         finally:
             backend.allow_login = False
         return {
-            **self.gateway.server_status(name),
+            **self.gateway.reports.server_status(name),
             "added": sorted(after - before),
             "removed": sorted(before - after) if before else [],
         }

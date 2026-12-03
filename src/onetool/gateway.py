@@ -9,16 +9,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-import platform
 import re
-import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from importlib.metadata import version
 from typing import Annotated, Any, cast
 
 from fastmcp import FastMCP
@@ -47,19 +43,18 @@ from onetool.diagnostics import (
     logging_context,
     span,
 )
-from onetool.discovery import Discovery, compact
+from onetool.discovery import Discovery
 from onetool.listing import Listed
-from onetool.names import matches
 from onetool.operations import SERVER_ACTIONS, Operations
 from onetool.preflight import Preflight
 from onetool.results import ACTIONS, ResultFiles, encoded
 from onetool.sandbox import (
     EXECUTE_DESCRIPTION,
     PROBED,
-    UNSUPPORTED,
     OneToolSandbox,
     Presentation,
 )
+from onetool.status import Status
 from onetool.usage import Usage
 
 # Words in an upstream error that mean the arguments were wrong.
@@ -363,6 +358,7 @@ class Gateway:
         self.stats = Usage(self)
         self.backends = self.build_backends(config)
         self.sandbox = OneToolSandbox(self)
+        self.reports = Status(self)
 
         self.discovery = Discovery(self)
 
@@ -538,28 +534,6 @@ class Gateway:
         except RuntimeError:
             pass  # No request in flight, so only listen streams hear it.
 
-    def proxy_warnings(self) -> list[str]:
-        proxied = self.listing.proxied()
-        # A server disabled, removed or switched to code mode since it was left out is not.
-        current = {backend.name for backend in proxied}
-        warnings = [
-            f"{name}: {text}" for name, text in self.listing.warnings.items() if name in current
-        ]
-        for backend in proxied:
-            if backend.tools is None:
-                continue
-            names = [
-                (
-                    tool.name[len(backend.name) + 1 :],
-                    backend.renamed.get(tool.name[len(backend.name) + 1 :]),
-                )
-                for tool in backend.tools
-            ]
-            for rule in backend.config.proxy or ():
-                if not any(matches(rule, new, old or new) for new, old in names):
-                    warnings.append(f"{backend.name}: proxy matches no allowed tool: {rule}")
-        return warnings
-
     def example(self) -> str:
         """A call line with a real configured server name, never the word `server`."""
         names = [name for name, backend in self.backends.items() if backend.enabled]
@@ -660,132 +634,7 @@ class Gateway:
         Connects to no server.
         """
         imports = await self.sandbox.probe_imports([check] if check else PROBED)
-        return await self.status_report(imports)
-
-    async def status_report(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
-        """The status snapshot with its usage section, which reads the usage file."""
-        data = self.status_snapshot(imports)
-        data["usage"] = self.protect_value(await self.stats.summary())
-        return data
-
-    def server_detail(self, name: str) -> dict[str, Any]:
-        """One server's status with its instructions, which overviews leave out."""
-        backend = self.backends[name]
-        return cast(
-            dict[str, Any],
-            self.protect_value(
-                {
-                    "server": name,
-                    **self.server_status(name),
-                    "renamed": backend.renamed or None,
-                    "instructions": backend.native_instructions,
-                    "instructions_truncated": backend.instructions_truncated or None,
-                    "configured_instructions": backend.config.instructions,
-                }
-            ),
-        )
-
-    def server_status(self, name: str) -> dict[str, Any]:
-        """One server's state, with empty fields left out. Its renames are in its detail."""
-        backend = self.backends[name]
-        listed = self.listing.reasons(backend) if self.listing.lists(backend) else None
-        return cast(
-            dict[str, Any],
-            self.protect_value(
-                compact(
-                    {
-                        "transport": backend.config.transport,
-                        "configured_enabled": backend.config.enabled,
-                        "session_enabled": backend.enabled,
-                        "state": backend.state,
-                        "tool_count": backend.tool_count,
-                        "allowed": f"{len(backend.tools)} of {backend.upstream_count}"
-                        if backend.tools is not None and backend.upstream_count is not None
-                        else None,
-                        "last_error": backend.last_error,
-                        "description": backend.config.description,
-                        "source": backend.config.source,
-                        "warnings": backend.warnings,
-                        "mode": self.listing.mode(backend),
-                        "fast_start": backend.fast_start,
-                        **backend.source,
-                        "listed": listed,
-                        "failure": backend.failure_info,
-                    }
-                )
-            ),
-        )
-
-    def status_snapshot(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
-        warnings = [
-            f"{name}: {warning}"
-            for name, backend in self.backends.items()
-            for warning in backend.warnings
-        ]
-        warnings.extend(self.proxy_warnings())
-        if self.reconnect:
-            warnings.append("the listed tools changed; reconnect the client to see them")
-        if self.stats.warning:
-            warnings.append(self.stats.warning)
-        # A server not used yet is not a problem; only a failure or a missing login is.
-        troubled = [
-            name
-            for name, backend in self.backends.items()
-            if backend.enabled and backend.state in {"error", "needs_login"}
-        ]
-        warnings.extend(
-            f"{name}: {self.backends[name].state}; use onetool_servers status/enable"
-            for name in troubled
-        )
-        data = {
-            "state": "degraded" if troubled else "ok",
-            "warnings": warnings,
-            "last_failure": self.last_failure,
-            "sandbox": {
-                "session": self.sandbox.session_status(),
-                "imports": imports or dict(self.sandbox.import_cache),
-                "unsupported": sorted(UNSUPPORTED),
-                "limits": {
-                    **self.config.model.execution.model_dump(),
-                    "max_memory": self.config.model.session.max_memory_bytes,
-                },
-            },
-            "runtime": {
-                "onetool": __version__,
-                "fastmcp": version("fastmcp"),
-                "mcp": version("mcp"),
-                "python": platform.python_version(),
-                "os": platform.system(),
-                "architecture": platform.machine(),
-                "mode": "frozen" if getattr(sys, "frozen", False) else "source",
-                "executable": sys.executable,
-                "config": str(self.config.path),
-                "pid": os.getpid(),
-                "start_time": self.start_time,
-                "config_revision": self.revision,
-            },
-            "servers": {name: self.server_status(name) for name in self.backends},
-            "config": {
-                "execution": self.config.model.execution.model_dump(),
-                "logging": {
-                    **self.config.model.logging.model_dump(),
-                    "current_level": logging.getLevelName(self.logger.getEffectiveLevel()),
-                },
-                "server_timeouts": {
-                    name: backend.config.timeout_seconds for name, backend in self.backends.items()
-                },
-                "environment": self.config.redacted_env(),
-                "sources": [str(source) for source in self.config.sources],
-                # Only servers defined in an included file; the rest are in `config`.
-                "server_sources": {
-                    name: str(source)
-                    for name, source in self.config.server_sources.items()
-                    if source != self.config.path
-                },
-                "secrets_file": str(self.config.secrets_path) if self.config.secrets_path else None,
-            },
-        }
-        return cast(dict[str, Any], self.protect_value(data))
+        return await self.reports.status_report(imports)
 
     async def reload(self) -> dict[str, object]:
         """Reread the config file, then reset every server and the Python session.

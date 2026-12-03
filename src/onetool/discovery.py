@@ -367,7 +367,7 @@ class Discovery:
         servers = {
             name: {key: status[key] for key in OVERVIEW if key in status}
             for name in gateway.backends
-            if (status := gateway.server_status(name))
+            if (status := gateway.reports.server_status(name))
         }
         if not query:
             data: dict[str, Any] = {
@@ -387,7 +387,7 @@ class Discovery:
         elif query in servers:
             backend = gateway.backends[query]
             data = {
-                **gateway.server_detail(query),
+                **gateway.reports.server_detail(query),
                 "tools": [self.tool_detail(tool, detail) for tool in backend.tools or ()],
             }
             if backend.state == "ready":
@@ -452,7 +452,7 @@ class Discovery:
         return cast(dict[str, Any], self.tool_detail(tool, "full"))
 
     async def servers(self, pattern: str = "") -> dict[str, Any]:
-        servers = {name: self.gateway.server_status(name) for name in self.gateway.backends}
+        servers = {name: self.gateway.reports.server_status(name) for name in self.gateway.backends}
         return {
             name: info for name, info in servers.items() if not pattern or matches(pattern, name)
         }
