@@ -1,0 +1,251 @@
+"""The shared gateway: one HTTP gateway process, attach clients over stdio, and refusals."""
+
+import asyncio
+import json
+import os
+import sys
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
+from typing import IO, Any
+
+import httpx2
+import pytest
+import yaml
+from fastmcp import Client
+from fastmcp.client.messages import MessageHandler
+from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
+from mcp import types as mt
+from test_gateway import MODE, eventually, stdio
+
+from onetool import __version__
+from onetool.shared import DISCOVERY, LOCK, discover, held
+
+
+def log_file(path: Path) -> IO[str]:
+    return open(path, "w")
+
+
+@asynccontextmanager
+async def shared_gateway(
+    config: Path,
+) -> AsyncIterator[tuple[asyncio.subprocess.Process, dict[str, Any]]]:
+    log = log_file(config.parent / "shared.log")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "onetool",
+        "serve",
+        "--shared",
+        "--config",
+        str(config),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=log,
+    )
+    discovery = config.parent / "runtime" / DISCOVERY
+
+    async def written() -> bool:
+        try:
+            return bool(json.loads(discovery.read_text())["pid"] == process.pid)
+        except (OSError, ValueError):
+            return False
+
+    try:
+        await eventually(written)
+        yield process, json.loads(discovery.read_text())
+    finally:
+        if process.returncode is None:
+            process.terminate()
+            await process.wait()
+        log.close()
+
+
+def attach(config: Path, project: Path, log: str) -> StdioTransport:
+    project.mkdir(exist_ok=True)
+    return StdioTransport(
+        sys.executable,
+        ["-m", "onetool", "serve", "--attach", "--config", str(config)],
+        cwd=str(project),
+        log_file=config.parent / log,
+    )
+
+
+async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    events = tmp_path / "events.jsonl"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio(events)}}))
+    changed = asyncio.Event()
+
+    class Handler(MessageHandler):
+        async def on_tool_list_changed(self, message: mt.ToolListChangedNotification) -> None:
+            changed.set()
+
+    async with shared_gateway(config) as (process, info):
+        assert info["version"] == __version__ and info["url"].startswith("http://127.0.0.1:")
+        assert (tmp_path / "runtime" / DISCOVERY).stat().st_mode & 0o077 == 0
+        one, two = (
+            attach(config, tmp_path / "one", "one.log"),
+            attach(config, tmp_path / "two", "two.log"),
+        )
+        async with (
+            Client(one, timeout=20, mode=MODE, message_handler=Handler()) as first,
+            Client(two, timeout=20, mode=MODE) as second,
+        ):
+            tools = {tool.name: tool for tool in await first.list_tools()}
+            # No persistent Python session in a shared gateway until sessions are per client.
+            assert "session" not in tools["execute"].input_schema["properties"]
+            for client in (first, second):
+                result = await client.call_tool(
+                    "execute", {"code": "return await alpha.add(a=1, b=2)"}
+                )
+                assert result.structured_content == {"value": 3}
+
+            stored = await first.call_tool("onetool_results", {"action": "write", "value": "x"})
+            handle = stored.structured_content["handle"]
+            mine = await first.call_tool("onetool_results", {"action": "list"})
+            theirs = await second.call_tool("onetool_results", {"action": "list"})
+            assert [item["handle"] for item in mine.structured_content["results"]] == [handle]
+            assert theirs.structured_content["results"] == []
+            purged = await second.call_tool("onetool_results", {"action": "purge"})
+            assert purged.structured_content == {"deleted": 0}
+
+            status = (await second.call_tool("onetool_status", {})).structured_content
+            assert {client["project"] for client in status["clients"]} == {"one", "two"}
+            assert str(tmp_path) not in json.dumps(status["clients"])
+
+            # Another client's reload changes what is listed; the first client hears it, on
+            # a listen stream (2026-07-28) or as a plain notification (2025-11-25).
+            async with AsyncExitStack() as stack:
+                if MODE == "auto":
+                    changes = await stack.enter_async_context(first.listen(tools_list_changed=True))
+                config.write_text(
+                    yaml.safe_dump(
+                        {"version": 4, "servers": {"alpha": stdio(events, mode="proxy")}}
+                    )
+                )
+                await second.call_tool("onetool_reload", {})
+                if MODE == "auto":
+                    await asyncio.wait_for(anext(aiter(changes)), 10)
+                else:
+                    await asyncio.wait_for(changed.wait(), 10)
+
+            # Proxy-mode tools, metadata, errors and cancellation pass through unchanged.
+            direct = StreamableHttpTransport(
+                info["url"], headers={"Authorization": f"Bearer {info['token']}"}
+            )
+            async with Client(direct, timeout=20, mode=MODE) as plain:
+                expected = [tool.model_dump() for tool in await plain.list_tools()]
+            relayed = [tool.model_dump() for tool in await first.list_tools()]
+            assert relayed == expected and "alpha_add" in {tool["name"] for tool in relayed}
+            failed = await first.call_tool("alpha_fail", {}, raise_on_error=False)
+            assert failed.is_error and "fixture deliberate error" in failed.content[0].text
+            call = asyncio.create_task(first.call_tool("alpha_delay", {"seconds": 30}))
+
+            async def recorded(name: str) -> bool:
+                return name in events.read_text()
+
+            await eventually(lambda: recorded("delay-start"))
+            call.cancel()
+            await eventually(lambda: recorded("delay-cancelled"))
+
+        # A second shared gateway for the same config is refused while this one runs.
+        again = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "onetool",
+            "serve",
+            "--shared",
+            "--config",
+            str(config),
+            stdin=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await again.communicate()
+        assert again.returncode == 1 and b"already running" in err
+        assert f"process {process.pid}".encode() in err
+
+        await refusals(info, tmp_path)
+
+    assert not (tmp_path / "runtime" / DISCOVERY).exists()
+    log = (tmp_path / "shared.log").read_text()
+    assert "request_refused" in log and "client_id=" in log and "project=one" in log
+    assert info["token"] not in log and str(tmp_path / "one") not in log
+
+
+async def test_a_killed_gateway_leaves_a_stale_file_the_next_start_replaces(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {}}))
+    async with shared_gateway(config) as (process, first):
+        process.kill()
+        await process.wait()
+    assert (tmp_path / "runtime" / DISCOVERY).exists()
+    async with (
+        shared_gateway(config) as (_, second),
+        Client(attach(config, tmp_path / "project", "attach.log"), timeout=20, mode=MODE) as client,
+    ):
+        assert second["token"] != first["token"]
+        assert await client.call_tool("onetool_status", {})
+    assert "gateway_attached" in (tmp_path / "attach.log").read_text()
+
+
+async def refusals(info: dict[str, Any], project: Path) -> None:
+    """Token, Host, Origin and the project header are checked before anything runs."""
+    initialize = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "raw", "version": "1"},
+        },
+    }
+    accept = {"Accept": "application/json, text/event-stream"}
+    token = {"Authorization": f"Bearer {info['token']}"}
+    async with httpx2.AsyncClient(timeout=10) as http:
+        cases = [
+            ({}, 401),
+            ({"Authorization": "Bearer wrong"}, 401),
+            ({**token, "Origin": "https://attacker.test"}, 403),
+            ({**token, "Host": "attacker.test"}, 421),
+            ({**token, "X-OneTool-Project": "relative/folder"}, 200),
+            ({**token, "X-OneTool-Client": "not valid!"}, 200),
+            ({**token, "X-OneTool-Project": str(project)}, 200),
+        ]
+        for headers, status in cases:
+            response = await http.post(info["url"], json=initialize, headers={**accept, **headers})
+            assert response.status_code == status, headers.keys()
+            if (
+                headers.get("X-OneTool-Project") == "relative/folder"
+                or "X-OneTool-Client" in headers
+            ):
+                assert "error" in response.text and "-32602" in response.text
+
+
+async def test_attach_without_a_shared_gateway_serves_privately(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    async with Client(
+        attach(config, tmp_path / "project", "attach.log"), timeout=20, mode=MODE
+    ) as client:
+        result = await client.call_tool("execute", {"code": "return await alpha.add(a=2, b=2)"})
+        assert result.structured_content == {"value": 4}
+    assert "gateway_private" in (tmp_path / "attach.log").read_text()
+
+
+def test_discovery_is_stale_without_its_lock_and_checks_the_version(tmp_path: Path) -> None:
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / DISCOVERY).write_text(json.dumps({"url": "u", "token": "t", "version": "0.0"}))
+    assert discover(runtime) is None  # Nobody holds the lock: left from a crash.
+    if sys.platform == "win32":
+        pytest.skip("no file locks on Windows")
+    with open(runtime / LOCK, "a") as lock:
+        assert held(lock)
+        with pytest.raises(RuntimeError, match=rf"0\.0 and this is {__version__}"):
+            discover(runtime)
+        (runtime / DISCOVERY).write_text(json.dumps({"version": __version__, "pid": os.getpid()}))
+        assert discover(runtime) == {"version": __version__, "pid": os.getpid()}

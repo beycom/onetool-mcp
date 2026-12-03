@@ -694,7 +694,7 @@ class OneToolSandbox:
 
     def session_status(self) -> dict[str, Any]:
         """The caller's session, and each named session by name."""
-        enabled = self.gateway.config.model.session.enabled
+        enabled = self.gateway.session_enabled()
         found = self.session(None).status(enabled)
         named = {
             name: session.status(enabled)
@@ -779,7 +779,7 @@ class OneToolSandbox:
         }
 
         async def feed() -> Any:
-            if not gateway.config.model.session.enabled:
+            if not gateway.session_enabled():
                 pool = await self.open()
                 async with pool.checkout(
                     limits=self.limits(persistent=False), script_name="submitted.py"

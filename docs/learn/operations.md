@@ -94,3 +94,23 @@ At every level, the log leaves out code, arguments, results, header values and e
 ## Several agents, one config folder
 
 Several clients can each run their own OneTool against one config folder and one secrets file. Each log line names its process (`pid=`) and client, a lock file beside the log makes rotation safe for every writer, and each usage line names its client. The tool-list cache is shared and written atomically. Stored results and the Python session belong to each process.
+
+## One gateway for every client
+
+Each `onetool serve` starts its own servers. With several agents open, one shared gateway can serve them all instead:
+
+```bash
+onetool serve --shared --config /abs/path/.onetool/onetool.yaml
+```
+
+Then give each MCP client `onetool serve --attach --config /abs/path/.onetool/onetool.yaml`. The attach process starts no server and runs no Python; it relays its client to the shared gateway over one HTTP connection, including tool-list changes. In our measurements it starts in about 0.5 s, uses about 105 MiB and adds about 1.5 ms per call. When no shared gateway runs, `--attach` serves privately, exactly as `serve` does, and logs `gateway_private`. Nothing starts a shared gateway for you.
+
+The shared gateway writes `runtime/gateway.json` beside the config, readable only by you, with its address, a token made at each start, its process ID and version, and holds `runtime/gateway.lock` while it runs. A second `--shared` for the same config fails, and so does an attach to a gateway of another OneTool version: stop the old gateway and start it again.
+
+What changes in a shared gateway:
+
+- Servers, their logins and the tool-list cache are shared. A reload or a server control acts for every client.
+- Servers run with the shared gateway's environment and working folder, not the client's. Put per-project values in the config or the secrets file.
+- Each client sees and purges only its own stored results.
+- There is no persistent Python session yet: each execution starts fresh, as with `session.enabled: false`.
+- Log and usage lines carry the client's ID and its project folder's name, and `onetool_status` lists the connected `clients`.

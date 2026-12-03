@@ -152,10 +152,10 @@ A result over the inline cap is saved, and a receipt with `handle`, `path`, `siz
 | `toc` | `results.toc(handle)` | Markdown headings, or the keys, types and sizes of structured data |
 | `query` | `results.query(handle, expression)` | A JMESPath expression over stored JSON or YAML |
 | `append` | `results.append(handle, value)` | Add text to a stored result, keeping its handle |
-| `list` | `results.list()` | Every handle in this process, with format and source |
+| `list` | `results.list()` | Every handle of this client, with format and source |
 | `inspect` | `results.inspect(handle)` | Format, size, line count and error flag of one result |
 | `delete` | `results.delete(handle)` | Remove one result |
-| `purge` | `results.purge()` | Remove every result |
+| `purge` | `results.purge()` | Remove every result of this client |
 
 ## Server controls
 

@@ -152,6 +152,9 @@ class Usage:
         client = self.gateway.identity.client
         now = time.time()
         record = {"time": now, **record, "client": client[0] if client else None}
+        caller = self.gateway.identity.caller.get()
+        if caller is not None:
+            record.update(client=caller.name, client_id=caller.id)
         day = utc_day(now)
         path = self.day_file(day)
         try:

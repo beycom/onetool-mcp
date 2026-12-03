@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import sys
+from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, cast
 
@@ -123,7 +124,7 @@ class Status:
             f"{name}: {self.gateway.backends[name].state}; use onetool_servers status/enable"
             for name in troubled
         )
-        data = {
+        data: dict[str, Any] = {
             "state": "degraded" if troubled else "ok",
             "warnings": warnings,
             "last_failure": self.gateway.last_failure,
@@ -174,4 +175,15 @@ class Status:
                 else None,
             },
         }
+        if self.gateway.shared is not None:
+            data["clients"] = [
+                {
+                    "id": caller.id,
+                    "client": caller.name,
+                    "project": caller.project_name,
+                    "since": datetime.fromtimestamp(caller.since, UTC).isoformat(),
+                    "last_request": datetime.fromtimestamp(caller.last, UTC).isoformat(),
+                }
+                for caller in reversed(self.gateway.identity.callers.values())
+            ]
         return cast(dict[str, Any], self.gateway.protection.protect_value(data))

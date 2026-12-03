@@ -29,6 +29,14 @@ def build_parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
         command.add_argument("--secrets", type=Path)
+        if name == "serve":
+            mode = command.add_mutually_exclusive_group()
+            mode.add_argument(
+                "--shared", action="store_true", help="serve every client over local HTTP"
+            )
+            mode.add_argument(
+                "--attach", action="store_true", help="use the shared gateway when one runs"
+            )
     init = commands.add_parser("init", help="create a starter config explicitly")
     init.add_argument(
         "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}"
@@ -147,7 +155,12 @@ def serve(args: argparse.Namespace) -> int:
         # These imports can create runtime objects; validation never imports them.
         from onetool import gateway
 
-        gateway.serve(config)
+        if args.shared:
+            gateway.serve_shared(config)
+        elif args.attach:
+            gateway.serve_attached(config)
+        else:
+            gateway.serve(config)
     except KeyboardInterrupt:
         return 0
     except Exception as exc:

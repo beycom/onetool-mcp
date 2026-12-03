@@ -53,6 +53,10 @@ OneTool removes credential values from logs, errors and status. A value is maske
 
 Values from the secrets file are also removed from tool results, both returned and stored. Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either, so keep ordinary settings such as a site address there and credentials in the secrets file.
 
+## A shared gateway
+
+[`onetool serve --shared`](operations.md#one-gateway-for-every-client) listens on `127.0.0.1` only. Every request must carry the token from `runtime/gateway.json`, which is made fresh at each start and readable only by you, and requests whose `Host` or `Origin` is not local are refused, so a web page cannot reach the gateway. A client's project folder must be an existing absolute folder; logs and status show only its name. Anyone who can read your files can read the token, as they could read your config.
+
 ## What OneTool never does
 
 - Log code, arguments, results, header values or environment values, at any level. Upstream servers' stderr is discarded for the same reason.

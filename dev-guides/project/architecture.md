@@ -30,6 +30,10 @@ Runtime ContextVars carry the execution deadline, the request ID for log correla
 
 `usage.py` appends one line per completed call to a daily file and totals them off the event loop. `protection.py` is the one writer of the redaction values and masks values, results and errors with one walker; `status.py` builds the status reports. `diagnostics.py` formats events as text or JSON, redacts masks, caps each record at 8 KiB and rotates a shared log file under a lock file. OAuth tokens use upstream `KeyringStore` behind a check that every backend in the keyring chain is secure.
 
+## Shared gateway
+
+`onetool serve --shared` runs the same `Gateway` over Streamable HTTP on `127.0.0.1`, with a socket bound before `shared.py` writes the discovery file, a per-start `TokenVerifier` and FastMCP's Host and Origin guard. `GatewayCalls` reads the `X-OneTool-Client` and `X-OneTool-Project` headers into `Identity`'s per-request caller, which log lines, usage lines, result owners and status read; over stdio the caller is unset and one client identity serves the process. `onetool serve --attach` is a `FastMCPProxy` over one persistent `StatefulProxyClient` whose `listen` stream relays list changes to its stdio client. Shared mode turns off the persistent Python session until sessions are per client.
+
 ## Stand-ins for upstream gaps
 
 Where FastMCP or the MCP SDK lacks a public hook, OneTool keeps a small local stand-in and a drafted upstream issue in planning (`planning/features/done/[gateway]-v4/upstream-gaps.md`). Each stand-in's comment names its draft. Delete the stand-in when a tested upstream API replaces it. The source builds without planning.

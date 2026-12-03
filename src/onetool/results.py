@@ -28,6 +28,7 @@ from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 from onetool.diagnostics import event
+from onetool.shared import held
 
 try:
     import fcntl
@@ -43,10 +44,10 @@ ACTIONS = {
     "toc": "Markdown headings, or the keys, types and sizes of structured data",
     "query": "A JMESPath expression over stored JSON or YAML",
     "append": "Add text to a stored result, keeping its handle",
-    "list": "Every handle in this process, with format and source",
+    "list": "Every handle of this client, with format and source",
     "inspect": "Format, size, line count and error flag of one result",
     "delete": "Remove one result",
-    "purge": "Remove every result",
+    "purge": "Remove every result of this client",
 }
 
 
@@ -77,21 +78,11 @@ class ResultEntry:
     source: str | None
     is_error: bool
     created: float
+    owner: str | None
 
 
 # A stored result's preview: enough to see its shape, never most of the inline cap.
 PREVIEW_BYTES = 2048
-
-
-def held(lock: IO[str]) -> bool:
-    """Take an exclusive lock without waiting; False while another process holds it."""
-    if fcntl is None:
-        return True
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
 
 
 class ResultFiles:
@@ -108,8 +99,11 @@ class ResultFiles:
         folder: Path,
         *,
         protect: Callable[[Any], Any] | None = None,
+        owner: Callable[[], str | None] = lambda: None,
     ):
         self.folder = folder
+        # The calling client; in a shared gateway, list and purge see only its own results.
+        self.owner = owner
         self.lock: IO[str] | None = None
         self.protect = protect or (lambda value: value)
         self.worker_lock = asyncio.Lock()
@@ -232,7 +226,9 @@ class ResultFiles:
         )
         self._add(
             handle,
-            ResultEntry(path, len(raw), kind, detected, source, result.is_error, time.time()),
+            ResultEntry(
+                path, len(raw), kind, detected, source, result.is_error, time.time(), self.owner()
+            ),
         )
         receipt: dict[str, Any] = {
             "handle": handle,
@@ -585,16 +581,18 @@ class ResultFiles:
                             "is_error": e.is_error,
                         }
                         for h, e in self.entries.items()
+                        if e.owner == self.owner()
                     ]
                 }
             )
         if action == "write":
             return self._write(value, source)
         if action == "purge":
-            count = len(self.entries)
-            for each in list(self.entries):
+            owner = self.owner()
+            mine = [handle for handle, entry in self.entries.items() if entry.owner == owner]
+            for each in mine:
                 self._remove(each, "deleted")
-            return {"deleted": count}
+            return {"deleted": len(mine)}
         if action == "query":
             return await self.worker(lambda: self.query(handle, expression))
         if action == "grep":

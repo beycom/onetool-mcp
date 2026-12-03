@@ -7,8 +7,11 @@ import logging
 import os
 import re
 import sys
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -40,6 +43,8 @@ class Redactor:
 FIELDS = (
     "pid",
     "client",
+    "client_id",
+    "project",
     "request_id",
     "client_version",
     "protocol",
@@ -123,18 +128,58 @@ class EventFormatter(logging.Formatter):
         return text
 
 
+@dataclass
+class Caller:
+    """One client of a shared gateway, from its request headers."""
+
+    id: str
+    project: str | None
+    name: str | None
+    since: float
+    last: float
+
+    @property
+    def project_name(self) -> str | None:
+        """Only the project folder's base name is ever logged or reported."""
+        return Path(self.project).name if self.project else None
+
+
 class Identity(logging.Filter):
     """Every record names its process and, once known, its client, so several gateway
     processes sharing one log can be told apart. The one owner of the client identity:
-    its name, version and protocol."""
+    over stdio one client's name, version and protocol; in a shared gateway, the caller
+    of each request."""
 
     def __init__(self) -> None:
         super().__init__()
         self.client: tuple[str, str, str] | None = None
+        self.caller: ContextVar[Caller | None] = ContextVar("caller", default=None)
+        # Recent callers of a shared gateway, least recently seen first, for status.
+        self.callers: OrderedDict[str, Caller] = OrderedDict()
+
+    def enter(self, client_id: str, project: str | None, name: str | None, now: float) -> Caller:
+        caller = self.callers.pop(client_id, None)
+        if caller is None:
+            caller = Caller(client_id, project, name, now, now)
+        caller.project, caller.name, caller.last = project, name or caller.name, now
+        self.callers[client_id] = caller
+        while len(self.callers) > 256:
+            self.callers.popitem(last=False)
+        return caller
+
+    def caller_id(self) -> str | None:
+        caller = self.caller.get()
+        return caller.id if caller is not None else None
 
     def filter(self, record: logging.LogRecord) -> bool:
         record.pid = os.getpid()
-        if self.client is not None and not hasattr(record, "client"):
+        caller = self.caller.get()
+        if caller is not None:
+            record.client_id = caller.id
+            record.project = caller.project_name
+            if caller.name is not None and not hasattr(record, "client"):
+                record.client = caller.name
+        elif self.client is not None and not hasattr(record, "client"):
             record.client = self.client[0]
         return True
 

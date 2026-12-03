@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import signal
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
@@ -20,12 +22,13 @@ from typing import Annotated, Any, cast
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.experimental.transforms.code_mode import CodeMode
-from fastmcp.server.dependencies import get_context
+from fastmcp.server.dependencies import get_context, get_http_headers
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.transforms import Transform
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.tool_transform import forward
 from mcp import types as mt
+from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
 from onetool import __version__
@@ -35,6 +38,7 @@ from onetool.backend import (
 from onetool.catalog import Catalog
 from onetool.config import LoadedConfig
 from onetool.diagnostics import (
+    Caller,
     Identity,
     Redactor,
     event,
@@ -57,6 +61,14 @@ from onetool.sandbox import (
     Presentation,
 )
 from onetool.session import SESSION_NAME, session_name
+from onetool.shared import (
+    CLIENT_HEADER,
+    CLIENT_ID,
+    PROJECT_HEADER,
+    SharedGateway,
+    attach_proxy,
+    discover,
+)
 from onetool.status import Status
 from onetool.usage import Usage
 
@@ -139,7 +151,7 @@ class ClientHints(Transform):
         return self.decorate(tool) if tool is not None else None
 
     def decorate(self, tool: Tool) -> Tool:
-        if tool.name == "execute" and self.gateway.config.model.session.enabled:
+        if tool.name == "execute" and self.gateway.session_enabled():
             tool = self.with_session(tool)
         meta = client_hints(self.gateway.config, tool.name)
         update: dict[str, Any] = {}
@@ -173,6 +185,7 @@ class GatewayCalls(Middleware):
             "prompts/get",
         } and not str(name).startswith("onetool_")
         gateway = self.gateway
+        caller = gateway.identity.caller.set(gateway.caller(context))
         gateway.note_client(context)
         if context.method == "logging/setLevel":
             gateway.set_log_level(getattr(context.message, "level", None))
@@ -189,6 +202,7 @@ class GatewayCalls(Middleware):
         finally:
             gateway.catalog_allowed.reset(token)
             gateway.prompt_or_resource.reset(listing_token)
+            gateway.identity.caller.reset(caller)
             event(
                 gateway.logger,
                 "request",
@@ -361,9 +375,15 @@ class GatewayCalls(Middleware):
 
 class Gateway:
     def __init__(
-        self, config: LoadedConfig, logger: logging.Logger, redact: Redactor, identity: Identity
+        self,
+        config: LoadedConfig,
+        logger: logging.Logger,
+        redact: Redactor,
+        identity: Identity,
+        shared: SharedGateway | None = None,
     ):
         self.config = config
+        self.shared = shared  # Serving many clients over HTTP, not one over stdio
         self.logger = logger
         self.protection = Protection(self, redact)
         self.identity = identity  # The client, for log lines and usage records
@@ -389,6 +409,7 @@ class Gateway:
             config.model.execution.max_output_bytes,
             config.runtime / "results",
             protect=self.protection.protect_value,
+            owner=identity.caller_id,
         )
         self.operations = Operations(self)
         self.stats = Usage(self)
@@ -425,6 +446,7 @@ class Gateway:
             instructions=self.instructions(),
             lifespan=self.lifespan,
             middleware=[GatewayCalls(self)],
+            auth=shared.auth if shared is not None else None,
         )
         self.server.provider_error_strategy = "raise"
         self.server.mount(code)
@@ -474,11 +496,33 @@ class Gateway:
             return error
         return f"{error}\nArguments of {name}: {json.dumps(tool.parameters, separators=(',', ':'))}"
 
+    def session_enabled(self) -> bool:
+        """A shared gateway keeps no persistent Python session until sessions are per client."""
+        return self.config.model.session.enabled and self.shared is None
+
+    def caller(self, context: MiddlewareContext[Any]) -> Caller | None:
+        """A shared gateway's caller, from the request's client and project headers."""
+        if self.shared is None:
+            return None
+        headers = get_http_headers(include={CLIENT_HEADER, PROJECT_HEADER})
+        client_id = headers.get(CLIENT_HEADER, "url")
+        project = headers.get(PROJECT_HEADER) or None
+        if not CLIENT_ID.fullmatch(client_id):
+            raise MCPError(mt.INVALID_PARAMS, "invalid client ID")
+        if project is not None and not (os.path.isabs(project) and os.path.isdir(project)):
+            raise MCPError(
+                mt.INVALID_PARAMS, "the project folder must be an existing absolute folder"
+            )
+        ctx = context.fastmcp_context
+        params = ctx.session.client_params if ctx is not None else None
+        name = params.client_info.name if params is not None else None
+        return self.identity.enter(client_id, project, name, time.time())
+
     def note_client(self, context: MiddlewareContext[Any]) -> None:
         """Log the client once: its name, version and protocol, from public request state."""
         ctx = context.fastmcp_context
         params = ctx.session.client_params if ctx is not None else None
-        if params is None:
+        if params is None or self.shared is not None:
             return
         client = (params.client_info.name, params.client_info.version, params.protocol_version)
         if client != self.identity.client:
@@ -659,3 +703,41 @@ def built(config: LoadedConfig) -> Iterator[Gateway]:
 def serve(config: LoadedConfig) -> None:
     with built(config) as gateway:
         gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
+
+
+def serve_shared(config: LoadedConfig) -> None:
+    """Serve every client over Streamable HTTP on 127.0.0.1, behind a per-start token."""
+
+    def stop(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    # uvicorn shuts down gracefully on SIGTERM, then raises it again; as an exception
+    # instead of the default exit, the gateway's own shutdown and this cleanup still run.
+    signal.signal(signal.SIGTERM, stop)
+    with logging_context(config) as (logger, redact, identity):
+        shared = SharedGateway(config.runtime, logger)
+        try:
+            gateway = Gateway(config, logger, redact, identity, shared)
+            event(logger, "gateway_shared", transport="http")
+            gateway.server.run(
+                transport="http",
+                show_banner=False,
+                log_level="critical",
+                host="127.0.0.1",
+                sockets=[shared.socket],
+                host_origin_protection=True,
+            )
+        finally:
+            shared.close()
+
+
+def serve_attached(config: LoadedConfig) -> None:
+    """Relay this stdio client to the running shared gateway, or serve it privately."""
+    info = discover(config.runtime)
+    if info is None:
+        with built(config) as gateway:
+            event(gateway.logger, "gateway_private", transport="stdio")
+            gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
+        return
+    with logging_context(config) as (logger, _, _):
+        attach_proxy(info, logger).run(transport="stdio", show_banner=False, log_level="CRITICAL")

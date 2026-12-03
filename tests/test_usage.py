@@ -16,6 +16,7 @@ from test_gateway import connected, execute, local, stdio
 
 from onetool import usage
 from onetool.config import StatsConfig
+from onetool.diagnostics import Identity
 
 SECRET = "usage-secret-value-0123"
 
@@ -51,7 +52,7 @@ def stub(directory: Path, **stats: object) -> usage.Usage:
             model=model,
             server_sources={},
         ),
-        identity=SimpleNamespace(client=None),
+        identity=Identity(),
         call_path=ContextVar("call_path", default="direct"),
         listing=SimpleNamespace(snapshot=dict),
         server_of=lambda name: None,
