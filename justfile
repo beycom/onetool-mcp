@@ -17,7 +17,7 @@ lint:
     uv run ruff format --check src tests scripts
 
 typecheck:
-    uv run mypy src scripts/release.py scripts/skill_reference.py
+    uv run mypy src scripts/release.py scripts/skill_reference.py scripts/bench.py
 
 # All tests, in parallel. Pass pytest arguments to pick files or tests. Work stealing keeps
 # a few slow tests from stretching the run.
@@ -54,6 +54,10 @@ test-installed python="3.12":
 # Run real Claude Code sessions with and without the ot skill and grade them (spends usage)
 skill-eval *args:
     uv run python tests/skill_eval/run.py {{ args }}
+
+# Measure listing size, start time, reply sizes and call overhead; fixtures unless --config
+bench *args:
+    uv run python scripts/bench.py "$@"
 
 # Regenerate skills/ot/reference.md from the code; tests fail when it is stale
 skill-reference:

@@ -1,0 +1,298 @@
+"""Measure what OneTool costs a client: listing size, start time, reply sizes, call overhead.
+
+Not part of `just check`. With no --config it measures the fixture servers, which needs no
+network or secrets. With --config it measures copies of that config in a temporary folder in
+two forms: every server in code mode, and every tool listed in full (what a client would load
+if it connected each server directly). Start times and replies are measured in code mode.
+
+Secrets stay where they are: the copies keep their ${NAME} references and the gateway reads
+the original secrets file by path. Only counts, sizes and times are printed and saved, to
+build/bench/.
+
+--tokens also asks the claude CLI how many input tokens each listing adds to a request, which
+spends a little model usage. --memory measures the gateway's peak memory while it passes one
+20 MiB result from the fixture, over stdio and over HTTP; it needs about 1.5 GB free.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import json
+import os
+import resource
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import mcp.types as mt
+import yaml
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "examples/fixtures.yaml"
+FIXTURE = ROOT / "tests/fixtures/fixture_server.py"
+PATH = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
+ENV = {**os.environ, "PATH": PATH, "ONETOOL_LOG_LEVEL": "WARNING"}
+KINDS = ("code", "full")
+
+
+def variant(source: dict[str, Any], base: Path, kind: str) -> dict[str, Any]:
+    """A copy of the config that runs from another folder, in one of the KINDS."""
+    if "include" in source:
+        raise SystemExit("bench does not follow include; point --config at one whole file")
+    config = copy.deepcopy(source)
+    config.get("logging", {}).pop("file", None)
+    for server in (config.get("servers") or {}).values():
+        if "cwd" in server:
+            server["cwd"] = os.path.normpath(base / server["cwd"])
+        command = server.get("command", "")
+        if "/" in command or "\\" in command:
+            server["command"] = os.path.normpath(base / command)
+        for key in ("mode", "proxy", "listing"):
+            server.pop(key, None)
+        for tool in (server.get("tools") or {}).values():
+            for key in ("listing", "code"):
+                (tool or {}).pop(key, None)
+        if kind == "full":
+            server["mode"], server["listing"] = "proxy", "full"
+    config["mode"] = "code" if kind == "code" else "proxy"
+    return config
+
+
+@asynccontextmanager
+async def gateway(config: Path, secrets: Path | None) -> AsyncIterator[Client[Any]]:
+    args = ["-m", "onetool", "serve", "--config", str(config)]
+    args += ["--secrets", str(secrets)] if secrets else []
+    transport = StdioTransport(sys.executable, args, env=ENV, cwd=str(config.parent))
+    try:
+        async with Client(transport) as client:
+            yield client
+    finally:
+        await transport.close()  # type: ignore[no-untyped-call]  # FastMCP leaves it unannotated
+
+
+async def call(client: Client[Any], name: str, arguments: dict[str, Any]) -> tuple[float, int]:
+    """One raw tools/call: its time in ms and the bytes of text the client receives.
+
+    The SDK's call_tool lists tools again after each call to check output schemas; a raw
+    request keeps that extra round trip out of the timing.
+    """
+    start = time.perf_counter()
+    result = await client.session.send_request(
+        mt.CallToolRequest(params=mt.CallToolRequestParams(name=name, arguments=arguments)),
+        mt.CallToolResult,
+    )
+    elapsed = (time.perf_counter() - start) * 1000
+    if result.is_error:
+        raise SystemExit(f"{name} failed: {result.content}")
+    return elapsed, sum(len(c.text.encode()) for c in result.content if c.type == "text")
+
+
+async def start(config: Path, secrets: Path | None, query: str) -> dict[str, Any]:
+    """Spawn, initialize and list tools, then search once."""
+    began = time.perf_counter()
+    async with gateway(config, secrets) as client:
+        listing = await client.list_tools_mcp()
+        ready = (time.perf_counter() - began) * 1000
+        search_ms, search_bytes = await call(client, "search", {"query": query})
+        return {
+            "ready_ms": ready,
+            "search_ms": search_ms,
+            "search_bytes": search_bytes,
+            "tools": len(listing.tools),
+            "listing_bytes": len(listing.model_dump_json(by_alias=True, exclude_none=True)),
+        }
+
+
+def median(samples: list[float]) -> float:
+    return round(statistics.median(samples), 1)
+
+
+async def calls(config: Path, kind: str, runs: int) -> dict[str, Any]:
+    """Fixture call overhead: one call through execute, ten chained in one execute, a direct
+    call to a listed tool, and the receipt that stands in for a 1 MB result."""
+    chain = "t = 0\nfor n in range(10):\n    t = (await alpha.add(a=t, b=n))['value']\nreturn t"
+    async with gateway(config, None) as client:
+        if kind == "full":
+            await call(client, "alpha_add", {"a": 1, "b": 2})
+            direct = [(await call(client, "alpha_add", {"a": 1, "b": 2}))[0] for _ in range(runs)]
+            return {"direct_call_ms": median(direct)}
+        code = {"code": "return await alpha.add(a=1, b=2)"}
+        await call(client, "execute", code)  # Connects the lazy server.
+        one = [(await call(client, "execute", code))[0] for _ in range(runs)]
+        ten = [(await call(client, "execute", {"code": chain}))[0] for _ in range(runs)]
+        _, receipt = await call(
+            client, "execute", {"code": "return await alpha.large(size=1_000_000)"}
+        )
+        return {
+            "execute_one_call_ms": median(one),
+            "execute_ten_calls_ms": median(ten),
+            "large_result_bytes": 1_000_000,
+            "receipt_bytes": receipt,
+        }
+
+
+def tokens(config: Path | None, secrets: Path | None, folder: Path) -> int:
+    """Input tokens of a one-word claude -p request, with every tool loaded up front."""
+    servers: dict[str, Any] = {}
+    if config:
+        args = ["-m", "onetool", "serve", "--config", str(config)]
+        args += ["--secrets", str(secrets)] if secrets else []
+        servers["ot"] = {"command": sys.executable, "args": args, "env": {"PATH": ENV["PATH"]}}
+    mcp = folder / f"mcp-{config.parent.name if config else 'none'}.json"
+    mcp.write_text(json.dumps({"mcpServers": servers}))
+    command = ["claude", "-p", "Reply with the word OK.", "--model", "haiku"]
+    command += ["--mcp-config", str(mcp), "--strict-mcp-config", "--output-format", "json"]
+    env = {**ENV, "ENABLE_TOOL_SEARCH": "false"}
+    done = subprocess.run(
+        command, cwd=folder, env=env, capture_output=True, text=True, timeout=300, check=True
+    )
+    usage = json.loads(done.stdout)["usage"]
+    keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    return sum(int(usage.get(key, 0)) for key in keys)
+
+
+MIB = 1 << 20
+
+
+def probe(url: str, size: int) -> None:
+    """--probe: one gateway passes one `size`-byte result; print the peak RSS of this
+    process's children in MiB. Run in its own process so earlier gateways don't count."""
+    server: dict[str, Any] = {"transport": "http", "url": url}
+    if url == "stdio":
+        server = {"transport": "stdio", "command": sys.executable, "args": [str(FIXTURE)]}
+    with tempfile.TemporaryDirectory() as temporary:
+        config = Path(temporary) / "onetool.yaml"
+        config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": server}}))
+        code = {"code": f"return len(await alpha.large(size={size}))"}
+
+        async def run() -> None:
+            async with gateway(config, None) as client:
+                await call(client, "execute", code)
+
+        asyncio.run(run())
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss  # Bytes on macOS, KiB on Linux
+    print(round(peak / (MIB if sys.platform == "darwin" else 1024)))
+
+
+def memory(size: int) -> dict[str, int]:
+    """Peak gateway RSS in MiB with no large result, then with one over stdio and over HTTP.
+    The HTTP fixture runs from this process, so its own memory stays out of the probe."""
+
+    def run(url: str, size: int) -> int:
+        command = [sys.executable, __file__, "--probe", url, str(size)]
+        done = subprocess.run(command, env=ENV, capture_output=True, text=True, check=True)
+        return int(done.stdout.split()[-1])
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    command = [sys.executable, str(FIXTURE), "--transport", "http", "--port", str(port)]
+    fixture = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.1)
+        return {
+            "result_mib": size // MIB,
+            "stdio_no_result_mib": run("stdio", 0),
+            "stdio_mib": run("stdio", size),
+            "http_mib": run(f"http://127.0.0.1:{port}/mcp", size),
+        }
+    finally:
+        fixture.terminate()
+        fixture.wait()
+
+
+async def measure(paths: dict[str, Path], secrets: Path | None, runs: int, query: str) -> Any:
+    report: dict[str, Any] = {}
+    cold, warm = [], []
+    for _ in range(runs):
+        shutil.rmtree(paths["code"].parent / "runtime", ignore_errors=True)
+        cold.append(await start(paths["code"], secrets, query))
+    for _ in range(runs):
+        warm.append(await start(paths["code"], secrets, query))
+    report["start"] = {
+        "cold_ready_ms": median([r["ready_ms"] for r in cold]),
+        "cold_first_search_ms": median([r["search_ms"] for r in cold]),
+        "warm_ready_ms": median([r["ready_ms"] for r in warm]),
+        "warm_first_search_ms": median([r["search_ms"] for r in warm]),
+        "search_reply_bytes": warm[-1]["search_bytes"],
+    }
+    full = await start(paths["full"], secrets, query)
+    report["listing"] = {
+        kind: {"tools": result["tools"], "bytes": result["listing_bytes"]}
+        for kind, result in (("code", warm[-1]), ("full", full))
+    }
+    async with gateway(paths["code"], secrets) as client:
+        report["replies"] = {
+            "help_bytes": (await call(client, "help", {}))[1],
+            "status_bytes": (await call(client, "onetool_status", {}))[1],
+        }
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", type=Path, default=FIXTURES)
+    parser.add_argument("--secrets", type=Path, help="default: secrets.yaml beside the config")
+    parser.add_argument("--runs", type=int, default=3, help="starts of each kind (default 3)")
+    parser.add_argument("--query", default="add", help="the search to time (default: add)")
+    parser.add_argument("--tokens", action="store_true", help="count tokens with claude -p")
+    parser.add_argument("--memory", action="store_true", help="peak RSS with a 20 MiB result")
+    parser.add_argument("--probe", nargs=2, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.probe:
+        return probe(args.probe[0], int(args.probe[1]))
+    config = args.config.resolve()
+    secrets = args.secrets or (config.parent / "secrets.yaml")
+    secrets = secrets if secrets.is_file() else None
+    source = yaml.safe_load(config.read_text())
+    servers = source.get("servers") or {}
+    report: dict[str, Any] = {
+        "servers": sum(1 for s in servers.values() if s.get("enabled", True)),
+        "runs": args.runs,
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+    }
+    with tempfile.TemporaryDirectory() as temporary:
+        paths = {}
+        for kind in KINDS:
+            folder = Path(temporary) / kind
+            folder.mkdir()
+            paths[kind] = folder / "onetool.yaml"
+            text = yaml.safe_dump(variant(source, config.parent, kind), sort_keys=False)
+            paths[kind].write_text(text)
+        report |= asyncio.run(measure(paths, secrets, args.runs, args.query))
+        if config == FIXTURES:
+            report["calls"] = asyncio.run(calls(paths["code"], "code", args.runs * 5))
+            report["calls"] |= asyncio.run(calls(paths["full"], "full", args.runs * 5))
+        if args.memory:
+            report["memory"] = memory(20 * MIB)
+        if args.tokens:
+            baseline = tokens(None, None, Path(temporary))
+            report["tokens"] = {
+                kind: tokens(paths[kind], secrets, Path(temporary)) - baseline for kind in KINDS
+            }
+    out = ROOT / "build/bench" / ("fixtures.json" if config == FIXTURES else "config.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2))
+    print(f"saved {out.relative_to(ROOT)}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
