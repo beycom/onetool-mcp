@@ -11,14 +11,17 @@ description = "Allowed patterns and paths"
 # PostHog project API keys are public client-side tokens (write-only).
 # sk-abc123... is the canonical fake key used by the redaction tests
 # (test_mem.py, test_llm.py, test_log_format.py) and their specs.
+# owned-test-secret-N is the fake value the masking tests pass to fixture servers
+# (tests/test_operations.py).
 regexes = [
     '''phc_[a-zA-Z0-9]+''',
     '''sk-abc123[a-z0-9]*''',
+    '''owned-test-secret-[0-9]+''',
 ]
 
 # Paths containing example/captured content
 paths = [
     '''\.browse/''',
     '''examples/data/\.browse/''',
-    '''openspec/.*/spec\.md''',
+    '''openspec/.*\.md''',
 ]
