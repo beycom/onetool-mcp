@@ -38,9 +38,17 @@ class ArgumentCuration(StrictModel):
     examples: list[Any] | None = None
 
 
+Mode = Literal["code", "proxy"]
+Detail = Literal["compact", "full", "name"]
+
+
 class ToolCuration(StrictModel):
     description: str | None = None
     enabled: bool = True
+    detail: Detail | None = None
+    code: bool = True
+    read_only: bool | None = None
+    destructive: bool | None = None
     tags: list[str] | None = None
     meta: dict[str, Any] | None = None
     arguments: dict[str, ArgumentCuration] = Field(default_factory=dict)
@@ -56,6 +64,9 @@ class Server(StrictModel):
     allow_tools: list[str] | None = None
     names: Literal["clean", "as_is"] = "clean"
     rename: dict[str, str] = Field(default_factory=dict)
+    mode: Mode | None = None
+    proxy: list[str] | None = None
+    detail: Detail = "compact"
 
     @field_validator("tools")
     @classmethod
@@ -64,11 +75,11 @@ class Server(StrictModel):
             raise ValueError("tool names must not be empty")
         return value
 
-    @field_validator("allow_tools")
+    @field_validator("allow_tools", "proxy")
     @classmethod
     def nonempty_patterns(cls, value: list[str] | None) -> list[str] | None:
         if value is not None and any(not name.strip() for name in value):
-            raise ValueError("allow_tools names must not be empty")
+            raise ValueError("names and patterns must not be empty")
         return value
 
     @field_validator("rename")
@@ -149,6 +160,7 @@ class GatewayConfig(StrictModel):
         "Never replay unknown outcomes. The ot agent skill describes these workflows."
     )
     client_hints: bool = True
+    mode: Mode = "code"
     version: int
     servers: dict[str, Annotated[StdioServer | HttpServer, Field(discriminator="transport")]]
     execution: Execution = Field(default_factory=Execution)

@@ -110,6 +110,8 @@ def render(listed: list[Any]) -> str:
         "- `await ot.search(query, detail, limit, read_only)`, `ot.help(query, detail)`,",
         "  `ot.tools(pattern, detail)`, `ot.tool_info(name)`, `ot.servers(pattern)` and",
         "  `ot.status()`: the same lookups as the client tools, inside Python.",
+        "- `await ot.stats(period, tool)`: usage counts per tool, call-form stumbles and",
+        "  suggested config changes. Connects nothing.",
         "",
         "A tool with an output schema returns a `dict`; a typed scalar arrives as",
         '`{"result": value}`. A tool without one has no declared shape: it returns a `dict` when',

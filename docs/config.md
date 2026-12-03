@@ -17,6 +17,7 @@ Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate key
 | `instructions` | Gateway guidance; built-in discovery/execution guidance by default |
 | `env` | Shared string values, also passed to every stdio server |
 | `client_hints` | `true` by default; `false` omits the client hints in [servers.md](servers.md#client-hints) |
+| `mode` | `code` by default; `proxy` puts every server without its own `mode` in [proxy mode](#proxy-mode) |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool` and sandbox helper names `ot`, `call_tool`, `call_tools`, `set_format`, `results` are reserved. Native namespaces normally produce `server_tool` names. If two server/tool combinations produce the same name, discovery/execution fails with both source names.
 
@@ -151,13 +152,56 @@ servers:
             hide: true
 ```
 
+## Proxy mode
+
+In `code` mode, the default, a server's tools are reached from Python in `execute` and the client lists only OneTool's own tools. In `proxy` mode the server's allowed tools are also listed to the client and called directly, so an image arrives as an image and each call passes the client's own approval prompt. Every allowed tool stays callable from Python in either mode, under the same name.
+
+| Key | Where | Meaning |
+| --- | --- | --- |
+| `mode` | top level, server | `code` or `proxy`; a server's own value wins |
+| `proxy` | server | Names or `*` patterns, matched on the clean or the server's own name; only these are listed. Without it, every allowed tool is listed |
+| `detail` | server, `tools` entry | `compact` (default): the first sentence and the argument names with the required list. `full`: as the server sends it. `name`: the name alone |
+| `code` | `tools` entry | `false` keeps the tool out of Python, so every use is a direct call |
+| `read_only`, `destructive` | `tools` entry | Override the server's marks, everywhere OneTool shows them |
+
+```yaml
+version: 4
+servers:
+  gh:
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    description: Work GitHub
+    mode: proxy
+    proxy: [get_latest_release, "search_*"]
+    tools:
+      get_latest_release:
+        detail: full
+      "delete_*":
+        code: false
+```
+
+`proxy` never widens what is allowed: a pattern that names a tool `allow_tools` hides is ignored, with a status warning, as is a pattern that matches nothing. When the client lists tools, every proxy-mode server is read at once, each for at most 10 seconds; a server that does not answer in time is left out with a status warning. A direct call keeps masking, payload-free logs, the server's timeout and the never-replay rule. When a compact or name-only tool fails on its arguments, the error carries its full argument schema. Listed tools carry `anthropic/alwaysLoad` when `client_hints` is on. Status shows each server's `mode` and which tools it lists, with the setting that listed each.
+
+When a reload, restart, enable, disable or refresh changes what is listed, the response has `client_reconnect_required: true` and OneTool sends a tool-list-changed notice. Clients differ in whether they re-read the list, so reconnect.
+
+## Usage counts
+
+Every upstream call that completes, from Python or directly, adds one line to `runtime/stats/usage.jsonl` beside the config file: time, server, tool, the server's own name for it, outcome, failure kind, duration and whether it came from Python or the client. A call refused before dispatch for its form (a bare tool name, an unknown argument, an old name) adds a stumble with its kind instead. Lines hold names and numbers only: never code, arguments, results or secret values. If the folder cannot be written, status shows a warning and calls carry on.
+
+Read the counts with `ot.stats(period="all", tool="")` inside `execute` (`period` is `all`, `day`, `week` or `month`), or in the `usage` section of `onetool_status`, which shows the ten most used tools. Neither connects a server. Both include suggestions: a code-mode tool called five or more times from Python, which listing would let the client call directly, and a listed tool never called once twenty calls are recorded, which costs context on every request. Each suggestion names the config file and the YAML to add. OneTool never edits its config: you or your agent edit the file and call `onetool_reload`.
+
 ## Security
 
-Python in the sandbox reaches only the tools the config exposes. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes with `allow_tools`, or hide one tool with `tools: {name: {enabled: false}}`. A wildcard in `allow_tools` also admits tools the server adds later; list exact names where that matters.
+Python in the sandbox reaches only the tools the config exposes. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes with `allow_tools`, or hide one tool with `tools: {name: {enabled: false}}`. A wildcard in `allow_tools` or `proxy` also admits tools the server adds later; list exact names where that matters. Set `code: false` on a tool whose every use should pass the client's approval prompt.
 
 Tool output can still steer the model. The risk is highest when one session combines untrusted input, such as fetched web pages or issue text, with private data and a tool that writes or sends externally. Keep those apart, or expose only the tools a task needs. Redaction removes known credential values; it is not a defence against prompt injection.
 
-The keyring protects secrets at rest only. On Windows Credential Manager and Linux Secret Service, any process running as you can read the identity without a prompt. Keep the config and secrets files where your agent's file tools cannot write, because `onetool_reload` applies whatever the file says.
+The keyring protects secrets at rest only. On Windows Credential Manager and Linux Secret Service, any process running as you can read the identity without a prompt.
+
+`onetool_reload` applies whatever the config file says, so where the file lives decides who can change OneTool. Choose one of two set-ups:
+
+- Keep the config and secrets files where your agent's file tools cannot write. Only you apply OneTool's [suggestions](#usage-counts); an agent cannot widen its own access.
+- Let your agent edit the config, so it can apply suggestions itself, and review each change. Keep the secrets file out of its reach either way. Reload validates the whole file first and leaves everything as it was when the file is invalid.
 
 ## Secrets
 

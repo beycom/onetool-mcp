@@ -81,7 +81,12 @@ def misuses(tree: ast.AST, servers: set[str]) -> list[dict[str, Any]]:
         if not parts:
             form = call_form(function.id, servers)
             if form:
-                found.append({**location, "message": form[0], "tool": form[1]})
+                kind = (
+                    "bare_name"
+                    if form[1]
+                    else ("server_placeholder" if function.id == "server" else "lookup_as_function")
+                )
+                found.append({**location, "message": form[0], "tool": form[1], "kind": kind})
         elif function.id == "server" and "server" not in servers:
             # server.github.get_me() and server.github_get_me() both mean github_get_me.
             name = "_".join(parts)
@@ -94,7 +99,9 @@ def misuses(tree: ast.AST, servers: set[str]) -> list[dict[str, Any]]:
                 if tool
                 else placeholder[0]
             )
-            found.append({**location, "message": message, "tool": tool})
+            found.append(
+                {**location, "message": message, "tool": tool, "kind": "server_placeholder"}
+            )
     return found
 
 
@@ -274,6 +281,13 @@ class Preflight:
                 detail = self.gateway.discovery.unknown(first["tool"], tools)
             else:
                 detail = first["message"]
+            if "kind" in first:
+                kind = first["kind"]
+            elif "parameters" in first:
+                kind = "unknown_parameter"
+            else:
+                kind = self.gateway.discovery.kind(first.get("tool") or "")
+            self.gateway.stats.stumble(kind, first.get("tool"))
             raise InvalidCall(
                 f"Preflight line {first['line']}, column {first['column']}: {detail}; "
                 "nothing was run.",

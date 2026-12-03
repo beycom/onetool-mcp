@@ -12,7 +12,9 @@ Tool names are cleaned by default: hyphens become underscores, capitals become s
 
 OneTool owns `search` now: every hit carries the exact call line, `search` and `help` share the detail words `names`, `signatures`, `default` and `full`, marks show read-only and destructive tools, and `read_only` filters on them. `get_schema` is removed; `help(tool, detail="full")` replaces it. Each server's tool list is read once and kept until a change notice, reload, restart, enable or the new `onetool_servers` action `refresh`. The `ot` namespace inside `execute` gives `ot.search`, `ot.help`, `ot.tools`, `ot.tool_info`, `ot.servers` and `ot.status`. Dot calls accept positional arguments in signature order. Call-form mistakes (a bare tool name, a literal `server.`, `search(...)` in Python) and tools on disabled or failed servers get errors that state the right form. OneTool's instructions list each enabled server with its description and show the call form with a real server name.
 
-The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code. 
+Proxy mode: `mode: proxy` on a server, or at the top level, lists its allowed tools to the client beside OneTool's own, narrowed by `proxy` patterns, compact by default (`detail: full` or `name` per server or tool). Direct calls return images as images; `code: false` keeps a tool out of Python; `read_only` and `destructive` override a server's marks. Every upstream call and call-form stumble is counted in `runtime/stats/usage.jsonl` beside the config, read with `ot.stats` or the `usage` section of `onetool_status`, with suggestions for what to list or unlist. A gateway that cannot start now prints why.
+
+The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 
 This candidate is not published. A real OAuth login, UAT, main cutover and publishing remain open.

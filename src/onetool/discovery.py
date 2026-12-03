@@ -239,6 +239,17 @@ class Discovery:
             return f"{name} is now named {server}_{new}; call it as await {server}.{new}(...)"
         return None
 
+    def kind(self, name: str) -> str:
+        """The stumble kind for a tool name that does not resolve."""
+        server = self.gateway.server_of(name)
+        if server is not None:
+            backend = self.gateway.backends[server]
+            if not backend.enabled or backend.tools is None:
+                return "server_unavailable"
+            if name[len(server) + 1 :] in backend.former:
+                return "renamed"
+        return "unknown_tool"
+
     def unknown(self, name: str, tools: dict[str, Any]) -> str:
         """Why a tool name does not resolve, and what to write instead."""
         suggestions = difflib.get_close_matches(name, list(tools), n=3)

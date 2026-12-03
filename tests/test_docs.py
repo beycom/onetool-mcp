@@ -75,8 +75,13 @@ def test_yaml_examples_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.parametrize("name", ["fixtures.yaml", "composed.yaml"])
-async def test_documented_fixture_config_runs(name: str) -> None:
-    config = ROOT / "examples" / name
+async def test_documented_fixture_config_runs(name: str, tmp_path: Path) -> None:
+    # Run copies, so the usage counts the gateway keeps beside its config stay out of the
+    # checkout. Only the fixtures' working folder is pinned to the checkout.
+    for example in ("fixtures.yaml", "composed.yaml"):
+        text = (ROOT / "examples" / example).read_text()
+        (tmp_path / example).write_text(text.replace("cwd: ..", f"cwd: {ROOT}"))
+    config = tmp_path / name
     env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
     transport = StdioTransport(
         sys.executable, ["-m", "onetool", "serve", "--config", str(config)], env=env

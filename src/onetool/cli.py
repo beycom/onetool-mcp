@@ -88,6 +88,9 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
-        print(f"gateway failed: {type(exc).__name__}", file=sys.stderr)
+        from onetool.diagnostics import Redactor
+
+        reason = Redactor(config.secret_values)(str(exc))[:500]
+        print(f"gateway failed: {type(exc).__name__}: {reason}", file=sys.stderr)
         return 1
     return 0

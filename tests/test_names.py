@@ -99,7 +99,9 @@ async def test_names_that_collide_fail_with_both_originals(tmp_path: Path) -> No
 async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     server = vendor(events, allow_tools=["get_*", "acme_announce", "nothing_*"])
-    async with connected(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
+    log = tmp_path / "gateway.log"
+    data = {"servers": {"acme": server}, "logging": {"file": str(log)}}
+    async with connected(tmp_path, data) as (client, _, _):
         names = await execute(client, 'return await ot.tools("acme.*", "names")')
         assert json.loads(names.content[0].text) == [
             "acme_announce",
@@ -122,6 +124,8 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
         )
         status = (await client.call_tool("onetool_status", {})).data
         assert "acme: allow_tools matches nothing: nothing_*" in status["warnings"]
+    changes = [json.loads(line) for line in log.read_text().splitlines() if "tools_changed" in line]
+    assert [(item["server"], item["tool"]) for item in changes] == [("acme", "+get_extra")]
 
 
 async def test_search_reads_each_server_once_until_told(tmp_path: Path) -> None:

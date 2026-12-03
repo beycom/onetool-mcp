@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `onetool check-config --config PATH`. It reports validation locations/categories or missing environment-variable names without printing rejected values. Exit 2 means arguments/config, exit 1 means fatal runtime failure, and exit 0 means an orderly command or shutdown.
+Start with `onetool check-config --config PATH`. A gateway that cannot start prints `gateway failed:` with the error type and a redacted message. It reports validation locations/categories or missing environment-variable names without printing rejected values. Exit 2 means arguments/config, exit 1 means fatal runtime failure, and exit 0 means an orderly command or shutdown.
 
 ## Missing tools or unavailable servers
 

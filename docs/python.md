@@ -63,7 +63,7 @@ value = await call_tool("alpha_echo", {"value": "007"})
 return {"literal": value}
 ```
 
-Tool failures interrupt the chain and remain errors. Image content becomes a string with base64 inside Python, and returning it gives the client text, not an image. OneTool lists only its own tools, so a client such as Claude Code or Codex cannot call an upstream tool except through `execute`. Connect a server whose value is screenshots or other images directly to the client. OneTool adds no image adapter. Resources and prompts use native MCP methods rather than Python tool aliases.
+Tool failures interrupt the chain and remain errors. Image content becomes a string with base64 inside Python, and returning it gives the client text, not an image. Put a server whose value is screenshots in [proxy mode](config.md#proxy-mode), so the client calls its tools directly and sees the image. OneTool adds no image adapter. Resources and prompts use native MCP methods rather than Python tool aliases.
 
 Two concurrent executions have separate progress callbacks in the fixture proof. Sampling, elicitation and roots use upstream proxy handling; those callback families are not claimed tested inside Python here.
 
@@ -113,6 +113,7 @@ The `ot` namespace answers the same questions as the client tools, so code can l
 | `await ot.tool_info(name)` | One tool at `full` detail |
 | `await ot.servers(pattern="")` | Servers with their state and tool counts |
 | `await ot.status()` | The gateway status, without a fresh import probe |
+| `await ot.stats(period="all", tool="")` | [Usage counts](config.md#usage-counts) and suggestions |
 
 ```python
 hit = (await ot.search("add two numbers", limit=1))["tools"][0]

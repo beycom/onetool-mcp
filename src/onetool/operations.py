@@ -93,6 +93,7 @@ class Operations:
                 )
             try:
                 old_instructions = gateway.instructions()
+                old_listing = gateway.listing.settings()
                 await self.drain()
                 await gateway.close_backends()
                 gateway.config = candidate
@@ -104,9 +105,12 @@ class Operations:
             finally:
                 self.accepting = True
             event(gateway.logger, "config_reloaded", outcome="success")
+            if old_listing != gateway.listing.settings():
+                await gateway.announce_list_change()
             return {
                 "revision": gateway.revision,
-                "client_reconnect_required": old_instructions != gateway.instructions(),
+                "client_reconnect_required": old_instructions != gateway.instructions()
+                or old_listing != gateway.listing.settings(),
                 "message": (
                     "All upstream state was reset. Connections are lazy. "
                     "Interrupted calls have unknown outcomes; do not replay."
@@ -114,6 +118,15 @@ class Operations:
             }
 
     async def servers(self, action: str, name: str | None) -> dict[str, Any]:
+        """Run one action; say when what the client lists changed, and tell the client."""
+        before = self.gateway.listing.names()
+        result = await self.act(action, name)
+        if self.gateway.listing.names() != before:
+            result["client_reconnect_required"] = True
+            await self.gateway.announce_list_change()
+        return result
+
+    async def act(self, action: str, name: str | None) -> dict[str, Any]:
         gateway = self.gateway
         if action not in SERVER_ACTIONS:
             raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))

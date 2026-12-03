@@ -372,3 +372,13 @@ async def test_execute_lists_only_the_servers_its_code_names(tmp_path: Path) -> 
         computed = 'name = "beta" + "_add"\nreturn await call_tool(name, {"a": 1, "b": 2})'
         assert (await execute(client, computed)).data == {"value": 3}
         assert listings(alpha_events) == alpha_before, "a kept list is not read again"
+
+
+async def test_code_mode_tools_list_is_unchanged(tmp_path: Path) -> None:
+    """With every server in code mode, the client sees exactly OneTool's own tools."""
+    data = {"servers": {"alpha": stdio(description="Fixture")}}
+    async with connected(tmp_path, data) as (client, _, _):
+        result = await client.session.list_tools()
+    listed = [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in result.tools]
+    pinned = json.loads((FIXTURE.parent / "tools_list_code_mode.json").read_text())
+    assert json.dumps(listed, sort_keys=True) == json.dumps(pinned, sort_keys=True)

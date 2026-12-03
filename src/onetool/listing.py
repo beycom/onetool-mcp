@@ -1,0 +1,151 @@
+"""Proxy mode: list chosen upstream tools to the client beside OneTool's own.
+
+One public Provider added to the gateway server, reading each server's kept tool list.
+Proved in planning/tmp/2026-12-03-proxied-tools/poc_gateway.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+from fastmcp.server.providers import Provider
+from fastmcp.tools import Tool
+from fastmcp.utilities.versions import VersionSpec
+
+from onetool.names import curation, matches
+
+if TYPE_CHECKING:
+    from onetool.gateway import Backend, Gateway
+
+LIST_TIMEOUT = 10  # Seconds one proxy-mode server may take to list when the client lists.
+
+
+def first_sentence(text: str | None) -> str:
+    line = (text or "").strip().split("\n")[0]
+    match = re.search(r"[.!?](\s|$)", line)
+    return line[: match.start() + 1] if match else line
+
+
+class Listed(Provider):
+    def __init__(self, gateway: Gateway):
+        super().__init__()
+        self.gateway = gateway
+        self.warnings: dict[str, str] = {}  # server -> why it was left out of the last list
+
+    def mode(self, backend: Backend) -> str:
+        return backend.config.mode or self.gateway.config.model.mode
+
+    def proxied(self) -> list[Backend]:
+        return [
+            backend
+            for backend in self.gateway.backends.values()
+            if backend.enabled and self.mode(backend) == "proxy"
+        ]
+
+    def choose(self, backend: Backend) -> dict[str, tuple[Tool, str]]:
+        """{name: (tool as listed, why)} from the server's kept list."""
+        chosen: dict[str, tuple[Tool, str]] = {}
+        for tool in backend.tools or ():
+            member = tool.name[len(backend.name) + 1 :]
+            original = backend.renamed.get(member, member)
+            if backend.config.proxy is None:
+                why = "mode: proxy"
+            else:
+                rule = next(
+                    (rule for rule in backend.config.proxy if matches(rule, member, original)),
+                    None,
+                )
+                if rule is None:
+                    continue
+                why = f"proxy: {rule}"
+            chosen[tool.name] = (self.present(backend, tool, member, original), why)
+        return chosen
+
+    def present(self, backend: Backend, tool: Tool, member: str, original: str) -> Tool:
+        _, item = curation(backend.config.tools, member, original)
+        detail = (item.detail if item is not None else None) or backend.config.detail
+        update: dict[str, Any] = {}
+        if self.gateway.config.model.client_hints:
+            update["meta"] = {**(tool.meta or {}), "anthropic/alwaysLoad": True}
+        properties = tool.parameters.get("properties", {})
+        if detail == "compact":
+            update["description"] = first_sentence(tool.description)
+            update["parameters"] = {
+                "type": "object",
+                "properties": {name: {} for name in properties},
+                "required": [n for n in tool.parameters.get("required", []) if n in properties],
+            }
+            update["output_schema"] = None
+        elif detail == "name":
+            update.update(description=None, parameters={"type": "object"}, output_schema=None)
+        return tool.model_copy(update=update) if update else tool
+
+    def detail(self, name: str) -> str | None:
+        """The listed detail of a proxied tool, or None when it is not listed."""
+        server = self.gateway.server_of(name)
+        if server is None:
+            return None
+        backend = self.gateway.backends[server]
+        if backend not in self.proxied() or name not in self.choose(backend):
+            return None
+        member = name[len(server) + 1 :]
+        _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
+        return (item.detail if item is not None else None) or backend.config.detail
+
+    async def bounded(self, backend: Backend) -> None:
+        try:
+            async with asyncio.timeout(LIST_TIMEOUT):
+                await backend.catalog()
+            self.warnings.pop(backend.name, None)
+        except TimeoutError:
+            self.warnings[backend.name] = f"left out of the tool list: no answer in {LIST_TIMEOUT}s"
+        except Exception as exc:
+            self.warnings[backend.name] = f"left out of the tool list: {type(exc).__name__}"
+
+    async def _list_tools(self) -> Sequence[Tool]:
+        backends = self.proxied()
+        await asyncio.gather(*(self.bounded(backend) for backend in backends))
+        return [tool for backend in backends for tool, _ in self.choose(backend).values()]
+
+    async def _get_tool(self, name: str, version: VersionSpec | None = None) -> Tool | None:
+        server = self.gateway.server_of(name)
+        if server is None:
+            return None
+        backend = self.gateway.backends[server]
+        if backend not in self.proxied():
+            return None
+        await backend.catalog()
+        found = self.choose(backend).get(name)
+        return found[0] if found else None
+
+    def snapshot(self) -> dict[str, dict[str, str]]:
+        """What each proxy-mode server lists now, and why. Connects nothing."""
+        return {
+            backend.name: {name: why for name, (_, why) in self.choose(backend).items()}
+            for backend in self.proxied()
+        }
+
+    def names(self) -> set[str]:
+        return {name for listed in self.snapshot().values() for name in listed}
+
+    def settings(self) -> dict[str, Any]:
+        """Everything in the config that decides what proxy mode lists."""
+        keys = ("mode", "proxy", "detail", "tools", "allow_tools", "names", "rename", "enabled")
+        return {
+            name: {key: getattr(backend.config, key) for key in keys}
+            for name, backend in self.gateway.backends.items()
+            if self.mode(backend) == "proxy" or backend.config.mode == "proxy"
+        } | {"mode": self.gateway.config.model.mode}
+
+    def code_blocked(self, name: str) -> bool:
+        """A tool with `code: false` is called only directly by the client."""
+        server = self.gateway.server_of(name)
+        if server is None:
+            return False
+        backend = self.gateway.backends[server]
+        member = name[len(server) + 1 :]
+        _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
+        return item is not None and not item.code

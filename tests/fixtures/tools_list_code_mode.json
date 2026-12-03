@@ -1,0 +1,395 @@
+[
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Gateway and server state, last failure, sandbox limits and which modules import.\n\nConnects to no server.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A module name to test importing in the sandbox"
+        }
+      },
+      "type": "object"
+    },
+    "name": "onetool_status",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Onetool Status"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "description": "Reread the config file, then reset every server and the Python session.\n\nChanged execution, session, logging or client_hints settings need a process restart.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "onetool_reload",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Onetool Reload"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "description": "List servers or show one's status; enable, disable, restart or refresh one.\n\nDisable and restart interrupt that server's running calls. Refresh rereads a server's\ntool list, or every server's with no name. The config file is not edited.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "list",
+            "status",
+            "enable",
+            "disable",
+            "restart",
+            "refresh"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Server name; not needed for list"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "onetool_servers",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Onetool Servers"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "anthropic/maxResultSizeChars": 65536,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "description": "Read, search or manage results stored by this gateway process, by handle.\n\nA result over the inline cap arrives as a receipt with a handle; never rerun the call\nthat produced it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "write",
+            "read",
+            "grep",
+            "slice",
+            "toc",
+            "query",
+            "append",
+            "list",
+            "inspect",
+            "delete",
+            "purge"
+          ],
+          "type": "string"
+        },
+        "case_sensitive": {
+          "default": false,
+          "type": "boolean"
+        },
+        "context": {
+          "default": 0,
+          "description": "grep: lines around each match",
+          "type": "integer"
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "query: a JMESPath expression"
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": 100,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "grep: a regular expression"
+        },
+        "select": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "slice: \"N:M\" lines, \"#N\" section, or heading text"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "write: a label for the result"
+        },
+        "tail": {
+          "default": false,
+          "type": "boolean"
+        },
+        "timeout_seconds": {
+          "default": 1,
+          "type": "number"
+        },
+        "value": {
+          "default": null,
+          "description": "write, append: what to store",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "onetool_results",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Onetool Results"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Find tools by task. Each hit carries the exact line to write in execute.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "default": "default",
+          "description": "names; signatures (one line each); default (call line, returns, description, marks); full (adds the argument schema and the server's own name)",
+          "enum": [
+            "names",
+            "signatures",
+            "default",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "default": 8,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "description": "What the tool should do, in words",
+          "type": "string"
+        },
+        "read_only": {
+          "default": false,
+          "description": "Only tools marked read-only",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "search",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Search"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Show servers, state and rules; or one server's tools; or one tool in detail.\n\nOther words list matching servers and tools. Never calls a tool or connects a server.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "default": "default",
+          "description": "names; signatures (one line each); default (call line, returns, description, marks); full (adds the argument schema and the server's own name)",
+          "enum": [
+            "names",
+            "signatures",
+            "default",
+            "full"
+          ],
+          "type": "string"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Empty for the overview; a server name, a tool name, or words"
+        }
+      },
+      "type": "object"
+    },
+    "name": "help",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Help"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Check Python against the already-seen tool schemas without running it or connecting.\n\nReports unknown tools and arguments. Syntax is checked as CPython, so it is provisional.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "name": "check",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Check"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "anthropic/maxResultSizeChars": 65536,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "description": "Run Python that calls the configured MCP servers' tools as `await alpha.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.tools` and `ot.tool_info` do the same inside this code. A typed scalar, string or list comes back wrapped as {\"result\": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages; no subclassing of built-in types, super(), method decorators, yield or del.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Python async code to execute tool calls via call_tool(name, arguments)",
+          "type": "string"
+        },
+        "reset": {
+          "default": false,
+          "description": "Discard the persistent Python session before running",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "name": "execute",
+    "title": "Execute"
+  }
+]

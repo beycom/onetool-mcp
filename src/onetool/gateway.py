@@ -7,10 +7,12 @@ The small catalog/lifecycle stand-ins correspond to upstream-gaps.md there.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
 import platform
+import re
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -30,6 +32,7 @@ from fastmcp.experimental.transforms.code_mode import CodeMode
 from fastmcp.mcp_config import MCPConfig
 from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
+from fastmcp.server.dependencies import get_context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers import FastMCPProvider, Provider
 from fastmcp.server.providers.proxy import ProxyProvider, StatefulProxyClient
@@ -45,7 +48,8 @@ from pydantic import Field
 from onetool import __version__
 from onetool.config import HttpServer, LoadedConfig, StdioServer
 from onetool.diagnostics import Redactor, event, failure_details, logging_context
-from onetool.names import ToolNames
+from onetool.listing import Listed
+from onetool.names import ToolNames, matches
 from onetool.operations import SERVER_ACTIONS, Operations, UnknownOutcome
 from onetool.results import ACTIONS, ResultFiles, encoded
 from onetool.sandbox import (
@@ -56,6 +60,7 @@ from onetool.sandbox import (
     Presentation,
 )
 from onetool.secrets import secure_keyring
+from onetool.usage import Usage
 
 
 def interruption(exc: BaseException) -> str | None:
@@ -117,6 +122,10 @@ class MetadataClient(StatefulProxyClient[Any]):
         return client
 
 
+# Words in an upstream error that mean the arguments were wrong.
+ARGUMENT_ERROR = re.compile(
+    r"argument|parameter|required|missing|validation|invalid|unexpected|field", re.IGNORECASE
+)
 READ_ONLY = {"search", "help", "check", "onetool_status"}
 LARGE_RESULTS = {"execute", "onetool_results"}
 
@@ -350,6 +359,24 @@ class BackendCalls(Middleware):
         deadline = self.backend.gateway.deadline.get()
         return min(timeout, max(0, deadline - time.monotonic())) if deadline else timeout
 
+    def count(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        start: float,
+        outcome: str,
+        kind: str | None,
+    ) -> None:
+        backend = self.backend
+        member = context.message.name
+        backend.gateway.stats.call(
+            backend.name,
+            member,
+            backend.renamed.get(member, member),
+            outcome,
+            kind,
+            time.monotonic() - start,
+        )
+
     async def on_list_tools(
         self,
         context: MiddlewareContext[mt.ListToolsRequest],
@@ -402,6 +429,12 @@ class BackendCalls(Middleware):
                 duration=time.monotonic() - start,
                 outcome="error" if result.is_error else "success",
             )
+            self.count(
+                context,
+                start,
+                "error" if result.is_error else "success",
+                "tool_error" if result.is_error else None,
+            )
             if result.is_error:
                 return gateway.sanitize_error(result)
             return result
@@ -416,6 +449,7 @@ class BackendCalls(Middleware):
                 outcome="unknown",
                 error_category="timeout",
             )
+            self.count(context, start, "unknown", "timeout")
             raise UnknownOutcome(
                 f"{backend.name}/{context.message.name}: timeout; "
                 "dispatched outcome unknown. Do not replay.",
@@ -459,6 +493,7 @@ class BackendCalls(Middleware):
                     outcome="unknown",
                     error_category=category,
                 )
+                self.count(context, start, "unknown", category)
                 raise UnknownOutcome(
                     f"{backend.name}/{context.message.name}: {category}; "
                     "dispatched outcome unknown. Do not replay."
@@ -472,6 +507,7 @@ class BackendCalls(Middleware):
                 outcome="error",
                 error_category="tool_error",
             )
+            self.count(context, start, "error", "tool_error")
             raise ToolError(gateway.redact(str(exc))) from None
         except Exception as exc:
             backend.failure(exc)
@@ -485,6 +521,7 @@ class BackendCalls(Middleware):
                 outcome="unknown",
                 error_category=type(exc).__name__,
             )
+            self.count(context, start, "unknown", "interrupted")
             raise UnknownOutcome(
                 f"{backend.name}/{context.message.name}: interrupted ({type(exc).__name__}); "
                 "dispatched outcome unknown. Do not replay."
@@ -618,7 +655,21 @@ class GatewayCalls(Middleware):
         start = time.monotonic()
         try:
             if context.message.name != "execute":
-                result = await call_next(context)
+                try:
+                    result = await call_next(context)
+                except ToolError as exc:
+                    raise ToolError(
+                        gateway.with_arguments(context.message.name, str(exc))
+                    ) from None
+                if result.is_error:
+                    text = "\n".join(
+                        block.text for block in result.content if isinstance(block, mt.TextContent)
+                    )
+                    extended = gateway.with_arguments(context.message.name, text)
+                    if extended != text:
+                        result = result.model_copy(
+                            update={"content": [mt.TextContent(type="text", text=extended)]}
+                        )
                 event(
                     gateway.logger,
                     "request_completed",
@@ -731,6 +782,7 @@ class Gateway:
             logger, config.model.execution.max_output_bytes, protect=self.protect_value
         )
         self.operations = Operations(self)
+        self.stats = Usage(self)
         self.backends = self.build_backends(config)
         self.sandbox = OneToolSandbox(self)
         from onetool.discovery import Discovery
@@ -768,6 +820,8 @@ class Gateway:
         )
         self.server.provider_error_strategy = "raise"
         self.server.mount(code)
+        self.listing = Listed(self)
+        self.server.add_provider(self.listing)
         admin: list[tuple[Callable[..., Any], str]] = [
             (self.status, "onetool_status"),
             (self.reload, "onetool_reload"),
@@ -847,6 +901,47 @@ class Gateway:
                 "meta": self.protect_value(result.meta),
             }
         )
+
+    def with_arguments(self, name: str, error: str) -> str:
+        """A compact or name-only listed tool's argument error carries its full arguments."""
+        if self.listing.detail(name) not in {"compact", "name"} or not ARGUMENT_ERROR.search(error):
+            return error
+        tool = next(
+            (
+                tool
+                for tool in self.backends[self.server_of(name) or ""].tools or ()
+                if tool.name == name
+            ),
+            None,
+        )
+        if tool is None:
+            return error
+        return f"{error}\nArguments of {name}: {json.dumps(tool.parameters, separators=(',', ':'))}"
+
+    async def announce_list_change(self) -> None:
+        """Tell the client its tool list changed, on either protocol era where possible."""
+        await self.server.notify_tools_changed()
+        try:
+            await get_context().send_notification(mt.ToolListChangedNotification())
+        except RuntimeError:
+            pass  # No request in flight, so only listen streams hear it.
+
+    def proxy_warnings(self) -> list[str]:
+        warnings = [f"{name}: {text}" for name, text in self.listing.warnings.items()]
+        for backend in self.listing.proxied():
+            if backend.tools is None:
+                continue
+            names = [
+                (
+                    tool.name[len(backend.name) + 1 :],
+                    backend.renamed.get(tool.name[len(backend.name) + 1 :]),
+                )
+                for tool in backend.tools
+            ]
+            for rule in backend.config.proxy or ():
+                if not any(matches(rule, new, old or new) for new, old in names):
+                    warnings.append(f"{backend.name}: proxy matches no allowed tool: {rule}")
+        return warnings
 
     def example(self) -> str:
         """A call line with a real configured server name, never the word `server`."""
@@ -942,14 +1037,20 @@ class Gateway:
         Connects to no server.
         """
         imports = await self.sandbox.probe_imports([check] if check else PROBED)
-        return self.status_snapshot(imports)
+        return self.status_snapshot(imports, usage=True)
 
-    def status_snapshot(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
+    def status_snapshot(
+        self, imports: dict[str, bool] | None = None, *, usage: bool = False
+    ) -> dict[str, Any]:
+        listed = self.listing.snapshot()
         warnings = [
             f"{name}: {warning}"
             for name, backend in self.backends.items()
             for warning in backend.warnings
         ]
+        warnings.extend(self.proxy_warnings())
+        if self.stats.warning:
+            warnings.append(self.stats.warning)
         warnings.extend(
             f"{name}: {backend.state}; use onetool_servers status/enable"
             for name, backend in self.backends.items()
@@ -995,6 +1096,8 @@ class Gateway:
                     "warnings": backend.warnings,
                     "instructions_truncated": backend.instructions_truncated,
                     "renamed": backend.renamed,
+                    "mode": self.listing.mode(backend),
+                    "listed": listed.get(name),
                     "failure": backend.failure_info,
                 }
                 for name, backend in self.backends.items()
@@ -1014,6 +1117,8 @@ class Gateway:
             },
         }
 
+        if usage:
+            data["usage"] = self.stats.summary()
         return cast(dict[str, Any], self.protect_value(data))
 
     async def reload(self) -> dict[str, object]:

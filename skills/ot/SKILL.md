@@ -5,7 +5,7 @@ description: Use the OneTool MCP gateway well. Find tools with one search, call 
 
 # OneTool
 
-OneTool is a gateway in front of the user's MCP servers. You see only its own tools: `search`, `help`, `check`, `execute`, and `onetool_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. The servers' own tools are not listed; you reach them from Python inside `execute`.
+OneTool is a gateway in front of the user's MCP servers. You see its own tools: `search`, `help`, `check`, `execute`, and `onetool_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. Most servers' tools are not listed; you reach them from Python inside `execute`. A server in proxy mode also lists chosen tools, named `server_tool`: call those directly when one call is all you need, and use `execute` to chain or filter.
 
 ## Where it fits
 
@@ -87,7 +87,7 @@ Better still, filter inside the `execute` that fetched the data and return only 
 
 ## What does not work through OneTool
 
-- **Images.** A screenshot arrives in Python as base64 text, and returning it gives you text, not a picture. Use the server's text output, such as a page snapshot.
+- **Images.** A screenshot arrives in Python as base64 text, and returning it gives you text, not a picture. Call a listed (proxy-mode) tool directly to see the image, or use the server's text output, such as a page snapshot.
 - **Tools that ask the user or your model a question** fail inside `execute`.
 
 If the user needs either, say so and suggest they connect that server to the client directly.
@@ -115,6 +115,8 @@ If the user needs either, say so and suggest they connect that server to the cli
 ```
 
 OneTool keeps each server's tool list after reading it. If a server added a tool and search does not show it, `{"action": "refresh", "name": "beta"}` reads the list again.
+
+`ot.stats()` inside `execute`, or the `usage` section of `onetool_status`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
 
 When a server's tools are missing, read its state and error before anything else; the failure's `category` and `next_action` say what is wrong. Fixing a command, URL or credential is the user's change to make: explain it and let them edit the config and reload. [reference.md](reference.md#server-controls) covers states, failure categories and limits.
 

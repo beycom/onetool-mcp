@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools import Tool
 from fastmcp.tools.tool_transform import ToolTransformConfig
 from fastmcp.utilities.versions import VersionSpec
+from mcp.types import ToolAnnotations
+
+from onetool.diagnostics import event
 
 if TYPE_CHECKING:
+    from onetool.config import ToolCuration
     from onetool.gateway import Backend
 
 
@@ -66,6 +70,18 @@ def matches(text: str, *names: str) -> bool:
     return any(compiled.match(name) for name in names)
 
 
+# ToolCuration fields OneTool reads itself; the rest go to FastMCP's ToolTransformConfig.
+ONETOOL_FIELDS = {"enabled", "detail", "code", "read_only", "destructive"}
+
+
+def curation(tools: dict[str, ToolCuration], name: str, original: str) -> tuple[str, Any]:
+    """The first `tools` key whose name or pattern matches the tool, with its settings."""
+    for key, item in tools.items():
+        if matches(key, name, original):
+            return key, item
+    return "", None
+
+
 class ToolNames(Transform):
     """Clean, rename, allow and curate one server's tools, and map calls back.
 
@@ -78,6 +94,7 @@ class ToolNames(Transform):
     def __init__(self, backend: Backend):
         self.backend = backend
         self.original: dict[str, str] = {}  # final name -> upstream name, from the last list
+        self.admitted: set[str] = set()
 
     def names(self, upstream: Sequence[str]) -> dict[str, str]:
         """{upstream: final}; two tools with one final name are a configuration error."""
@@ -109,15 +126,25 @@ class ToolNames(Transform):
             used.update(hits)
             if not hits:
                 return None
-        key = next((key for key in config.tools if matches(key, name, tool.name)), None)
-        if key is not None:
+        key, item = curation(config.tools, name, tool.name)
+        if item is not None:
             used.add(key)
-            item = config.tools[key]
             if not item.enabled:
                 return None
             tool = ToolTransformConfig.model_validate(
-                item.model_dump(exclude_unset=True, exclude={"enabled"})
+                item.model_dump(exclude_unset=True, exclude=ONETOOL_FIELDS)
             ).apply(tool)
+            hints = {
+                field: value
+                for field, value in (
+                    ("read_only_hint", item.read_only),
+                    ("destructive_hint", item.destructive),
+                )
+                if value is not None
+            }
+            if hints:
+                current = tool.annotations or ToolAnnotations()
+                tool = tool.model_copy(update={"annotations": current.model_copy(update=hints)})
         return tool.model_copy(update={"name": name}) if name != tool.name else tool
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
@@ -125,10 +152,23 @@ class ToolNames(Transform):
         final = self.names([tool.name for tool in tools])
         used: set[str] = set()
         result = [
-            admitted
-            for tool in tools
-            if (admitted := self.admit(tool, final[tool.name], used)) is not None
+            kept for tool in tools if (kept := self.admit(tool, final[tool.name], used)) is not None
         ]
+        admitted = {tool.name for tool in result}
+        previous = self.admitted if self.original else None
+        if previous is not None and admitted != previous:
+            # Tool names only: a wildcard can admit a tool the server added later.
+            event(
+                self.backend.gateway.logger,
+                "tools_changed",
+                server=self.backend.name,
+                tool=" ".join(
+                    [f"+{name}" for name in sorted(admitted - previous)]
+                    + [f"-{name}" for name in sorted(previous - admitted)]
+                ),
+                outcome="changed",
+            )
+        self.admitted = admitted
         self.original = {new: old for old, new in final.items()}
         self.backend.renamed = {new: old for new, old in self.original.items() if new != old}
         self.backend.warnings = [

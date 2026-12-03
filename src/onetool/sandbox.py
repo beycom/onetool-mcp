@@ -40,6 +40,7 @@ from pydantic_monty import (
 
 from onetool.operations import UnknownOutcome
 from onetool.results import ACTIONS
+from onetool.usage import call_path
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -509,7 +510,13 @@ class OneToolSandbox:
                     )
                 await ensure_catalog()
                 if name not in tools:
+                    gateway.stats.stumble(gateway.discovery.kind(name), name)
                     raise ToolError(gateway.discovery.unknown(name, tools))
+                if gateway.listing.code_blocked(name):
+                    gateway.stats.stumble("code_false", name)
+                    raise ToolError(
+                        f"{name} is set to code: false, so only the client calls it, directly"
+                    )
                 schema = tools[name].parameters
                 properties = schema.get("properties", {})
                 # Open/free-form schemas belong to the upstream validator (G003).
@@ -519,6 +526,7 @@ class OneToolSandbox:
                     else set()
                 )
                 if unknown:
+                    gateway.stats.stumble("unknown_parameter", name)
                     suggestions = difflib.get_close_matches(
                         sorted(unknown)[0], list(properties), n=3
                     )
@@ -534,7 +542,11 @@ class OneToolSandbox:
                         "execution.max_tool_calls in the config."
                     )
                 count += 1
-                return await original(name, arguments)
+                path = call_path.set("python")
+                try:
+                    return await original(name, arguments)
+                finally:
+                    call_path.reset(path)
             except Exception as exc:
                 if not gateway.failure_context.get():
                     unavailable = any(
@@ -555,6 +567,7 @@ class OneToolSandbox:
                     order = argument_order(tools[name].parameters)
                     taken = order[: len(args)]
                     if len(args) > len(order) or set(taken) & kwargs.keys():
+                        gateway.stats.stumble("argument_order", name)
                         raise ToolError(
                             f"{name} takes at most {len(order)} arguments, in this order: "
                             + ", ".join(order)
@@ -598,6 +611,7 @@ class OneToolSandbox:
                 elif isinstance(item, list | tuple) and len(item) == 2:
                     name, arguments = item
                 else:
+                    gateway.stats.stumble("batch_shape")
                     raise ToolError(
                         'Each call is {"tool": name, "arguments": {...}} or (name, arguments)'
                     )
@@ -712,7 +726,10 @@ class OneToolSandbox:
         discovery = gateway.discovery
 
         async def status() -> dict[str, Any]:
-            return gateway.status_snapshot()
+            return gateway.status_snapshot(usage=True)
+
+        async def stats(period: str = "all", tool: str = "") -> dict[str, Any]:
+            return gateway.stats.read(period, discovery.resolve(tool) if tool else "")
 
         lookups: dict[str, Callable[..., Any]] = {
             "search": discovery.search,
@@ -721,6 +738,7 @@ class OneToolSandbox:
             "tool_info": discovery.tool_info,
             "servers": discovery.servers,
             "status": status,
+            "stats": stats,
         }
         self.methods.set(
             {
