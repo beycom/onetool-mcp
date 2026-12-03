@@ -21,6 +21,7 @@ Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate key
 | `env` | Shared string values, also passed to every stdio server |
 | `client_hints` | `true` by default; `false` omits the client hints in [servers.md](servers.md#client-hints) |
 | `mode` | `code` by default; `proxy` puts every server without its own `mode` in [proxy mode](#proxy-mode) |
+| `fast_start` | `true` by default; answers tool lists and search from a [small cache](#fast-start), so no server starts until it is used. A server's own `fast_start` overrides it |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool` and sandbox helper names `ot`, `call_tool`, `call_tools`, `set_format`, `results` are reserved. Native namespaces normally produce `server_tool` names. If two server/tool combinations produce the same name, discovery/execution fails with both source names.
 
@@ -201,6 +202,18 @@ servers:
 `proxy` never widens what is allowed: a pattern that names a tool `allow_tools` hides is ignored, with a status warning, as is a pattern that matches nothing. When the client lists tools, every proxy-mode server is read at once, each for at most 10 seconds; a server that does not answer in time is left out with a status warning. A direct call keeps masking, payload-free logs, the server's timeout and the never-replay rule. When a compact or name-only tool fails on its arguments, the error carries its full argument schema. Listed tools carry `anthropic/alwaysLoad` when `client_hints` is on. Status shows each server's `mode` and which tools it lists, with the setting that listed each.
 
 When a reload, restart, enable, disable or refresh changes what is listed, the response has `client_reconnect_required: true` and OneTool sends a tool-list-changed notice. Clients differ in whether they re-read the list, so reconnect.
+
+## Fast start
+
+With `fast_start: true`, the default, OneTool keeps a small copy of each server's tool list at `runtime/cache/tools/<server>.json` beside the config, owner-readable only. A start answers the client's tool list and every search from it and starts no server; a server starts when one of its tools is first called. The first start, or one after a server's command, arguments or URL changed, reads each server as before and writes its file.
+
+The file holds the server's reported name and version, a fingerprint of how it is started, and each tool's name, description, argument schema, read-only and destructive marks and one-line return shape, as the server sent them. Nothing from the config, no env or header value, result, secret or login is stored. Naming, `rename`, `allow_tools`, `proxy` and `listing` run on it fresh at every start, so tightening `allow_tools` takes effect without contacting the server.
+
+When a server first connects, OneTool compares its version with the cached one. A new version means its list is read again before the call goes ahead; the same version means the call goes ahead and the list is read once in the background, to catch a server that changed its tools without a new version. Either way a difference is logged as `tools_recached` with the added (`+`), removed (`-`) and changed (`~`) tools, and the file is replaced. A change notice, `refresh`, `restart` and `enable` also read and re-cache. A cached tool the server no longer offers fails with an error that says so and names the nearest current tools. Status shows, per server, `tools_from` (`cache` or `server`) and `cache_saved`. Set `fast_start: false` at the top level or on one server for the earlier behaviour.
+
+## Sharing one config folder
+
+Several agents, each with its own OneTool process, can share one config folder and secrets file. Every log line names its process (`pid=`) and, once known, its client; the log file is appended to line by line, and a lock file beside it (`onetool.log.lock`) makes rotation safe for every writer. Each usage record names its client. The tool-list cache is shared on purpose and written atomically. Stored results and the Python session stay with each process.
 
 ## Usage counts
 

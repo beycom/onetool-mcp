@@ -10,7 +10,6 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
@@ -39,8 +38,9 @@ class Redactor:
 # The only record fields that reach a log sink: identifiers, counts, categories, timings.
 # Never code, arguments, results, header values or env values, at any level.
 FIELDS = (
-    "request_id",
+    "pid",
     "client",
+    "request_id",
     "client_version",
     "protocol",
     "method",
@@ -123,6 +123,73 @@ class EventFormatter(logging.Formatter):
         return text
 
 
+class Identity(logging.Filter):
+    """Every record names its process and, once known, its client, so several gateway
+    processes sharing one log can be told apart."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.client: str | None = None
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.pid = os.getpid()
+        if self.client is not None and not hasattr(record, "client"):
+            record.client = self.client
+        return True
+
+
+class SharedFileHandler(logging.FileHandler):
+    """A log file several gateway processes append to and rotate safely.
+
+    Each line is one append; an exclusive lock on `<file>.lock` (fcntl.flock) covers the
+    size check and rotation, and every process reopens the file when another rotated it.
+    RotatingFileHandler is not safe across processes.
+    """
+
+    def __init__(self, path: str, max_bytes: int, backups: int):
+        super().__init__(path, mode="a", encoding="utf-8")
+        self.max_bytes, self.backups = max_bytes, backups
+        self.lock_path = path + ".lock"
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            import fcntl
+        except ImportError:  # Windows: one writer per file is assumed there.
+            super().emit(record)
+            return
+        with open(self.lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                self.reopen_if_moved()
+                if self.stream is not None and self.stream.tell() >= self.max_bytes:
+                    self.rotate()
+                super().emit(record)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def reopen_if_moved(self) -> None:
+        try:
+            moved = self.stream is None or (
+                os.stat(self.baseFilename).st_ino != os.fstat(self.stream.fileno()).st_ino
+            )
+        except (OSError, ValueError):
+            moved = True
+        if moved:
+            if self.stream is not None:
+                self.stream.close()
+            self.stream = self._open()
+
+    def rotate(self) -> None:
+        if self.stream is not None:
+            self.stream.close()
+        for number in range(self.backups - 1, 0, -1):
+            source = f"{self.baseFilename}.{number}"
+            if os.path.exists(source):
+                os.replace(source, f"{self.baseFilename}.{number + 1}")
+        os.replace(self.baseFilename, self.baseFilename + ".1")
+        self.stream = self._open()
+
+
 def log_level(config: LoadedConfig) -> str:
     """ONETOOL_LOG_LEVEL overrides the config, so detail can be turned on from outside."""
     override = os.environ.get("ONETOOL_LOG_LEVEL", "").upper()
@@ -146,15 +213,16 @@ def logging_context(config: LoadedConfig) -> Iterator[tuple[logging.Logger, Reda
         settings = config.model.logging
         if settings.file:
             Path(settings.file).parent.mkdir(parents=True, exist_ok=True)
-            file = RotatingFileHandler(
-                settings.file, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8"
-            )
+            file = SharedFileHandler(settings.file, 10 * 1024 * 1024, 3)
             file.setFormatter(EventFormatter(redact, settings.format))
             handlers.append(file)
         for item, _, _, _ in saved:
             item.handlers = []
             item.propagate = False
             item.setLevel(logging.CRITICAL + 1)
+        identity = Identity()
+        for handler in handlers:
+            handler.addFilter(identity)
         logger.handlers = handlers
         logger.setLevel(log_level(config))
         yield logger, redact

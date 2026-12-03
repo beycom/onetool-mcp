@@ -36,7 +36,12 @@ class Usage:
         self.warning: str | None = None
 
     def write(self, record: dict[str, Any]) -> None:
-        """Append one record. A count that cannot be saved never fails the call."""
+        """Append one record. A count that cannot be saved never fails the call.
+
+        One short line per append, so several gateway processes can share the file.
+        """
+        client = self.gateway.client
+        record = {**record, "client": client[0] if client else None}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as stream:

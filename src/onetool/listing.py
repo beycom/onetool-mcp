@@ -142,8 +142,13 @@ class Listed(Provider):
         if backend not in self.proxied():
             return None
         await backend.catalog()
-        found = self.choose(backend).get(name)
-        return found[0] if found else None
+        if name not in self.choose(backend):
+            return None
+        live = await backend.resolve(name, version)  # A cached entry cannot run itself.
+        if live is None:
+            return None
+        member = name[len(server) + 1 :]
+        return self.present(backend, live, member, backend.renamed.get(member, member))
 
     def snapshot(self) -> dict[str, dict[str, str]]:
         """What each proxy-mode server lists now, and why. Connects nothing."""

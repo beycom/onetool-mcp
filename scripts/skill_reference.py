@@ -24,7 +24,8 @@ from onetool.sandbox import FORMATS, MODULES, PROBED, RESULT_ARGUMENTS, UNSUPPOR
 
 TARGET = Path(__file__).resolve().parent.parent / "skills/ot/reference.md"
 STATES = {
-    "lazy": "Configured and enabled, not connected yet. The first use connects it.",
+    "lazy": "Configured and enabled, not connected yet; its tools may already be listed from "
+    "the fast-start cache. The first call connects it.",
     "connecting": "Being connected by an enable or restart.",
     "ready": "Connected; its tools are listed.",
     "error": "The last connection or call failed; see `last_error` and `failure`.",

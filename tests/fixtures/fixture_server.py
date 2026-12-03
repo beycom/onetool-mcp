@@ -17,7 +17,15 @@ from mcp.types import ImageContent, TextContent
 
 
 def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMCP:
-    server = FastMCP("gateway-fixture", instructions="Fixture native usage instructions")
+    # The environment, which a server definition's fingerprint leaves out, lets a test change
+    # the reported version or the tool list between starts of the same definition.
+    server = FastMCP(
+        "gateway-fixture",
+        instructions="Fixture native usage instructions",
+        version=os.environ.get("ONETOOL_FIXTURE_VERSION") or None,
+    )
+    if os.environ.get("ONETOOL_FIXTURE_EXTRA"):
+        server.add_tool(Tool.from_function(lambda: "extra", name="extra"))
     count = 0
 
     def record(event: str) -> None:

@@ -234,7 +234,7 @@ class Discovery:
         backend = self.owner(tool.name)
         item = self.curated(tool)
         call = self.call_line(tool)
-        returns = return_shape(tool)
+        returns = backend.returns.get(tool.name) or return_shape(tool)
         properties = tool.parameters.get("properties", {})
         required = set(tool.parameters.get("required", []))
         optional = [name for name in properties if name not in required]

@@ -1,0 +1,171 @@
+"""Fast start (Batch 5d): tool lists from a small cache, version checks, a shared folder."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+
+import yaml
+from test_gateway import connected, execute, stdio
+
+SECRET = "cache-secret-value-0123"
+
+
+def cache_file(directory: Path, server: str = "alpha") -> Path:
+    return directory / "runtime" / "cache" / "tools" / f"{server}.json"
+
+
+def started(events: Path) -> int:
+    if not events.exists():
+        return 0
+    return sum(json.loads(line)["event"] == "start" for line in events.read_text().splitlines())
+
+
+def log(directory: Path) -> str:
+    return (directory / "runtime" / "logs" / "onetool.log").read_text()
+
+
+async def run(directory: Path, data: dict, code: str | None = None, **env: str) -> None:
+    process = {**os.environ, **env} if env else None
+    async with connected(directory, data, env=process) as (client, _, _):
+        await client.list_tools()
+        await client.call_tool("search", {"query": "add"})
+        if code:
+            await execute(client, code, raise_on_error=False)
+
+
+async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    data = {
+        "servers": {"alpha": stdio(events, proxy=["add"], env={"ONETOOL_FIXTURE_SECRET": "${KEY}"})}
+    }
+    await run(tmp_path, data, f'return await alpha.echo(value="{SECRET}")', KEY="env-" + SECRET)
+    stored = json.loads(cache_file(tmp_path).read_text())
+    assert set(stored) == {
+        "format",
+        "fingerprint",
+        "server_name",
+        "server_version",
+        "saved",
+        "tools",
+    }
+    assert set(stored["tools"][0]) == {
+        "name",
+        "description",
+        "parameters",
+        "read_only",
+        "destructive",
+        "tags",
+        "returns",
+    }
+    assert SECRET not in cache_file(tmp_path).read_text()
+    assert oct(cache_file(tmp_path).stat().st_mode & 0o777) == "0o600"
+    before = started(events)
+    async with connected(tmp_path, data, env={**os.environ, "KEY": "x" * 8}) as (client, _, _):
+        assert "alpha_add" in {tool.name for tool in await client.list_tools()}
+        found = (await client.call_tool("search", {"query": "add", "detail": "names"})).data
+        assert "alpha_add" in found["tools"]
+        status = (await client.call_tool("onetool_status", {})).data["servers"]["alpha"]
+        assert status["tools_from"] == "cache" and status["cache_saved"]
+        assert started(events) == before, "no upstream process started"
+        assert (await client.call_tool("alpha_add", {"a": 1, "b": 2})).data == {"value": 3}
+    assert started(events) == before + 1
+
+
+async def test_a_changed_definition_or_fast_start_off_reads_the_server(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    alpha = stdio(events)
+    await run(tmp_path, {"servers": {"alpha": alpha}})
+    count = started(events)
+    alpha["args"] += ["--catalog-delay", "0"]
+    await run(tmp_path, {"servers": {"alpha": alpha}})
+    assert started(events) == count + 1, "a changed argument discards the cache"
+    for data in (
+        {"servers": {"alpha": alpha}, "fast_start": False},
+        {"servers": {"alpha": {**alpha, "fast_start": False}}},
+    ):
+        count = started(events)
+        await run(tmp_path, data)
+        assert started(events) == count + 1
+
+
+async def test_a_new_version_rereads_before_the_call(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio(env={"ONETOOL_FIXTURE_VERSION": "1.0.0"})}}
+    await run(tmp_path, data)
+    data["servers"]["alpha"]["env"] = {
+        "ONETOOL_FIXTURE_VERSION": "2.0.0",
+        "ONETOOL_FIXTURE_EXTRA": "1",
+    }
+    async with connected(tmp_path, data) as (client, _, _):
+        await client.call_tool("search", {"query": "add"})
+        assert (await execute(client, "return await alpha.add(a=1, b=1)")).data == {"value": 2}
+        assert (await execute(client, "return await alpha.extra()")).content[0].text == "extra"
+    lines = [line for line in log(tmp_path).splitlines() if "tools_recached" in line]
+    assert len(lines) == 1 and "kind=version" in lines[0] and "tool=+extra" in lines[0]
+    assert json.loads(cache_file(tmp_path).read_text())["server_version"] == "2.0.0"
+
+
+async def test_a_change_without_a_new_version_is_caught_in_the_background(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio()}}
+    await run(tmp_path, data)
+    data["servers"]["alpha"]["env"] = {"ONETOOL_FIXTURE_EXTRA": "1"}
+    async with connected(tmp_path, data) as (client, _, _):
+        await client.call_tool("search", {"query": "add"})
+        await execute(client, "return await alpha.add(a=1, b=1)")
+        await asyncio.sleep(0.5)
+    assert "kind=background" in log(tmp_path) and "tool=+extra" in log(tmp_path)
+    assert "extra" in {
+        item["name"] for item in json.loads(cache_file(tmp_path).read_text())["tools"]
+    }
+
+
+async def test_a_cached_tool_the_server_dropped_says_so(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio(env={"ONETOOL_FIXTURE_EXTRA": "1"})}}
+    await run(tmp_path, data)
+    data["servers"]["alpha"]["env"] = {}
+    async with connected(tmp_path, data) as (client, _, _):
+        await client.call_tool("search", {"query": "add"})
+        gone = await execute(client, "return await alpha.extra()", raise_on_error=False)
+    assert gone.is_error and "alpha.extra is no longer offered by alpha" in str(gone.content)
+
+
+async def test_tightening_allow_tools_hides_a_cached_tool_without_a_server(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    await run(tmp_path, {"servers": {"alpha": stdio(events)}})
+    count = started(events)
+    data = {"servers": {"alpha": stdio(events, allow_tools=["echo"])}}
+    async with connected(tmp_path, data) as (client, _, _):
+        found = (await client.call_tool("search", {"query": "add", "detail": "names"})).data
+        assert "alpha_add" not in str(found)
+    assert started(events) == count
+
+
+async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    logs = folder / "runtime" / "logs"
+    logs.mkdir(parents=True)
+    # Fill the log to just under its rotation size, so the run forces one rotation.
+    (logs / "onetool.log").write_text("x" * (10 * 1024 * 1024 - 2000) + "\n")
+    data = {"servers": {"alpha": stdio(proxy=["add"]), "beta": stdio()}}
+    config = folder / "config with spaces.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, **data}))
+
+    async def agent(index: int) -> None:
+        async with connected(folder, data) as (client, _, _):
+            for number in range(5):
+                await client.call_tool("alpha_add", {"a": index, "b": number})
+                await execute(client, f"return await beta.add(a={index}, b={number})")
+            await client.call_tool("onetool_servers", {"action": "refresh"})
+
+    await asyncio.gather(*(agent(index) for index in range(3)))
+    for server in ("alpha", "beta"):
+        assert json.loads(cache_file(folder, server).read_text())["tools"]
+    usage = (folder / "runtime" / "stats" / "usage.jsonl").read_text().splitlines()
+    records = [json.loads(line) for line in usage]
+    assert sum(record.get("type") == "call" for record in records) == 30
+    assert all(record["client"] for record in records if record.get("type") == "call")
+    assert (logs / "onetool.log.1").exists(), "the run rotated the log once"
+    lines = (logs / "onetool.log").read_text().splitlines()
+    pids = {line.split(" | pid=")[1].split(" |")[0] for line in lines if " | pid=" in line}
+    assert len(pids) == 3 and all(line.count(" | ") >= 2 and " | pid=" in line for line in lines)

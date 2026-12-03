@@ -173,7 +173,7 @@ Server states in `onetool_status` and `onetool_servers`:
 
 | State | Meaning |
 | --- | --- |
-| `lazy` | Configured and enabled, not connected yet. The first use connects it. |
+| `lazy` | Configured and enabled, not connected yet; its tools may already be listed from the fast-start cache. The first call connects it. |
 | `connecting` | Being connected by an enable or restart. |
 | `ready` | Connected; its tools are listed. |
 | `error` | The last connection or call failed; see `last_error` and `failure`. |

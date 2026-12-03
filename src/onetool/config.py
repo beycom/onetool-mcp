@@ -70,6 +70,7 @@ class ToolCuration(StrictModel):
 
 class Server(StrictModel):
     description: str | None = None
+    fast_start: bool | None = None  # None follows the top-level fast_start
     source: str | None = None
     instructions: str | None = None
     tools: dict[str, ToolCuration] = Field(default_factory=dict)
@@ -191,6 +192,8 @@ class GatewayConfig(StrictModel):
     descriptions: dict[str, str] = Field(default_factory=dict)
     client_hints: bool = True
     mode: Mode = "code"
+    # Answer tool lists and search from a small cache, and start a server on first use.
+    fast_start: bool = True
     version: int
     servers: dict[str, Annotated[StdioServer | HttpServer, Field(discriminator="transport")]]
     execution: Execution = Field(default_factory=Execution)

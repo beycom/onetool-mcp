@@ -4,7 +4,7 @@ Start with `onetool check-config --config PATH`. A gateway that cannot start pri
 
 ## Missing tools or unavailable servers
 
-Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. Discovery skips unavailable servers and names them under `unavailable`. Each server's tool list is read once, by the first search or by the first execution whose code names it (or any execution that computes a tool name), and kept until a change notice, reload, restart, enable or `refresh`. A tool the server added without a notice appears after `onetool_servers(action="refresh")`. A hung HTTP server can delay either by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server. OneTool's own tools list never connects to an upstream.
+Call `onetool_status`. If a server's tools are missing from search, inspect its state and last sanitized error. With [fast start](config.md#fast-start), a server's tools can come from its cache while the server itself is still `lazy`; `tools_from` says which. Discovery skips unavailable servers and names them under `unavailable`. Each server's tool list is read once, by the first search or by the first execution whose code names it (or any execution that computes a tool name), and kept until a change notice, reload, restart, enable or `refresh`. A tool the server added without a notice appears after `onetool_servers(action="refresh")`. A hung HTTP server can delay either by up to that server's `timeout_seconds`. Lower the timeout or set `enabled: false` for a flaky server. OneTool's own tools list never connects to an upstream.
 
 States are disabled, lazy, connecting, ready, needs_login and error; only error and needs_login make the gateway `degraded`. Status includes observed tool counts, versions, process/config paths, timeouts and referenced environment-variable presence. It never opens an upstream connection.
 
@@ -35,7 +35,7 @@ Client cancellation and shutdown propagate without a new tool response. Cancelli
 By default OneTool writes one readable line per event to `runtime/logs/onetool.log` beside its config, and the same lines to stderr: time, level, event, then `key=value` fields. `onetool_status` shows the file and the current level under `config.logging`.
 
 ```text
-2026-12-03 18:40:01.204 | INFO    | client_connected | client=claude-code | client_version=2.1.0 | protocol=2026-07-28
+2026-12-03 18:40:01.204 | INFO    | client_connected | pid=48211 | client=claude-code | client_version=2.1.0 | protocol=2026-07-28
 2026-12-03 18:40:01.950 | INFO    | server_connected | server=github | transport=http | count=26 | duration=742ms | outcome=success
 2026-12-03 18:40:02.011 | INFO    | tools_listed | count=17 | listed=github=2,context7=2 | left_out=notion:no answer in 10s | duration=802ms | outcome=success
 2026-12-03 18:40:09.330 | INFO    | search | hits=6 | count=205 | duration=3ms

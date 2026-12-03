@@ -29,7 +29,7 @@ The script installs into `$HOME/.local/bin` and does not edit your PATH. Add tha
 
 ## Create a configuration
 
-Run `onetool init --config /absolute/path/to/onetool.yaml`, then the printed `check-config` command. The starter has an empty server map and commented examples. An existing file is unchanged; `--force` backs it up before replacement. Add your upstream definitions before connecting the MCP client.
+Run `onetool init` in your project to write `.onetool/onetool.yaml` (or pass `--config PATH`), then the printed commands. The starter has one described server and a commented hosted example; [examples/code-mode.yaml](examples/code-mode.yaml) and [examples/proxy-mode.yaml](examples/proxy-mode.yaml) show fuller set-ups. An existing file is unchanged; `--force` backs it up before replacement. Add your upstream definitions before connecting the MCP client.
 
 ## Try the fixture servers
 

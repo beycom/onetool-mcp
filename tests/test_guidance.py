@@ -144,6 +144,8 @@ ERRORS = {
 async def test_errors_name_the_fix(tmp_path: Path) -> None:
     data = {"servers": {"alpha": stdio()}, "execution": {"max_tool_calls": 2, "timeout_seconds": 2}}
     async with connected(tmp_path, data) as (client, _, _):
+        # Start the server outside the 2-second execution deadline the cases share.
+        await client.call_tool("search", {"query": "add"})
         for case, (code, fix) in ERRORS.items():
             result = await execute(client, code, raise_on_error=False)
             assert result.is_error and fix in str(result.content), (case, str(result.content))

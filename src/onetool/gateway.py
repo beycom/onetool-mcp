@@ -7,6 +7,7 @@ The small catalog/lifecycle stand-ins correspond to upstream-gaps.md there.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import logging
 import math
@@ -46,8 +47,12 @@ from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
 from onetool import __version__
+from onetool.cache import ToolCache, fingerprint
+from onetool.cache import entry as cache_entry
+from onetool.cache import tool as cached_tool
 from onetool.config import BasicAuth, HttpServer, LoadedConfig, StdioServer
 from onetool.diagnostics import (
+    Identity,
     Redactor,
     event,
     failure_details,
@@ -67,7 +72,7 @@ from onetool.sandbox import (
     Presentation,
 )
 from onetool.secrets import secure_keyring
-from onetool.usage import Usage
+from onetool.usage import Usage, stamp
 
 
 def interruption(exc: BaseException) -> str | None:
@@ -282,6 +287,14 @@ class Backend:
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
         self.allow_login = False  # Only an explicit enable, restart or refresh signs in.
+        self.cache = ToolCache(self.loaded_config.path.parent, name)
+        self.cached: dict[str, Any] | None = None  # The cache the kept list came from, if any
+        self.returns: dict[str, str] = {}  # Return shapes of cached tools, by full name
+        self.checks: set[asyncio.Task[Any]] = set()
+        # Until a re-read is asked for (refresh, enable, restart, a change notice), the
+        # first list may come from the cache.
+        self.use_cache = True
+        self.source: dict[str, str] = {}
         self.observed_once = False
         self.oauth: LoginGuard | None = None
         self.capabilities: dict[str, bool] = {}
@@ -298,7 +311,8 @@ class Backend:
         )
         proxy.backend = self
         proxy.provider_error_strategy = "raise"
-        proxy.add_transform(ToolNames(self))
+        self.names = ToolNames(self)
+        proxy.add_transform(self.names)
         if config.include_tags is not None:
             proxy.enable(tags=set(config.include_tags), only=True)
         if config.exclude_tags is not None:
@@ -372,6 +386,7 @@ class Backend:
             }
 
     def forget_tools(self) -> None:
+        self.use_cache = False
         self.tools = None
         self.observed_at = None
 
@@ -393,9 +408,131 @@ class Backend:
         assert self.oauth is not None
         return await self.oauth.token_storage_adapter.get_tokens() is None
 
+    @property
+    def fast_start(self) -> bool:
+        own = self.config.fast_start
+        return self.gateway.config.model.fast_start if own is None else own
+
+    def fingerprint(self) -> str:
+        return fingerprint(self.loaded_config.templates.get(self.name, self.config))
+
+    def from_cache(self) -> list[Tool] | None:
+        """The kept list built from the cache, with the config's rules applied fresh."""
+        data = self.cache.load(self.fingerprint())
+        if data is None:
+            return None
+        raw = [cached_tool(item) for item in data["tools"]]
+        tags = self.config.include_tags, self.config.exclude_tags
+        kept = [
+            tool
+            for tool in self.names.apply(raw)
+            if (tags[0] is None or tool.tags & set(tags[0]))
+            and not (tags[1] is not None and tool.tags & set(tags[1]))
+        ]
+        final = self.names.final
+        self.returns = {
+            f"{self.name}_{final[item['name']]}": item["returns"]
+            for item in data["tools"]
+            if item["name"] in final
+        }
+        self.cached = data
+        self.source = {"tools_from": "cache", "cache_saved": stamp(data.get("saved") or 0)}
+        event(self.gateway.logger, "tools_from_cache", server=self.name, count=len(kept))
+        return [tool.model_copy(update={"name": f"{self.name}_{tool.name}"}) for tool in kept]
+
+    def remember(self, tools: Sequence[Tool]) -> None:
+        """Cache a list read from the server, as sent, with the fewest fields."""
+        if not self.fast_start:
+            return
+        from onetool.discovery import return_shape
+
+        info = self.client.server_info if self.client is not None else None
+        self.cache.save(
+            self.fingerprint(),
+            info.name if info else None,
+            info.version if info else None,
+            [cache_entry(tool, return_shape(tool)) for tool in tools],
+        )
+
+    async def verify(self) -> None:
+        """After the first connect on a cached list: re-read now if the server's version
+        changed, otherwise once in the background, to catch a change without a new version."""
+        cached, self.cached = self.cached, None
+        if cached is None:
+            return
+        info = self.client.server_info if self.client is not None else None
+        if info is None or info.version != cached.get("server_version"):
+            await self.reread(cached, "version")
+            return
+        task = asyncio.create_task(self.reread(cached, "background"))
+        self.checks.add(task)
+        task.add_done_callback(self.checks.discard)
+
+    async def reread(self, cached: dict[str, Any], reason: str) -> None:
+        """Read the server's list again, re-cache it and log what changed."""
+        before = {item["name"]: item for item in cached["tools"]}
+        listed = self.gateway.listing.names()
+        self.forget_tools()
+        try:
+            await self.catalog()
+        except Exception:
+            return  # The failure is already recorded on the server's state.
+        after = self.cache.load(self.fingerprint())
+        now = {item["name"]: item for item in (after or {}).get("tools", [])}
+        changed = (
+            [f"+{name}" for name in sorted(set(now) - set(before))]
+            + [f"-{name}" for name in sorted(set(before) - set(now))]
+            + [f"~{name}" for name in sorted(set(now) & set(before)) if now[name] != before[name]]
+        )
+        if changed:
+            event(
+                self.gateway.logger,
+                "tools_recached",
+                level=logging.WARNING,
+                server=self.name,
+                kind=reason,
+                tool=" ".join(changed),
+            )
+        if self.gateway.listing.names() != listed:
+            self.gateway.reconnect = True
+            event(
+                self.gateway.logger,
+                "client_reconnect_required",
+                level=logging.WARNING,
+                server=self.name,
+            )
+
+    async def resolve(self, name: str, version: Any = None) -> Tool | None:
+        """The live tool behind a listed name, connecting the server if needed.
+
+        On the first connect after a start from the cache, the server's version decides
+        whether its list is read again before this call goes ahead.
+        """
+        listed = {tool.name for tool in await self.catalog()}  # Names map back from it.
+        tool = await self.provider.get_tool(name, version)
+        if self.cached is not None:
+            await self.verify()
+            tool = await self.provider.get_tool(name, version)
+        if tool is None and name in listed:
+            current = [item.name for item in self.tools or ()]
+            near = [
+                self.gateway.discovery.dotted(item)
+                for item in difflib.get_close_matches(name, current, n=3)
+            ]
+            raise ToolError(
+                f"{self.gateway.discovery.dotted(name)} is no longer offered by {self.name}; "
+                f"nearest current tools: {', '.join(near) or 'none'}. Nothing was sent."
+            )
+        return tool
+
     async def catalog(self) -> list[Tool]:
         """The kept tool list; reads the server only when it has not been read since a refresh."""
         async with self.listing:
+            if self.tools is None and self.fast_start and self.use_cache:
+                self.tools = self.from_cache()
+                if self.tools is not None:
+                    self.observed_at = time.monotonic()
+                    return self.tools
             if self.tools is None:
                 try:
                     login = await self.needs_login()
@@ -411,7 +548,9 @@ class Backend:
                 with span(
                     self.gateway.logger, name, server=self.name, transport=self.config.transport
                 ) as fields:
+                    self.cached, self.returns = None, {}
                     self.tools = list(await self.provider.list_tools())
+                    self.source = {"tools_from": "server"}
                     fields["count"] = len(self.tools)
                 self.observed_once = True
                 self.observed_at = time.monotonic()
@@ -651,8 +790,7 @@ class Catalog(Provider):
                     for other in self.gateway.backends.values()
                 ):
                     return await super()._get_tool(name, version)
-                await backend.catalog()  # Names map back from the kept list.
-                return await backend.provider.get_tool(name, version)
+                return await backend.resolve(name, version)
             prefix, separator, _ = prefix.rpartition("_")
         return None
 
@@ -909,6 +1047,7 @@ class Gateway:
             "failure_context", default=None
         )
         self.last_failure: dict[str, str] | None = None
+        self.reconnect = False  # A re-read changed what the client lists
         self.client: tuple[str, str, str] | None = None
         self.catalog_allowed: ContextVar[bool] = ContextVar("catalog_allowed", default=False)
         # The servers one execution's code names; None lists every enabled server.
@@ -1063,6 +1202,10 @@ class Gateway:
         client = (params.client_info.name, params.client_info.version, params.protocol_version)
         if client != self.client:
             self.client = client
+            for handler in self.logger.handlers:
+                for item in handler.filters:
+                    if isinstance(item, Identity):
+                        item.client = client[0]
             event(
                 self.logger,
                 "client_connected",
@@ -1236,6 +1379,8 @@ class Gateway:
             for warning in backend.warnings
         ]
         warnings.extend(self.proxy_warnings())
+        if self.reconnect:
+            warnings.append("the listed tools changed; reconnect the client to see them")
         if self.stats.warning:
             warnings.append(self.stats.warning)
         # A server not used yet is not a problem; only a failure or a missing login is.
@@ -1291,6 +1436,8 @@ class Gateway:
                     "warnings": backend.warnings,
                     "renamed": backend.renamed,
                     "mode": self.listing.mode(backend),
+                    "fast_start": backend.fast_start,
+                    **backend.source,
                     "listed": listed.get(name),
                     "failure": backend.failure_info,
                 }

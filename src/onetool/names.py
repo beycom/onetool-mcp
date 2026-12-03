@@ -166,6 +166,12 @@ class ToolNames(Transform):
         return tool.model_copy(update={"name": name}) if name != tool.name else tool
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
+        """A list read from the server: cache it as sent, then apply the config's rules."""
+        self.backend.remember(tools)
+        return self.apply(tools)
+
+    def apply(self, tools: Sequence[Tool]) -> list[Tool]:
+        """Naming, rename, allow and curation, on a list from the server or the cache."""
         config = self.backend.config
         final = self.names([tool.name for tool in tools])
         self.backend.upstream_count = len(tools)
