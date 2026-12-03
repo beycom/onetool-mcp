@@ -395,3 +395,51 @@ def test_missing_identity_cli_preserves_safe_init_hint(tmp_path: Path) -> None:
     )
     assert result.returncode == 2 and "run onetool secrets init" in result.stderr
     assert "never-print-this-cli-secret" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("restarted", ["resolves", "fails to resolve"])
+async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restarted: str
+) -> None:
+    """B3: a single-server restart must not drop masks added when another server connected."""
+    import json
+
+    import pyrage
+    from fastmcp import Client
+    from fastmcp.tools import ToolResult
+
+    from onetool.config import load_for_serve
+    from onetool.diagnostics import event
+    from onetool.gateway import built
+
+    memory_keyring(monkeypatch)
+    key = pyrage.x25519.Identity.generate()
+    monkeypatch.setenv("ONETOOL_TEST_IDENTITY", str(key))
+    hidden = "decrypted-at-first-connect-secret"
+    secrets = tmp_path / "secrets.yaml"
+    secrets.write_text(yaml.safe_dump({FILE_ID: FIXED_ID, "ENC": encrypt(hidden, key)}))
+    secrets.chmod(0o600)
+    log = tmp_path / "gateway.log"
+    beta = stdio(env={"TOKEN": "${MISSING}"} if restarted == "fails to resolve" else {})
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "version": 4,
+                "servers": {"alpha": stdio(env={"TOKEN": "${ENC}"}), "beta": beta},
+                "logging": {"file": str(log), "format": "json"},
+            }
+        )
+    )
+    with built(load_for_serve(config, secrets)) as gateway:
+        async with Client(gateway.server, timeout=20) as client:
+            assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}
+            assert gateway.redact(hidden) == "[redacted]", "alpha's first connect adds the mask"
+            await client.call_tool("onetool_servers", {"action": "restart", "name": "beta"})
+            error = gateway.sanitize_error(ToolResult(content=f"failed: {hidden}", is_error=True))
+            event(gateway.logger, "probe", error_category=f"field {hidden}")
+    assert hidden not in str(error.content)
+    probes = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [line["error_category"] for line in probes if line["event"] == "probe"] == [
+        "field [redacted]"
+    ]

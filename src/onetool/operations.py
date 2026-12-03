@@ -100,8 +100,8 @@ class Operations:
                 await self.drain()
                 await gateway.close_backends()
                 gateway.config = candidate
-                gateway.redact.values = candidate.secret_values
                 gateway.backends = gateway.build_backends(candidate)
+                gateway.refresh_redaction()
                 gateway.server.instructions = gateway.instructions()
                 gateway.revision += 1
                 await gateway.sandbox.restart("the config was reloaded")
@@ -238,9 +238,11 @@ class Operations:
                         n: message for n, message in candidate.server_errors.items() if n == name
                     },
                 )
-                gateway.redact.values = secrets
                 backend = Backend(gateway, name, candidate.model.servers[name], candidate)
                 gateway.backends[name] = backend
+                # Config values and every live server's masks, including secrets another
+                # server decrypted when it connected (B3).
+                gateway.refresh_redaction()
                 details = {
                     "pending_servers": sorted(pending_names),
                     "restart_required": restart_required,
