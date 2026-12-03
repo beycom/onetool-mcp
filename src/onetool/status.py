@@ -128,7 +128,9 @@ class Status:
             "warnings": warnings,
             "last_failure": self.gateway.last_failure,
             "sandbox": {
-                "session": self.gateway.sandbox.session_status(),
+                "session": self.gateway.sandbox.session.status(
+                    self.gateway.config.model.session.enabled
+                ),
                 "imports": imports or dict(self.gateway.sandbox.import_cache),
                 "unsupported": sorted(UNSUPPORTED),
                 "limits": {

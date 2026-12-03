@@ -1,14 +1,19 @@
 """One runtime Monty pool and one persistent Python session, through a real MCP client."""
 
 import asyncio
+import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from pydantic_monty import AsyncMonty, MontyRuntimeError
 from test_gateway import connected, eventually, execute, gone, stdio
+
+from onetool.session import PythonSession
 
 
 def monty_workers(gateway_pid: int) -> list[int]:
@@ -175,3 +180,59 @@ async def test_host_call_cap_discards_the_session(tmp_path: Path) -> None:
         assert after.content[-1].text == "3"
         gone_name = await execute(client, "return kept", raise_on_error=False)
         assert gone_name.is_error and "NameError" in str(gone_name.content)
+
+
+def test_python_session_discard_rules() -> None:
+    """A Python error keeps the session; a time limit, a cancellation or idle time drops it,
+    and the next execution is told why, once."""
+
+    async def scenario() -> None:
+        async with AsyncMonty(min_processes=1) as pool:
+
+            async def checkout() -> Any:
+                limits = {"max_feed_duration_secs": 0.5, "max_memory": 100_000_000}
+                return pool.checkout(limits=limits, script_name="submitted.py")
+
+            session = PythonSession(logging.getLogger("test.session"), checkout)
+            printed: list[str] = []
+
+            def capture(stream: str, text: str) -> None:
+                printed.append(text)
+
+            async def feed(code: str, idle: float = 60) -> object:
+                return await session.feed(idle, lambda handle: handle.feed_run(code), capture)
+
+            await feed("x = 1")
+            with pytest.raises(MontyRuntimeError):
+                await feed("raise ValueError('kept')")
+            assert await feed("x") == 1 and session.active and not printed
+            with pytest.raises(MontyRuntimeError):
+                await feed("while True:\n    pass")
+            assert not session.active
+            with pytest.raises(MontyRuntimeError):
+                await feed("x")  # The names went with the session.
+            assert printed == [
+                "[Python session reset: an execution hit a time or memory limit. "
+                "Earlier names are gone.]\n"
+            ]
+            task = asyncio.create_task(feed("y = 2\nwhile True:\n    pass"))
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert session.notice == "an execution was cancelled or timed out"
+            await feed("z = 3")
+            await asyncio.sleep(0.05)
+            with pytest.raises(MontyRuntimeError):
+                await feed("z", idle=0.01)  # Idle past the limit: a fresh session.
+            assert "idle for more than 0.01 seconds" in printed[-1]
+            assert session.status(True)["active"] is True
+            await session.discard(None)
+            assert session.status(True) == {
+                "enabled": True,
+                "active": False,
+                "age_seconds": None,
+                "idle_seconds": None,
+            }
+
+    asyncio.run(scenario())

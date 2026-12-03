@@ -10,7 +10,6 @@ import asyncio
 import difflib
 import json
 import keyword
-import logging
 import re
 import sys
 import time
@@ -30,7 +29,6 @@ from pydantic_monty import (
     AsyncMonty,
     AsyncMontySession,
     ClassInstance,
-    MontyCrashedError,
     MontyRuntimeError,
     MontySyntaxError,
     ResourceLimits,
@@ -38,10 +36,10 @@ from pydantic_monty import (
 
 from onetool.backend import UnknownOutcome
 from onetool.catalog import Catalog
-from onetool.diagnostics import event
 from onetool.names import dot_callable, split
 from onetool.preflight import call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
+from onetool.session import HOST_CALL_LIMIT, PythonSession, hold
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -137,7 +135,6 @@ RESULT_ARGUMENTS = {
 
 
 # Monty's message when ResourceLimits.max_suspensions is exhausted.
-HOST_CALL_LIMIT = "suspension limit"
 
 
 def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> str:
@@ -232,41 +229,6 @@ class Dispatch(ClassInstance):
         return method(*args, **kwargs)
 
 
-async def hold[T](
-    manager: AbstractAsyncContextManager[T],
-) -> tuple[T, Callable[[], Awaitable[None]]]:
-    """Keep an async context open in its own task until released.
-
-    Monty runs host callbacks inside the task that entered a pool or session. A context
-    entered by one execution would cancel a later execution's slow tool call once the first
-    execution's task ended, so the long-lived pool and session each get an owner task.
-    """
-    entered: asyncio.Future[T] = asyncio.get_running_loop().create_future()
-    release = asyncio.Event()
-
-    async def owner() -> None:
-        try:
-            async with manager as value:
-                entered.set_result(value)
-                await release.wait()
-        except BaseException as exc:
-            if not entered.done():
-                entered.set_exception(exc)
-
-    task = asyncio.create_task(owner())
-
-    async def close() -> None:
-        release.set()
-        with anyio.CancelScope(shield=True):
-            await asyncio.gather(task, return_exceptions=True)
-
-    try:
-        return await entered, close
-    except BaseException:
-        await close()
-        raise
-
-
 def monty_binary() -> str | None:
     """The bundled worker when frozen; otherwise Monty finds its own (MONTY_BIN, scripts, PATH)."""
     if not getattr(sys, "frozen", False):
@@ -291,12 +253,7 @@ class OneToolSandbox:
         )
         self.pool: AsyncMonty | None = None
         self.pool_close: Callable[[], Awaitable[None]] | None = None
-        self.session: AsyncMontySession | None = None
-        self.session_close: Callable[[], Awaitable[None]] | None = None
-        self.session_started: float | None = None
-        self.session_used: float | None = None
-        self.session_lock = asyncio.Lock()
-        self.notice: str | None = None
+        self.session = PythonSession(gateway.logger, self.checkout)
 
     def limits(self, *, persistent: bool) -> ResourceLimits:
         model = self.gateway.config.model
@@ -321,61 +278,25 @@ class OneToolSandbox:
             self.pool = pool
         return self.pool
 
+    async def checkout(self) -> AbstractAsyncContextManager[AsyncMontySession]:
+        """A persistent session's checkout from the pool."""
+        pool = await self.open()
+        return pool.checkout(limits=self.limits(persistent=True), script_name="submitted.py")
+
     async def close(self) -> None:
-        await self.discard(None)
+        await self.session.discard(None)
         close, self.pool_close, self.pool = self.pool_close, None, None
         if close is not None:
             await close()
 
-    async def discard(self, reason: str | None) -> None:
-        """Drop the persistent session; the next execution reports why, once."""
-        close, self.session_close, self.session = self.session_close, None, None
-        self.session_started = self.session_used = None
-        if close is not None:
-            # Record why first: a cancellation can arrive as the close finishes.
-            if reason:
-                self.notice = reason
-            # The reason is OneTool's own fixed wording, never user text.
-            event(self.gateway.logger, "session_reset", level=logging.DEBUG, kind=reason)
-            await close()
-
-    async def reset(self, reason: str) -> None:
-        async with self.session_lock:
-            await self.discard(reason)
-
     async def restart(self, reason: str) -> None:
         """Reload: discard the session and replace the pool's workers."""
-        async with self.session_lock:
-            had_session = self.session is not None
+        async with self.session.lock:
+            had_session = self.session.active
             await self.close()
             if had_session:
-                self.notice = reason
-                event(self.gateway.logger, "session_reset", level=logging.DEBUG, kind=reason)
+                self.session.report(reason)
             await self.open()
-
-    async def current(self) -> AsyncMontySession:
-        idle = self.gateway.config.model.session.idle_timeout_seconds
-        if self.session_used is not None and time.monotonic() - self.session_used > idle:
-            await self.discard(f"it was idle for more than {idle:g} seconds")
-        session = self.session
-        if session is None:
-            pool = await self.open()
-            entered, self.session_close = await hold(
-                pool.checkout(limits=self.limits(persistent=True), script_name="submitted.py")
-            )
-            self.session = session = entered
-            self.session_started = time.monotonic()
-        self.session_used = time.monotonic()
-        return session
-
-    def session_status(self) -> dict[str, Any]:
-        now = time.monotonic()
-        return {
-            "enabled": self.gateway.config.model.session.enabled,
-            "active": self.session is not None,
-            "age_seconds": now - self.session_started if self.session_started else None,
-            "idle_seconds": now - self.session_used if self.session_used else None,
-        }
 
     async def run(
         self,
@@ -732,34 +653,13 @@ class OneToolSandbox:
                     return await session.feed_run(
                         source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                     )
-            # Concurrent executions queue on the one session and share its names.
-            async with self.session_lock:
-                session = await self.current()
-                if self.notice:
-                    state.capture(
-                        "stdout",
-                        f"[Python session reset: {self.notice}. Earlier names are gone.]\n",
-                    )
-                    self.notice = None
-                try:
-                    return await session.feed_run(
-                        source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
-                    )
-                except MontyCrashedError:
-                    await self.discard("its worker stopped")
-                    raise
-                except MontyRuntimeError as exc:
-                    # Monty: after a time or memory limit the heap has no guarantees.
-                    if isinstance(exc.exception(), TimeoutError | MemoryError | RecursionError):
-                        await self.discard("an execution hit a time or memory limit")
-                    elif HOST_CALL_LIMIT in str(exc.exception()):
-                        # The count is for the session's life: without a discard, every
-                        # later tool call in this session would fail the same way.
-                        await self.discard("it reached session.max_host_calls")
-                    raise
-                except BaseException:
-                    await self.discard("an execution was cancelled or timed out")
-                    raise
+            return await self.session.feed(
+                gateway.config.model.session.idle_timeout_seconds,
+                lambda session: session.feed_run(
+                    source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
+                ),
+                state.capture,
+            )
 
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.
         # https://github.com/pydantic/monty/issues/821

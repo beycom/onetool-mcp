@@ -244,7 +244,7 @@ class GatewayCalls(Middleware):
                 )
                 return gateway.protection.protect_result(gateway.protection.sanitize_error(result))
             if (context.message.arguments or {}).get("reset") is True:
-                await gateway.sandbox.reset("reset was requested")
+                await gateway.sandbox.session.reset("reset was requested")
             deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
             deadline_token = gateway.deadline.set(deadline)
             scope_token = gateway.catalog_scope.set(None)
