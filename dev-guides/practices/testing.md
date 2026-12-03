@@ -14,19 +14,18 @@ just check                           # lint, types and every test
 
 `just test` runs pytest with xdist (`-n auto`); pass any pytest selection after it, such as a file, `-k` or a node id. Async tests start a real gateway and MCP client, and `tests/conftest.py` marks them `mcp`; `just test-quick` runs only the rest. Keep inputs fixed while a run is going: tests start `python -m onetool` from the source tree, so an edit during a run changes later tests.
 
-## Budget and approval
+## Approval
 
-Default to the focused tests the change can reach. Aim for under two minutes of verification for a small change. Ask the user, and wait for an explicit yes, before any of these:
+Default to the focused tests the change can reach. Ask the user, and wait for an explicit yes, before any of these:
 
 - building or testing the self-contained executable (`just package`, `just test-package`);
 - the installed-artifact tests (`just test-installed`);
 - both protocol eras (`just test-eras`);
 - the skill evaluation (`just skill-eval`), which spends model usage;
 - the Linux workflow, or any other platform;
-- timing, memory or leak measurements, including `just bench`;
-- a second full `just check` in one batch, or more than five minutes of verification in total for the task.
+- timing, memory or leak measurements, including `just bench`.
 
-A request to fix, implement, review, verify or continue does not approve any of these. An earlier approval for the same scope and budget stays valid. Before asking, give the commands, the scope, the expected time and the risk that focused tests cannot settle. If a run overruns its estimate, stop at a safe point and report before extending it.
+A request to fix, implement, review, verify or continue does not approve any of these. An earlier approval for the same scope stays valid. Before asking, give the commands, the scope, the expected time and the risk that focused tests cannot settle. If a run overruns its estimate, stop at a safe point and report before extending it.
 
 | Work | Run | Stop when |
 | --- | --- | --- |

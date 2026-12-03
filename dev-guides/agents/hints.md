@@ -6,6 +6,6 @@
 - Treat cancellation sources separately. Client cancellation/shutdown propagate; only the operation's own drain cancellation becomes a tool error.
 - Never replay a dispatched call. Unknown outcomes remain unknown, including timeouts and connection loss.
 - Keep payloads out of diagnostics. Use server/tool identifiers, duration, outcomes and safe categories. Review configured-secret handling when changing error text.
-- Choose tests by [testing](../practices/testing.md): its budget, approval list and harness table decide what to run. Never introduce credentials into routine tests. Explain failures and skipped coverage.
+- Choose tests by [testing](../practices/testing.md): its approval list and harness table decide what to run. Never introduce credentials into routine tests. Explain failures and skipped coverage.
 - Read [workspace](../practices/workspace.md) before Git operations. Never modify preserved checkouts.
 - Do not put session roles, temporary decisions or unmeasured performance claims in durable guides; numbers come from `just bench`. Keep task history in its planning record.

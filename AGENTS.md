@@ -33,7 +33,7 @@ Developer guidance: [dev-guides/index.md](dev-guides/index.md).
 - Upstream first. Before writing a module, check what FastMCP already does. A gap becomes an upstream issue or pull request where possible. A local stand-in is small, links the upstream issue, and is deleted when upstream ships.
 - Never reach into private FastMCP or MCP SDK attributes.
 - Prove unproven upstream behavior with a POC script before building on it.
-- Production guidance is 2,000 to 3,500 lines; iter-1 budgets are guidance, not caps. Report production, test and docs lines per record.
+- Report production, test and docs lines per record. There is no line budget; judge excess code per feature.
 - One package, `src/onetool`. Standard-library argparse and logging. No service locator, plugin loader, module-level runtime state or duplicate sync and async APIs.
 - Never replay a tool call automatically. Report an interrupted call's outcome as unknown.
 - Never log code, arguments, results, header values or env values.
@@ -66,5 +66,5 @@ just lint     # linters
 - Never use `example.com` in tests or examples. Use the fixture servers or omit URLs.
 - Develop, test, evaluate and run POCs against the Python package (`uv run onetool`). The self-contained executable is for a release and its final testing only: `just package`, then `just test-package`.
 - Tests run on macOS until release testing. Run only the tests a change needs, not the whole suite after every edit. Do not add or trigger CI.
-- Ask before release-only proofs: the executable, the installed wheel, both protocol eras, another platform or the skill evaluation. A small change never needs them. The budget and harness choice are in `dev-guides/practices/testing.md`.
+- Ask before release-only proofs: the executable, the installed wheel, both protocol eras, another platform or the skill evaluation. A small change never needs them. The approval list and harness choice are in `dev-guides/practices/testing.md`.
 - Test through a real MCP client against the fixture servers when the contract crosses MCP; rules decided without MCP stay in plain tests. Test what OneTool owns, not FastMCP's behavior.
