@@ -45,6 +45,7 @@ from onetool.diagnostics import (
 )
 from onetool.discovery import Discovery
 from onetool.listing import Listed
+from onetool.names import split
 from onetool.operations import SERVER_ACTIONS, Operations
 from onetool.preflight import Preflight
 from onetool.results import ACTIONS, ResultFiles, encoded
@@ -411,8 +412,8 @@ class Gateway:
 
     def server_of(self, tool: str) -> str | None:
         """The configured server whose namespace prefixes this tool name, longest first."""
-        owners = [name for name in self.backends if tool.startswith(name + "_")]
-        return max(owners, key=len) if owners else None
+        found = split(tool, self.backends)
+        return found[0] if found else None
 
     def note_failure(self, exc: BaseException, *, fallback: str = "unavailable") -> dict[str, str]:
         data = failure_details(exc, fallback=fallback)

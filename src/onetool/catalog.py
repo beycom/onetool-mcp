@@ -13,6 +13,8 @@ from fastmcp.server.providers import Provider
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
+from onetool.names import split, unprefixed
+
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
@@ -28,18 +30,13 @@ class Catalog(Provider):
         # Native aggregate lookup also asks mounted providers about admin names.
         if name.startswith("onetool_"):
             return None
-        prefix, separator, _ = name.rpartition("_")
-        while separator:
-            backend = self.gateway.backends.get(prefix)
-            if backend is not None and backend.enabled:
-                if any(
-                    prefix.startswith(other.name + "_") and other.enabled
-                    for other in self.gateway.backends.values()
-                ):
-                    return await super()._get_tool(name, version)
-                return await backend.resolve(name, version)
-            prefix, separator, _ = prefix.rpartition("_")
-        return None
+        enabled = [name for name, backend in self.gateway.backends.items() if backend.enabled]
+        found = split(name, enabled)
+        if found is None:
+            return None
+        if split(found[0], enabled) is not None:
+            return await super()._get_tool(name, version)
+        return await self.gateway.backends[found[0]].resolve(name, version)
 
     async def _list_tools(self) -> Sequence[Tool]:
         if not self.live_request() or self.gateway.prompt_or_resource.get():
@@ -62,8 +59,8 @@ class Catalog(Provider):
                 if tool.name in names:
                     first = names[tool.name]
                     raise ToolError(
-                        f"Namespace collision: {first}/{tool.name[len(first) + 1 :]} and "
-                        f"{backend.name}/{tool.name[len(backend.name) + 1 :]}"
+                        f"Namespace collision: {first}/{unprefixed(tool.name, first)} and "
+                        f"{backend.name}/{unprefixed(tool.name, backend.name)}"
                     )
                 names[tool.name] = backend.name
                 tools.append(tool)

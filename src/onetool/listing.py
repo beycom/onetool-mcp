@@ -16,7 +16,7 @@ from fastmcp.utilities.versions import VersionSpec
 
 from onetool.diagnostics import event
 from onetool.discovery import first_sentence
-from onetool.names import curation, matches
+from onetool.names import matches, unprefixed
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -50,7 +50,7 @@ class Listed(Provider):
         """Why the server lists this kept tool, or None when it does not. Copies nothing."""
         if backend.config.proxy is None:
             return "mode: proxy"
-        member = name[len(backend.name) + 1 :]
+        member = unprefixed(name, backend.name)
         original = backend.renamed.get(member, member)
         rule = next(
             (rule for rule in backend.config.proxy if matches(rule, member, original)), None
@@ -69,8 +69,8 @@ class Listed(Provider):
         return kept and self.why(backend, name) is not None
 
     def present(self, backend: Backend, tool: Tool) -> Tool:
-        member = tool.name[len(backend.name) + 1 :]
-        _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
+        member = unprefixed(tool.name, backend.name)
+        _, item = backend.curation(member)
         detail = (item.listing if item is not None else None) or backend.config.listing
         update: dict[str, Any] = {}
         if self.gateway.config.model.client_hints:
@@ -108,8 +108,8 @@ class Listed(Provider):
         backend = self.gateway.backends[server]
         if not self.lists(backend) or not self.listed(backend, name):
             return None
-        member = name[len(server) + 1 :]
-        _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
+        member = unprefixed(name, server)
+        _, item = backend.curation(member)
         return (item.listing if item is not None else None) or backend.config.listing
 
     async def bounded(self, backend: Backend) -> None:
@@ -185,6 +185,6 @@ class Listed(Provider):
         if server is None:
             return False
         backend = self.gateway.backends[server]
-        member = name[len(server) + 1 :]
-        _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
+        member = unprefixed(name, server)
+        _, item = backend.curation(member)
         return item is not None and not item.code

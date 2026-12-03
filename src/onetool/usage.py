@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
+from onetool.names import unprefixed
+
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
@@ -293,7 +295,7 @@ class Usage:
                 busy.setdefault(server, {})[name] = entry["python"]
         found: list[dict[str, Any]] = []
         for server, counts in busy.items():
-            members = [name[len(server) + 1 :] for name in counts]
+            members = [unprefixed(name, server) for name in counts]
             proxy = [*(gateway.backends[server].config.proxy or []), *members]
             found.append(
                 self.suggestion(
@@ -309,7 +311,7 @@ class Usage:
                 unused = [name for name in names if name not in tools]
                 if not unused:
                     continue
-                keep = [name[len(server) + 1 :] for name in names if name not in unused]
+                keep = [unprefixed(name, server) for name in names if name not in unused]
                 found.append(
                     self.suggestion(
                         server,

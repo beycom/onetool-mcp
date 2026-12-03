@@ -43,7 +43,7 @@ from onetool.diagnostics import (
     event,
     span,
 )
-from onetool.names import ToolNames
+from onetool.names import ToolNames, curation
 from onetool.secrets import secure_keyring
 from onetool.usage import stamp
 
@@ -389,6 +389,10 @@ class Backend:
 
     def fingerprint(self) -> str:
         return fingerprint(self.loaded_config.templates.get(self.name, self.config))
+
+    def curation(self, member: str) -> tuple[str, Any]:
+        """The config's `tools` entry for one of this server's tools, by new or own name."""
+        return curation(self.config.tools, member, self.renamed.get(member, member))
 
     def from_cache(self) -> list[Tool] | None:
         """The kept list built from the cache, with the config's rules applied fresh."""

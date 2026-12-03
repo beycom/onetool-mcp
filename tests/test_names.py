@@ -6,7 +6,7 @@ from typing import Any
 
 from test_gateway import eventually, execute, local, stdio
 
-from onetool.names import clean, rename, shared_prefix
+from onetool.names import clean, rename, shared_prefix, split, unprefixed
 
 
 def vendor(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
@@ -233,3 +233,15 @@ async def test_batch_entries_accept_name(tmp_path: Path) -> None:
             'return await call_tools([{"name": "alpha_add", "arguments": {"a": 1, "b": 2}}])',
         )
         assert json.loads(result.content[0].text)[0]["value"] == {"value": 3}
+
+
+def test_split_takes_the_longest_server_that_prefixes_the_name() -> None:
+    assert split("a_b_add", {"a", "a_b"}) == ("a_b", "add")
+    assert split("a_bx_add", {"a", "a_b"}) == ("a", "bx_add")
+    # A disabled server is left out by the caller, so its tools fall to the shorter name.
+    assert split("a_b_add", {"a"}) == ("a", "b_add")
+    for unowned in ["a", "a_b", "zz_add", "onetool_status", ""]:
+        assert split(unowned, {"a_b", "b"}) is None, unowned
+    assert split("a_", {"a"}) == ("a", "")
+    assert split("a_1bad", {"a"}) == ("a", "1bad")
+    assert unprefixed("a_b_add", "a_b") == "add"

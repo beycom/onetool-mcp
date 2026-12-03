@@ -17,7 +17,7 @@ from pydantic import Field
 from onetool.cache import return_shape
 from onetool.catalog import Catalog
 from onetool.diagnostics import event
-from onetool.names import curation, dot_callable, matches, snake
+from onetool.names import dot_callable, matches, snake, unprefixed
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -197,7 +197,7 @@ class Discovery:
 
     def call_line(self, tool: Tool) -> str:
         server = self.owner(tool.name).name
-        member = tool.name[len(server) + 1 :]
+        member = unprefixed(tool.name, server)
         properties = tool.parameters.get("properties", {})
         required = [name for name in tool.parameters.get("required", []) if name in properties]
         if dot_callable(server, member):
@@ -208,8 +208,8 @@ class Discovery:
     def curated(self, tool: Tool) -> Any:
         """The user's `tools` entry for this tool, if any."""
         backend = self.owner(tool.name)
-        member = tool.name[len(backend.name) + 1 :]
-        return curation(backend.config.tools, member, backend.renamed.get(member, member))[1]
+        member = unprefixed(tool.name, backend.name)
+        return backend.curation(member)[1]
 
     def tool_detail(self, tool: Tool, detail: str) -> Any:
         if detail == "names":
@@ -233,7 +233,7 @@ class Discovery:
             flags = "".join(f" [{mark}]" for mark in marks(tool))
             return f"{head}({', '.join(arguments)}) -> {returns}{flags}  # {summary}"
         if detail == "full":
-            member = tool.name[len(backend.name) + 1 :]
+            member = unprefixed(tool.name, backend.name)
             return compact(
                 {
                     "name": tool.name,
@@ -270,7 +270,7 @@ class Discovery:
         if server is None:
             return None
         backend = self.gateway.backends[server]
-        member = name[len(server) + 1 :]
+        member = unprefixed(name, server)
         enable = f'onetool_servers(action="enable", name="{server}")'
         if not backend.enabled:
             return f"Server {server} is disabled for this session; {enable} turns it on"
@@ -290,7 +290,7 @@ class Discovery:
         server = self.gateway.server_of(name)
         if server is None:
             return name
-        member = name[len(server) + 1 :]
+        member = unprefixed(name, server)
         return f"{server}.{member}" if dot_callable(server, member) else name
 
     def parameter_hint(self, tool: Tool) -> str:
@@ -307,7 +307,7 @@ class Discovery:
             backend = self.gateway.backends[server]
             if not backend.enabled or backend.tools is None:
                 return "server_unavailable"
-            if name[len(server) + 1 :] in backend.former:
+            if unprefixed(name, server) in backend.former:
                 return "renamed"
         return "unknown_tool"
 

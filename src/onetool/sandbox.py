@@ -39,7 +39,7 @@ from pydantic_monty import (
 from onetool.backend import UnknownOutcome
 from onetool.catalog import Catalog
 from onetool.diagnostics import event
-from onetool.names import dot_callable
+from onetool.names import dot_callable, split
 from onetool.preflight import call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
 from onetool.usage import call_path
@@ -542,8 +542,9 @@ class OneToolSandbox:
 
         namespaces: dict[str, dict[str, Any]] = {}
         for name in tools:
-            server = max((s for s in gateway.backends if name.startswith(s + "_")), key=len)
-            member = name[len(server) + 1 :]
+            owner = split(name, gateway.backends)
+            assert owner is not None  # Every listed tool belongs to a configured server.
+            server, member = owner
             if dot_callable(server, member):
                 namespaces.setdefault(server, {})[member] = method(name)
 

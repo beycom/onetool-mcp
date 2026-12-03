@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from onetool import __version__
 from onetool.discovery import compact
-from onetool.names import matches
+from onetool.names import matches, unprefixed
 from onetool.sandbox import UNSUPPORTED
 
 if TYPE_CHECKING:
@@ -36,8 +36,8 @@ class Status:
                 continue
             names = [
                 (
-                    tool.name[len(backend.name) + 1 :],
-                    backend.renamed.get(tool.name[len(backend.name) + 1 :]),
+                    unprefixed(tool.name, backend.name),
+                    backend.renamed.get(unprefixed(tool.name, backend.name)),
                 )
                 for tool in backend.tools
             ]

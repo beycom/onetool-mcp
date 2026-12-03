@@ -6,7 +6,7 @@ import builtins
 import keyword
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
@@ -75,6 +75,21 @@ def matches(text: str, *names: str) -> bool:
 
 # ToolCuration fields OneTool reads itself; the rest go to FastMCP's ToolTransformConfig.
 ONETOOL_FIELDS = {"enabled", "listing", "code", "read_only", "destructive"}
+
+
+def split(name: str, servers: Iterable[str]) -> tuple[str, str] | None:
+    """The server and member of a full tool name: the longest of `servers` that prefixes it
+    with an underscore. None when no server owns the name."""
+    owners = [server for server in servers if name.startswith(server + "_")]
+    if not owners:
+        return None
+    server = max(owners, key=len)
+    return server, unprefixed(name, server)
+
+
+def unprefixed(name: str, server: str) -> str:
+    """A full tool name without its known server prefix."""
+    return name[len(server) + 1 :]
 
 
 def curation(tools: dict[str, ToolCuration], name: str, original: str) -> tuple[str, Any]:

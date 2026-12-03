@@ -14,6 +14,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 
 from onetool.diagnostics import event
+from onetool.names import split
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -58,10 +59,9 @@ def call_form(name: str, servers: set[str]) -> tuple[str, str | None] | None:
             + f"); write await {example}.<tool>(...) without `server.`",
             None,
         )
-    owners = [server for server in servers if name.startswith(server + "_")]
-    if owners:
-        owner = max(owners, key=len)
-        member = name[len(owner) + 1 :]
+    found = split(name, servers)
+    if found:
+        owner, member = found
         return f"{name} is not defined; write await {owner}.{member}(...)", name
     return None
 
@@ -110,8 +110,9 @@ def misuses(tree: ast.AST, servers: set[str]) -> list[dict[str, Any]]:
 
 
 def gateway_dot(name: str, servers: set[str]) -> str:
-    owner = max((server for server in servers if name.startswith(server + "_")), key=len)
-    return f"{owner}.{name[len(owner) + 1 :]}"
+    found = split(name, servers)
+    assert found is not None  # Called only for a name some server prefixes.
+    return ".".join(found)
 
 
 def references(
