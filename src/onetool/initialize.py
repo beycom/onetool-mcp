@@ -27,6 +27,25 @@ servers:
 """
 
 
+GITIGNORE = """# Written by OneTool: this whole folder, this file included, stays out of git.
+*
+"""
+
+
+def write_gitignore(folder: Path) -> None:
+    """Ignore a dedicated .onetool folder whole; never edit an existing .gitignore.
+
+    Any other folder may be a project root, where `*` would ignore the project.
+    """
+    if folder.name != ".onetool":
+        return
+    try:
+        with (folder / ".gitignore").open("x", encoding="utf-8") as stream:
+            stream.write(GITIGNORE)
+    except FileExistsError:
+        pass
+
+
 class InitializationError(OSError):
     """A safe message naming the preserved backup when restoration fails."""
 
@@ -69,6 +88,10 @@ def initialize(path: Path, *, force: bool = False) -> list[str]:
                 ) from None
             raise
         raise
+    try:
+        write_gitignore(path.parent)
+    except OSError:
+        messages.append(f"Could not write {path.parent / '.gitignore'}; keep .onetool out of git")
     config = ["--config", str(path)]
     messages.extend(
         [

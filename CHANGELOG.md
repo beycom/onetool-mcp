@@ -18,7 +18,7 @@ Set-up: with no `--config`, OneTool uses `.onetool/onetool.yaml` and `.onetool/s
 
 Prompts: a top-level `descriptions` mapping replaces the descriptions of OneTool's own tools, as V3's prompts file did, and `instructions` keeps the server lines and `{example}`. `examples/prompts.yaml` holds the built-in texts to include and edit.
 
-Logging: one readable line per event, written by default to `runtime/logs/onetool.log` beside the config (`logging.format: json` for JSON, `logging.file: none` for no file). The INFO log now follows a session: the client and its protocol, servers connecting or failing, what was listed or left out, searches and reloads. `logging.level` applies on reload, `ONETOOL_LOG_LEVEL` overrides it, and a client's `logging/setLevel` is honoured.
+Logging: one readable line per event, written to stderr and, when `logging.file` is set (off by default), to that file, such as `runtime/logs/onetool.log` beside the config (`logging.format: json` for JSON). The INFO log now follows a session: the client and its protocol, servers connecting or failing, what was listed or left out, searches and reloads. `logging.level` applies on reload, `ONETOOL_LOG_LEVEL` overrides it, and a client's `logging/setLevel` is honoured.
 
 Search hits are smaller: the call line with required arguments, up to three optional names and a count, and one sentence of description; the whole reply stays near 4,000 characters. Descriptions you write for a tool or its arguments are shown whole everywhere, including the compact listing. Search also matches server descriptions and plurals. A stored result's preview is at most 2 KB.
 
@@ -31,6 +31,8 @@ When the client lists tools, a proxy-mode server is waited on for at most 10 sec
 Smaller overviews: `help()` shows each server's state, mode, description, tool count and any trouble; status and `onetool_servers list` leave out empty fields, and a server's `renamed` map moved to `onetool_servers status` and `help(server)`. On a 13-server config `help()` fell from about 15 KB to 2.4 KB and status from 21 KB to 8 KB.
 
 Usage periods are `day`, `week` and `all`; `month` is removed. Reports name `retention_days`, the `files` read and `since`. Old `usage.jsonl` files are ignored and can be deleted.
+
+Large results are stored under `runtime/results/` beside the config instead of the system temp folder, so agents can search them like other files; a gateway start removes folders a crashed process left. `onetool init` writes `.onetool/.gitignore`, when missing, containing `*`, so the whole folder stays out of git.
 
 Disabling, restarting or shutting down a server whose command never started, or whose connection failed, no longer raises; a failed close is logged at DEBUG. `execution.drain_seconds` (5 by default) sets how long reload, disable and restart let running calls finish before cancelling them.
 

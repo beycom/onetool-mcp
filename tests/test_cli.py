@@ -68,6 +68,7 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
         and shlex.join(["onetool", "check-config", "--config", str(path)]) in first.stderr
     )
     load_config(path)
+    assert not (path.parent / ".gitignore").exists(), "only a .onetool folder is ignored whole"
     path.write_text("old configuration")
     assert (
         subprocess.run(command, capture_output=True).returncode == 0
@@ -106,6 +107,8 @@ def test_init_uses_the_default_path(tmp_path: Path) -> None:
         [sys.executable, "-m", "onetool", "init"], cwd=tmp_path, capture_output=True, text=True
     )
     assert result.returncode == 0 and (tmp_path / ".onetool" / "onetool.yaml").is_file()
+    ignored = (tmp_path / ".onetool" / ".gitignore").read_text().splitlines()
+    assert ignored[-1] == "*"
     assert "onetool serve --config .onetool/onetool.yaml" in result.stderr
     checked = subprocess.run(
         [sys.executable, "-m", "onetool", "check-config"],

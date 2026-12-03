@@ -129,7 +129,7 @@ async def test_native_contract_chain_projection_and_callbacks(tmp_path: Path) ->
         tmp_path,
         {
             "servers": {"alpha": stdio(), "beta": stdio()},
-            "logging": {"level": "DEBUG", "format": "json"},
+            "logging": {"file": "runtime/logs/onetool.log", "level": "DEBUG", "format": "json"},
         },
     ) as (client, _, stderr):
         tools = await client.list_tools()

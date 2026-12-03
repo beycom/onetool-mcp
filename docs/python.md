@@ -93,7 +93,7 @@ Cancellation or a lost transport after dispatch leaves that call's outcome unkno
 
 At or below the inline cap, the selected result returns inline. Larger output becomes a UTF-8 JSON file. The response has a local path, exact bytes, SHA-256, a preview of at most 2 KB and a no-repeat message. Errors retain their error status.
 
-The receipt also contains an opaque process-local handle. Use `onetool_results(action="read", handle=...)` without file access, or the `results` namespace in Python. Your client's file tools can also read the path. The directory and files are owner-only. Individual results over 16 MiB are not retained. The directory keeps at most 256 MiB and evicts oldest files first; orderly shutdown removes it. A crash can leave temp files for OS cleanup.
+The receipt also contains an opaque process-local handle. Use `onetool_results(action="read", handle=...)` without file access, or the `results` namespace in Python. Your client's file tools can also read the path. Files live under `runtime/results/<pid>-<id>/` beside the config, so they can be searched like any project file; each gateway process has its own owner-only folder. Individual results over 16 MiB are not retained. A folder keeps at most 256 MiB and evicts oldest files first. Orderly shutdown removes it, and the next start removes any folder a crashed process left (not on Windows). At a small inline cap and a deep config folder, the receipt drops its SHA-256 and message to fit.
 
 This bounds final output, not the memory used to receive an upstream result. See the [measured memory limitation](troubleshooting.md#large-responses-and-memory).
 

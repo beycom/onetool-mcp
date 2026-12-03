@@ -1,6 +1,6 @@
 # Configuration
 
-Create a starter with `onetool init`, which writes `.onetool/onetool.yaml` (or `--config PATH`), then run the printed commands. The starter has one described server and a commented hosted server that reads its token from `secrets.yaml` beside the config. Missing parent directories are created. Existing files are unchanged unless `--force` is supplied; force names the backup and refuses symlinks. A failed replacement restores the original when possible.
+Create a starter with `onetool init`, which writes `.onetool/onetool.yaml` (or `--config PATH`), then run the printed commands. The starter has one described server and a commented hosted server that reads its token from `secrets.yaml` beside the config. Missing parent directories are created, and in a `.onetool` folder a `.gitignore` containing `*` keeps the whole folder out of git, the `.gitignore` included; an existing one is left unchanged. To share the config, `git add -f .onetool/onetool.yaml`. A config elsewhere gets no `.gitignore`: ignore its `runtime/` folder and `secrets.yaml` yourself. Existing files are unchanged unless `--force` is supplied; force names the backup and refuses symlinks. A failed replacement restores the original when possible.
 
 With no `--config`, `onetool serve` and `onetool check-config` use `.onetool/onetool.yaml` in the working folder; a missing default is an error that names the path. Whatever the config path, a `secrets.yaml` beside the config is used when it exists, unless `--secrets PATH` names another. OneTool does not search parent directories, load `.env` or migrate older configs.
 
@@ -109,12 +109,12 @@ Session settings need a gateway restart, like execution settings. See [the Pytho
 | `execution.drain_seconds` | `5` | How long reload, disable and restart let running calls finish before cancelling them; 0 through 60 |
 | `execution.max_output_bytes` | `65536` | Integer, 1,024 through 1,048,576 |
 | `logging.level` | `INFO` | DEBUG, INFO, WARNING, ERROR or CRITICAL; `ONETOOL_LOG_LEVEL` overrides it |
-| `logging.file` | `runtime/logs/onetool.log` | Path relative to the config directory; `none` writes no file |
+| `logging.file` | none | A path relative to the config directory, such as `runtime/logs/onetool.log`, turns on the file; `none` turns off one an included file set |
 | `logging.format` | `text` | `text`, one readable line per event, or `json` |
 
 Every execution has one deadline, including discovery needed by that execution. Calls use the lesser of the server timeout and time remaining. The upstream sandbox also limits compute time, memory and tool-call count.
 
-Logs go to stderr and, by default, to `runtime/logs/onetool.log` beside the config, which rotates at 10 MiB with three backups. Failure to open it is a startup error. See [reading the log](troubleshooting.md#reading-the-log). Records omit code, arguments, results, header values and env values at every level; wire logs and raw upstream stderr are suppressed.
+Logs go to stderr. Set `logging.file`, such as `runtime/logs/onetool.log`, to write a file as well; it rotates at 10 MiB with three backups. Failure to open it is a startup error. See [reading the log](troubleshooting.md#reading-the-log). Records omit code, arguments, results, header values and env values at every level; wire logs and raw upstream stderr are suppressed.
 
 `onetool_reload()` validates the file, then replaces all upstreams, and applies a changed `logging.level` at once. It rejects changed `execution`, `session`, `client_hints`, `logging.file` and `logging.format` settings, naming each; restart the gateway process for those. The response lists servers added, removed, changed and in error. Set `enabled: false` in YAML for a persistent setting, or use `onetool_servers(action="disable", name=...)` for a session override. See [operations](troubleshooting.md#server-controls-and-reload).
 
@@ -214,7 +214,7 @@ When a server first connects, OneTool compares its version with the cached one. 
 
 ## Sharing one config folder
 
-Several agents, each with its own OneTool process, can share one config folder and secrets file. Every log line names its process (`pid=`) and, once known, its client; the log file is appended to line by line, and a lock file beside it (`onetool.log.lock`) makes rotation safe for every writer. Each usage record names its client. The tool-list cache is shared on purpose and written atomically. Stored results and the Python session stay with each process.
+Several agents, each with its own OneTool process, can share one config folder and secrets file. Every log line names its process (`pid=`) and, once known, its client; the log file is appended to line by line, and a lock file beside it (`<file>.lock`) makes rotation safe for every writer. Each usage record names its client. The tool-list cache is shared on purpose and written atomically. Stored results and the Python session stay with each process.
 
 ## Usage counts
 

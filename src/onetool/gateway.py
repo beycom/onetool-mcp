@@ -1072,7 +1072,10 @@ class Gateway:
         # The servers one execution's code names; None lists every enabled server.
         self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
         self.results = ResultFiles(
-            logger, config.model.execution.max_output_bytes, protect=self.protect_value
+            logger,
+            config.model.execution.max_output_bytes,
+            config.path.parent / "runtime" / "results",
+            protect=self.protect_value,
         )
         self.operations = Operations(self)
         self.stats = Usage(self)
@@ -1321,6 +1324,7 @@ class Gateway:
             count=len(self.backends),
             log_level=log_level(self.config),
         )
+        self.results.sweep()
         await self.sandbox.open()
         try:
             yield

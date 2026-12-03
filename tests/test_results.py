@@ -15,7 +15,7 @@ from onetool.results import ResultFiles, encoded
 
 def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
     result = ToolResult(content="small")
-    files = ResultFiles(logging.getLogger("test.results"), len(encoded(result)))
+    files = ResultFiles(logging.getLogger("test.results"), len(encoded(result)), tmp_path)
     assert files.bound(result) is result
     assert files.directory is None
     files.cap = 1024
@@ -32,14 +32,16 @@ def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
     assert not second.parent.exists()
 
 
-def test_hard_limit_does_not_retain_or_invite_replay() -> None:
-    files = ResultFiles(logging.getLogger("test.results"), 1024)
+def test_hard_limit_does_not_retain_or_invite_replay(tmp_path: Path) -> None:
+    files = ResultFiles(logging.getLogger("test.results"), 1024, tmp_path)
     result = files.bound(ToolResult(content="x" * (16 * 1024 * 1024)))
     assert result.is_error and files.directory is None
     assert "Do not replay" in result.content[0].text
 
 
-def test_inline_fit_stops_rendering_before_full_fanout_and_keeps_error_flag() -> None:
+def test_inline_fit_stops_rendering_before_full_fanout_and_keeps_error_flag(
+    tmp_path: Path,
+) -> None:
     calls = 0
 
     class RenderProbe:
@@ -48,7 +50,7 @@ def test_inline_fit_stops_rendering_before_full_fanout_and_keeps_error_flag() ->
             calls += 1
             return "x" * 2000
 
-    store = ResultFiles(logging.getLogger("test.results"), 1024)
+    store = ResultFiles(logging.getLogger("test.results"), 1024, tmp_path)
     result = store.fit({"is_error": True, "value": [RenderProbe()] * 10000})
     assert result["truncated"] and result["is_error"]
     assert calls == 1  # Traversal stops at the budget; repeated references aren't all rendered.
@@ -242,13 +244,13 @@ async def test_result_paging_sections_and_typed_queries(tmp_path: Path) -> None:
         assert last["text"] == "last line"
 
 
-def test_bounded_handle_index_and_tombstones() -> None:
+def test_bounded_handle_index_and_tombstones(tmp_path: Path) -> None:
     """Needs no gateway, so it stays in the quick tier."""
 
     async def scenario() -> None:
         import logging
 
-        store = ResultFiles(logging.getLogger("store-test"), 2048)
+        store = ResultFiles(logging.getLogger("store-test"), 2048, tmp_path)
         store.handle_limit = 2
         store.tombstone_limit = 1
         try:
@@ -295,15 +297,31 @@ async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -
         assert oversized.is_error
 
 
-async def test_non_json_large_output_keeps_one_receipt_file(tmp_path: Path) -> None:
+async def test_large_output_lives_beside_the_config_until_exit(tmp_path: Path) -> None:
+    results = tmp_path / "runtime" / "results"
+    crashed = results / "1-dead"
+    crashed.mkdir(parents=True)
+    (crashed / "left.json").write_text("{}")
     async with connected(tmp_path, {"servers": {}, "execution": {"max_output_bytes": 1024}}) as (
         client,
         _,
         _,
     ):
+        assert not crashed.exists(), "a start sweeps what a crashed process left"
         result = await execute(client, 'set_format("yaml-block")\nreturn {"value":"x"*3000}')
         path = Path(result.data["path"])
+        assert path.parent.parent == results.resolve() or path.parent.parent == results
         assert len(list(path.parent.iterdir())) == 1
+    assert list(results.iterdir()) == [], "an orderly exit removes the folder and its lock"
+
+
+def test_a_sweep_keeps_a_live_process_folder(tmp_path: Path) -> None:
+    live = ResultFiles(logging.getLogger("test.results"), 16, tmp_path)
+    live.bound(ToolResult(content="x" * 64))
+    assert live.directory is not None
+    ResultFiles(logging.getLogger("test.results"), 16, tmp_path).sweep()
+    assert live.directory.exists()
+    live.close()
 
 
 async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Path) -> None:

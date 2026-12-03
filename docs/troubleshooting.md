@@ -32,7 +32,7 @@ Client cancellation and shutdown propagate without a new tool response. Cancelli
 
 ## Reading the log
 
-By default OneTool writes one readable line per event to `runtime/logs/onetool.log` beside its config, and the same lines to stderr: time, level, event, then `key=value` fields. `onetool_status` shows the file and the current level under `config.logging`.
+OneTool writes one readable line per event to stderr, and to a file when `logging.file` is set, such as `logging.file: runtime/logs/onetool.log` beside the config: time, level, event, then `key=value` fields. `onetool_status` shows the file and the current level under `config.logging`.
 
 ```text
 2026-12-03 18:40:01.204 | INFO    | client_connected | pid=48211 | client=claude-code | client_version=2.1.0 | protocol=2026-07-28
@@ -55,7 +55,7 @@ The inline cap and 16 MiB retention limit apply after upstream reception. They c
 
 Prefer HTTP transport for servers returning large values: the isolated 20 MiB control used about 129 MiB over HTTP versus about 1.2 GB over stdio. Keep upstream responses smaller when possible. Restart the gateway to release retained memory. HTTP's upstream SSE-event cap does not bound application/json responses. This is an upstream limitation; OneTool does not add another receive pipeline.
 
-A result over 16 MiB or a failed disk write returns an explicit no-replay message. A crash may leave private temp files for the operating system to clean up.
+A result over 16 MiB or a failed disk write returns an explicit no-replay message. A crashed process leaves its `runtime/results` folder until the next gateway start removes it (on Windows, delete it by hand).
 
 ## Diagnostic categories
 

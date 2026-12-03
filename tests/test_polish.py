@@ -99,7 +99,10 @@ async def test_status_help_and_controls(tmp_path: Path) -> None:
 
 async def test_a_new_prefix_breaking_tool_is_logged(tmp_path: Path) -> None:
     """Item 16: a tool without the shared prefix renames the others, and says so."""
-    data = {"servers": {"acme": vendor()}, "logging": {"format": "json"}}
+    data = {
+        "servers": {"acme": vendor()},
+        "logging": {"file": "runtime/logs/onetool.log", "format": "json"},
+    }
     async with connected(tmp_path, data) as (client, _, _):
         assert (await execute(client, "return await acme.search()")).data["tool"] == "acme_search"
         await execute(client, "return await acme.add_unprefixed()")

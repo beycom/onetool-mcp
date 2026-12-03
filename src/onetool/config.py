@@ -169,8 +169,9 @@ class StatsConfig(StrictModel):
 
 class LoggingConfig(StrictModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
-    # Relative to the config's folder, as V3 laid it out; `none` writes no file.
-    file: str | None = "runtime/logs/onetool.log"
+    # Off by default; a path is relative to the config's folder, such as
+    # runtime/logs/onetool.log. `none` turns off a file an included config set.
+    file: str | None = None
     format: Literal["text", "json"] = "text"
 
 

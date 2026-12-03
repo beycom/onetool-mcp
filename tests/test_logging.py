@@ -10,16 +10,20 @@ from test_gateway import connected, execute, stdio
 SECRET = "logging-secret-value-0123"
 
 
+LOG = "runtime/logs/onetool.log"
+
+
 def default_log(directory: Path) -> Path:
-    return directory / "runtime" / "logs" / "onetool.log"
+    return directory / LOG
 
 
-async def test_default_file_is_readable_and_follows_a_session(tmp_path: Path) -> None:
+async def test_log_file_is_readable_and_follows_a_session(tmp_path: Path) -> None:
     servers = {
         "alpha": stdio(mode="proxy", proxy=["add"]),
         "down": {"transport": "stdio", "command": "/missing/owned-command", "mode": "proxy"},
     }
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+    data = {"servers": servers, "logging": {"file": LOG}}
+    async with connected(tmp_path, data) as (client, _, _):
         await client.list_tools()
         await client.call_tool("search", {"query": "add two numbers"})
         await execute(client, "return await alpha.add(a=1, b=2)")
@@ -53,28 +57,26 @@ async def test_default_file_is_readable_and_follows_a_session(tmp_path: Path) ->
     assert not find("request"), "per-method request lines are DEBUG"
 
 
-async def test_json_format_and_no_file(tmp_path: Path) -> None:
-    data = {"servers": {}, "logging": {"format": "json"}}
+async def test_json_format_and_no_file_by_default(tmp_path: Path) -> None:
+    data = {"servers": {}, "logging": {"file": LOG, "format": "json"}}
     async with connected(tmp_path / "json", data) as (client, _, _):
         await client.call_tool("help", {})
     records = [json.loads(line) for line in default_log(tmp_path / "json").read_text().splitlines()]
     assert records and records[0]["event"] == "gateway_started"
-    async with connected(tmp_path / "off", {"servers": {}, "logging": {"file": "none"}}) as (
-        client,
-        _,
-        _,
-    ):
+    async with connected(tmp_path / "off", {"servers": {}}) as (client, _, _):
         await client.call_tool("help", {})
-    assert not (tmp_path / "off" / "runtime").exists()
+    assert not (tmp_path / "off" / "runtime" / "logs").exists()
 
 
 async def test_reload_changes_the_level(tmp_path: Path) -> None:
-    data = {"servers": {"alpha": stdio()}}
+    data = {"servers": {"alpha": stdio()}, "logging": {"file": LOG}}
     log = default_log(tmp_path)
     async with connected(tmp_path, data) as (client, config, _):
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert " | DEBUG " not in log.read_text()
-        config.write_text(yaml.safe_dump({"version": 4, **data, "logging": {"level": "DEBUG"}}))
+        config.write_text(
+            yaml.safe_dump({"version": 4, **data, "logging": {"file": LOG, "level": "DEBUG"}})
+        )
         await client.call_tool("onetool_reload", {})
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert log.read_text().count(" | DEBUG ") > 0
@@ -83,21 +85,24 @@ async def test_reload_changes_the_level(tmp_path: Path) -> None:
         debug = log.read_text().count(" | DEBUG ")
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert log.read_text().count(" | DEBUG ") == debug
-        config.write_text(yaml.safe_dump({"version": 4, **data, "logging": {"format": "json"}}))
+        config.write_text(
+            yaml.safe_dump({"version": 4, **data, "logging": {"file": LOG, "format": "json"}})
+        )
         refused = await client.call_tool("onetool_reload", {}, raise_on_error=False)
         assert refused.is_error and "logging.format" in str(refused.content)
 
 
 async def test_environment_sets_the_level(tmp_path: Path) -> None:
     env = {**os.environ, "ONETOOL_LOG_LEVEL": "debug"}
-    async with connected(tmp_path, {"servers": {}}, env=env) as (client, _, _):
+    data = {"servers": {}, "logging": {"file": LOG}}
+    async with connected(tmp_path, data, env=env) as (client, _, _):
         await client.call_tool("help", {})
     assert " | DEBUG " in default_log(tmp_path).read_text()
 
 
 async def test_no_secret_reaches_the_log_at_debug(tmp_path: Path) -> None:
     env = {"ONETOOL_FIXTURE_SECRET": "${ENV_SECRET}"}
-    data = {"servers": {"alpha": stdio(env=env)}, "logging": {"level": "DEBUG"}}
+    data = {"servers": {"alpha": stdio(env=env)}, "logging": {"file": LOG, "level": "DEBUG"}}
     process = {**os.environ, "ENV_SECRET": "env-" + SECRET}
     async with connected(tmp_path, data, env=process) as (client, _, stderr):
         await execute(client, f'return await alpha.echo(value="arg-{SECRET}")')

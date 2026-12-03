@@ -10,13 +10,14 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import IO, Any, cast
 
 import jmespath
 import regex
@@ -26,6 +27,11 @@ from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 from onetool.diagnostics import event
+
+try:
+    import fcntl
+except ImportError:  # Windows: no lock, so no sweep; an orderly exit still cleans up.
+    fcntl = None  # type: ignore[assignment]
 
 # Every onetool_results action, also callable inside Python as `await results.<action>(...)`.
 ACTIONS = {
@@ -75,10 +81,34 @@ class ResultEntry:
 PREVIEW_BYTES = 2048
 
 
+def held(lock: IO[str]) -> bool:
+    """Take an exclusive lock without waiting; False while another process holds it."""
+    if fcntl is None:
+        return True
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
 class ResultFiles:
+    """Large results, as files under runtime/results beside the config.
+
+    Each process writes to its own `<pid>-<token>/` folder and holds `<pid>-<token>.lock`
+    while it runs, so a later start can delete what a crashed process left behind.
+    """
+
     def __init__(
-        self, logger: logging.Logger, cap: int, *, protect: Callable[[Any], Any] | None = None
+        self,
+        logger: logging.Logger,
+        cap: int,
+        folder: Path,
+        *,
+        protect: Callable[[Any], Any] | None = None,
     ):
+        self.folder = folder
+        self.lock: IO[str] | None = None
         self.protect = protect or (lambda value: value)
         self.worker_lock = asyncio.Lock()
         self.logger = logger
@@ -88,7 +118,6 @@ class ResultFiles:
         self.directory: Path | None = None
         self.files: deque[tuple[Path, int]] = deque()
         self.total = 0
-        self.temporary: tempfile.TemporaryDirectory[str] | None = None
         self.handle_limit = 4096
         self.tombstone_limit = 1024
         self.entries: OrderedDict[str, ResultEntry] = OrderedDict()
@@ -96,15 +125,49 @@ class ResultFiles:
         self.tombstones: OrderedDict[str, str] = OrderedDict()
 
     def close(self) -> None:
-        if self.temporary:
-            self.temporary.cleanup()
+        if self.directory is not None:
+            shutil.rmtree(self.directory, ignore_errors=True)
+        if self.lock is not None:
+            Path(self.lock.name).unlink(missing_ok=True)
+            self.lock.close()
+            self.lock = None
         self.files.clear()
         self.entries.clear()
         self.path_handles.clear()
         self.tombstones.clear()
         self.total = 0
         self.directory = None
-        self.temporary = None
+
+    def sweep(self) -> None:
+        """Delete the folders of processes that are gone; a live process holds its lock."""
+        if fcntl is None or not self.folder.is_dir():
+            return
+        names = {entry.name.removesuffix(".lock") for entry in self.folder.iterdir()}
+        swept = 0
+        for name in names:
+            try:
+                with open(self.folder / f"{name}.lock", "a") as lock:
+                    if not held(lock):
+                        continue
+                    shutil.rmtree(self.folder / name, ignore_errors=True)
+                    Path(lock.name).unlink(missing_ok=True)
+                    swept += 1
+            except OSError:
+                continue
+        if swept:
+            event(self.logger, "results_swept", count=swept)
+
+    def open_directory(self) -> Path:
+        # The lock comes first, so a sweep never sees this folder unlocked.
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.folder.chmod(0o700)
+        name = f"{os.getpid()}-{secrets.token_hex(4)}"
+        lock = open(self.folder / f"{name}.lock", "w")
+        held(lock)
+        self.lock = lock
+        directory = self.folder / name
+        directory.mkdir(mode=0o700)
+        return directory
 
     def bound(
         self,
@@ -128,9 +191,7 @@ class ResultFiles:
             )
         try:
             if self.directory is None:
-                self.temporary = tempfile.TemporaryDirectory(prefix="onetool-results-")
-                self.directory = Path(self.temporary.name)
-                self.directory.chmod(0o700)
+                self.directory = self.open_directory()
             while self.files and (
                 self.total + len(raw) > self.directory_limit
                 or len(self.entries) >= self.handle_limit
@@ -185,13 +246,19 @@ class ResultFiles:
             "size": len(raw),
             "sha256": hashlib.sha256(raw).hexdigest(),
             "message": (
-                "Execution completed. Use onetool_results read/grep/query or results.read(handle). "
-                "The path also works with your file tools. Do not repeat the call."
+                "Completed; do not repeat the call. Read it with onetool_results, "
+                "results.read(handle) or your file tools."
             ),
         }
-        # Serialized JSON escaping and the receipt itself count toward the inline cap.
-        low, high = 0, min(len(raw), self.cap, PREVIEW_BYTES)
+        # Serialized JSON escaping and the receipt itself count toward the inline cap. A deep
+        # config folder makes the path long; at a small cap, the hash and message go first.
         bounded = self.receipt(receipt, "", result.is_error)
+        for optional in ("sha256", "message"):
+            if len(encoded(bounded)) <= self.cap:
+                break
+            del receipt[optional]
+            bounded = self.receipt(receipt, "", result.is_error)
+        low, high = 0, min(len(raw), self.cap, PREVIEW_BYTES)
         while low <= high:
             middle = (low + high) // 2
             candidate = self.receipt(

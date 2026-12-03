@@ -22,13 +22,16 @@ def started(events: Path) -> int:
     return sum(json.loads(line)["event"] == "start" for line in events.read_text().splitlines())
 
 
+LOG = {"file": "runtime/logs/onetool.log"}
+
+
 def log(directory: Path) -> str:
     return (directory / "runtime" / "logs" / "onetool.log").read_text()
 
 
 async def run(directory: Path, data: dict, code: str | None = None, **env: str) -> None:
     process = {**os.environ, **env} if env else None
-    async with connected(directory, data, env=process) as (client, _, _):
+    async with connected(directory, {"logging": LOG, **data}, env=process) as (client, _, _):
         await client.list_tools()
         await client.call_tool("search", {"query": "add"})
         if code:
@@ -99,7 +102,10 @@ async def test_fast_start_off_reads_the_server(tmp_path: Path, where: str) -> No
 
 
 async def test_a_new_version_rereads_before_the_call(tmp_path: Path) -> None:
-    data = {"servers": {"alpha": stdio(env={"ONETOOL_FIXTURE_VERSION": "1.0.0"})}}
+    data = {
+        "servers": {"alpha": stdio(env={"ONETOOL_FIXTURE_VERSION": "1.0.0"})},
+        "logging": LOG,
+    }
     await run(tmp_path, data)
     data["servers"]["alpha"]["env"] = {
         "ONETOOL_FIXTURE_VERSION": "2.0.0",
@@ -115,7 +121,7 @@ async def test_a_new_version_rereads_before_the_call(tmp_path: Path) -> None:
 
 
 async def test_a_change_without_a_new_version_is_caught_in_the_background(tmp_path: Path) -> None:
-    data = {"servers": {"alpha": stdio()}}
+    data = {"servers": {"alpha": stdio()}, "logging": LOG}
     await run(tmp_path, data)
     data["servers"]["alpha"]["env"] = {"ONETOOL_FIXTURE_EXTRA": "1"}
     async with connected(tmp_path, data) as (client, _, _):
@@ -176,7 +182,7 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
     logs.mkdir(parents=True)
     # Fill the log to just under its rotation size, so the run forces one rotation.
     (logs / "onetool.log").write_text("x" * (10 * 1024 * 1024 - 2000) + "\n")
-    data = {"servers": {"alpha": stdio(proxy=["add"]), "beta": stdio()}}
+    data = {"servers": {"alpha": stdio(proxy=["add"]), "beta": stdio()}, "logging": LOG}
     config = folder / "config with spaces.yaml"
     config.write_text(yaml.safe_dump({"version": 4, **data}))
 
