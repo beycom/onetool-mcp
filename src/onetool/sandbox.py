@@ -7,15 +7,12 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import builtins
 import difflib
 import json
 import keyword
 import logging
-import math
 import re
 import sys
-import textwrap
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
@@ -39,9 +36,12 @@ from pydantic_monty import (
     ResourceLimits,
 )
 
+from onetool.backend import UnknownOutcome
+from onetool.catalog import Catalog
 from onetool.diagnostics import event
-from onetool.operations import UnknownOutcome
-from onetool.results import ACTIONS
+from onetool.names import dot_callable
+from onetool.preflight import call_form, misuses, prepare, references
+from onetool.results import ACTIONS, safe_value
 from onetool.usage import call_path
 
 if TYPE_CHECKING:
@@ -143,7 +143,6 @@ HOST_CALL_LIMIT = "suspension limit"
 
 def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> str:
     """One corrective sentence for a Monty error that has a known fix, else ''."""
-    from onetool.preflight import call_form
 
     missing = re.search(r"NameError: name '(\w+)' is not defined", message)
     if missing and (form := call_form(missing.group(1), set(servers))):
@@ -184,47 +183,6 @@ def argument_order(schema: dict[str, Any]) -> list[str]:
     properties = list(schema.get("properties", {}))
     required = set(schema.get("required", []))
     return [n for n in properties if n in required] + [n for n in properties if n not in required]
-
-
-def dot_callable(server: str, member: str) -> bool:
-    """Public call spelling shared by namespace exposure and discovery advertisement."""
-    return (
-        server.isidentifier()
-        and not keyword.iskeyword(server)
-        and not hasattr(builtins, server)
-        and member.isidentifier()
-        and not keyword.iskeyword(member)
-        and not member.startswith("_")
-    )
-
-
-def prepare(code: str) -> str:
-    """Remove one whole-submission fence and common indent, retaining source lines."""
-    lines = code.splitlines()
-    nonblank = [i for i, line in enumerate(lines) if line.strip()]
-    if nonblank:
-        first, last = nonblank[0], nonblank[-1]
-        if lines[first].strip() in {"```", "```py", "```python"} and lines[last].strip() == "```":
-            lines[first] = lines[last] = ""
-    source = textwrap.dedent("\n".join(lines))
-    if not source.strip():
-        raise ToolError("Code is empty")
-    return source
-
-
-def safe_value(value: Any) -> Any:
-    """JSON-safe final values without non-finite numbers, Python tags or surrogates."""
-    if isinstance(value, str):
-        return value.encode("utf-8", errors="replace").decode()
-    if value is None or isinstance(value, bool | int):
-        return value
-    if isinstance(value, float):
-        return value if math.isfinite(value) else str(value)
-    if isinstance(value, dict):
-        return {str(safe_value(key)): safe_value(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [safe_value(item) for item in value]
-    return str(value)
 
 
 @dataclass
@@ -427,7 +385,6 @@ class OneToolSandbox:
         inputs: dict[str, Any] | None = None,
         external_functions: dict[str, Callable[..., Any]] | None = None,
     ) -> Any:
-        from onetool.gateway import Catalog
 
         source = prepare(code)
         # A literal bad format is rejected before any statement can have side effects.
@@ -460,8 +417,6 @@ class OneToolSandbox:
                     catalog_loaded = True
 
         if tree:
-            from onetool.preflight import misuses, references
-
             found = references(tree, set(gateway.backends))
             # Misspelled call forms name the tool they meant; a misused lookup names none.
             misused = [item["tool"] for item in misuses(tree, set(gateway.backends))]

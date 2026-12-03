@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from onetool.config import LoadedConfig
+from onetool.config import ConfigError, LoadedConfig
 
 
 class Redactor:
@@ -292,8 +292,6 @@ NEXT_ACTIONS = {
 def failure_details(exc: BaseException, *, fallback: str = "unavailable") -> dict[str, str]:
     """Classify typed causes only; recovery instructions never imply replay."""
     import asyncio
-
-    from onetool.config import ConfigError
 
     category = fallback
     seen: set[int] = set()

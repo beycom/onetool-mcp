@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -356,7 +357,6 @@ class ResultFiles:
 
     @staticmethod
     def _prepare_value(value: Any) -> tuple[Any, str, str]:
-        from onetool.sandbox import safe_value
 
         value = safe_value(value)
         if isinstance(value, dict | list):
@@ -706,3 +706,18 @@ class ResultFiles:
             if not tail and (number >= end or len(lines) >= 500):
                 break
         return self.fit({"handle": handle, "text": "\n".join(lines), "is_error": entry.is_error})
+
+
+def safe_value(value: Any) -> Any:
+    """JSON-safe final values without non-finite numbers, Python tags or surrogates."""
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode()
+    if value is None or isinstance(value, bool | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, dict):
+        return {str(safe_value(key)): safe_value(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [safe_value(item) for item in value]
+    return str(value)

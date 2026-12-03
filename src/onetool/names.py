@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import builtins
+import keyword
 import logging
 import re
 from collections.abc import Sequence
@@ -17,8 +19,8 @@ from mcp.types import ToolAnnotations
 from onetool.diagnostics import event
 
 if TYPE_CHECKING:
+    from onetool.backend import Backend
     from onetool.config import ToolCuration
-    from onetool.gateway import Backend
 
 
 def snake(name: str) -> str:
@@ -223,3 +225,15 @@ class ToolNames(Transform):
             return None
         tool = await call_next(original, version=version)
         return None if tool is None else self.admit(tool, name, set())
+
+
+def dot_callable(server: str, member: str) -> bool:
+    """Public call spelling shared by namespace exposure and discovery advertisement."""
+    return (
+        server.isidentifier()
+        and not keyword.iskeyword(server)
+        and not hasattr(builtins, server)
+        and member.isidentifier()
+        and not keyword.iskeyword(member)
+        and not member.startswith("_")
+    )

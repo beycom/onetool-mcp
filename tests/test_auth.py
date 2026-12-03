@@ -1,6 +1,6 @@
 """OneTool's secure-storage selection, separate from upstream OAuth machinery."""
 
-from onetool.gateway import secure_keyring
+from onetool.secrets import secure_keyring
 
 
 def test_chained_keyrings_require_every_backend_to_be_secure() -> None:

@@ -9,7 +9,8 @@ import yaml
 from fastmcp.exceptions import ToolError
 from test_gateway import connected, execute, local, stdio
 
-from onetool.sandbox import prepare, safe_value
+from onetool.preflight import prepare
+from onetool.results import safe_value
 
 
 def test_prepare_retains_lines_and_inner_fences() -> None:

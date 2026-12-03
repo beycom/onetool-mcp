@@ -6,6 +6,7 @@ import ast
 import builtins
 import difflib
 import logging
+import textwrap
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -306,7 +307,6 @@ class Preflight:
 
         Reports unknown tools and arguments. Syntax is checked as CPython, so it is provisional.
         """
-        from onetool.sandbox import prepare
 
         gateway = self.gateway
         tools: dict[str, Tool] = {}
@@ -350,3 +350,17 @@ class Preflight:
                 "notice": "Check runs no code and does not guarantee later execution succeeds.",
             }
         )
+
+
+def prepare(code: str) -> str:
+    """Remove one whole-submission fence and common indent, retaining source lines."""
+    lines = code.splitlines()
+    nonblank = [i for i, line in enumerate(lines) if line.strip()]
+    if nonblank:
+        first, last = nonblank[0], nonblank[-1]
+        if lines[first].strip() in {"```", "```py", "```python"} and lines[last].strip() == "```":
+            lines[first] = lines[last] = ""
+    source = textwrap.dedent("\n".join(lines))
+    if not source.strip():
+        raise ToolError("Code is empty")
+    return source

@@ -14,12 +14,14 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from fastmcp.tools import Tool
 from pydantic import Field
 
+from onetool.cache import return_shape
+from onetool.catalog import Catalog
 from onetool.diagnostics import event
-from onetool.names import curation, matches, snake
-from onetool.sandbox import dot_callable
+from onetool.names import curation, dot_callable, matches, snake
 
 if TYPE_CHECKING:
-    from onetool.gateway import Backend, Gateway
+    from onetool.backend import Backend
+    from onetool.gateway import Gateway
 
 Detail = Literal["names", "signatures", "default", "full"]
 DETAIL_HELP = (
@@ -125,27 +127,6 @@ def marks(tool: Tool) -> list[str]:
     ]
 
 
-def return_shape(tool: Tool) -> str:
-    """What Python receives: structured content with an output schema."""
-    schema = tool.output_schema
-    if not schema:
-        return "not declared: a dict when the tool sends structured content, otherwise text"
-
-    def kind(item: dict[str, Any]) -> str:
-        value = item.get("type")
-        if value == "array":
-            return kind(item.get("items") or {}) + "[]"
-        return "|".join(value) if isinstance(value, list) else str(value or "any")
-
-    properties = schema.get("properties") or {}
-    if schema.get("x-fastmcp-wrap-result"):
-        return f'dict: {{"result": {kind(properties.get("result", {}))}}}'
-    if properties:
-        keys = ", ".join(f"{key}: {kind(value)}" for key, value in properties.items())
-        return f"dict: {{{keys}}}"
-    return "dict: structured content with keys the schema does not declare"
-
-
 class Discovery:
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
@@ -198,7 +179,6 @@ class Discovery:
 
     async def everything(self) -> dict[str, Tool]:
         """Every enabled server's tools; reads a server only if it has never been read."""
-        from onetool.gateway import Catalog
 
         gateway = self.gateway
         token = gateway.catalog_scope.set(None)

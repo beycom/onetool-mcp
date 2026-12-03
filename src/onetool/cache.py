@@ -126,3 +126,24 @@ class ToolCache:
                 Path(temporary).unlink(missing_ok=True)
         except OSError:
             pass  # The cache is an optimisation; the next start reads the server instead.
+
+
+def return_shape(tool: Tool) -> str:
+    """What Python receives: structured content with an output schema."""
+    schema = tool.output_schema
+    if not schema:
+        return "not declared: a dict when the tool sends structured content, otherwise text"
+
+    def kind(item: dict[str, Any]) -> str:
+        value = item.get("type")
+        if value == "array":
+            return kind(item.get("items") or {}) + "[]"
+        return "|".join(value) if isinstance(value, list) else str(value or "any")
+
+    properties = schema.get("properties") or {}
+    if schema.get("x-fastmcp-wrap-result"):
+        return f'dict: {{"result": {kind(properties.get("result", {}))}}}'
+    if properties:
+        keys = ", ".join(f"{key}: {kind(value)}" for key, value in properties.items())
+        return f"dict: {{{keys}}}"
+    return "dict: structured content with keys the schema does not declare"

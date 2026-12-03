@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 from fastmcp.exceptions import ToolError
 
+from onetool.backend import Backend
 from onetool.config import ConfigError, load_config
 from onetool.diagnostics import event
 
@@ -32,14 +33,6 @@ SERVER_ACTIONS = {
     "server with no name; the Python session is kept",
     "refresh": "Read one server's tool list again, or every enabled server's with no name",
 }
-
-
-class UnknownOutcome(ToolError):
-    """A dispatched operation was interrupted; automatic replay is forbidden."""
-
-    def __init__(self, message: str, *, category: str = "outcome_unknown"):
-        super().__init__(message)
-        self.category = category
 
 
 class Operations:
@@ -179,8 +172,6 @@ class Operations:
             backend = gateway.backends[name]
             candidate = None
             if action == "restart":
-                from onetool.gateway import Backend
-
                 try:
                     candidate = load_config(
                         gateway.config.path,

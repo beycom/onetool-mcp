@@ -19,7 +19,8 @@ from onetool.discovery import first_sentence
 from onetool.names import curation, matches
 
 if TYPE_CHECKING:
-    from onetool.gateway import Backend, Gateway
+    from onetool.backend import Backend
+    from onetool.gateway import Gateway
 
 # Seconds one proxy-mode server may take to list when the client lists, at most; a server
 # with a shorter timeout_seconds is waited on no longer than that.
