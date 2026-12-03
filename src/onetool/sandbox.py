@@ -13,7 +13,7 @@ import keyword
 import re
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -229,6 +229,375 @@ class Dispatch(ClassInstance):
         return method(*args, **kwargs)
 
 
+def scope_catalog(gateway: Gateway, tree: ast.AST) -> bool:
+    """Whether the code names a tool or a server, so the catalog must be read for preflight.
+
+    When every tool it names is known, the catalog is scoped to the servers it names, so a
+    call to one server does not wait for every other server's catalog. Any computed or
+    unknown name needs the full catalog, for dispatch and for suggestions.
+    """
+    found = references(tree, set(gateway.backends))
+    # Misspelled call forms name the tool they meant; a misused lookup names none.
+    misused = [item["tool"] for item in misuses(tree, set(gateway.backends))]
+    named = {
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id in gateway.backends
+    }
+    if not (found or named or misused):
+        return False
+    servers = [gateway.server_of(name) if name else None for _, name, _ in found]
+    if all(servers):
+        scope = {server for server in servers if server} | named
+        scope |= {server for tool in misused if tool and (server := gateway.server_of(tool))}
+        gateway.catalog_scope.set(
+            {
+                other
+                for other in gateway.backends
+                for server in scope
+                if other == server
+                or other.startswith(server + "_")
+                or server.startswith(other + "_")
+            }
+        )
+    return True
+
+
+def error_message(
+    gateway: Gateway, exc: Exception, tree: ast.AST | None, tools: dict[str, Any]
+) -> str:
+    """A failed execution's message, with advice and exact-name suggestions where they fit."""
+    message = exc.display() if isinstance(exc, MontyRuntimeError | MontySyntaxError) else str(exc)
+    fix = advice(message, set(gateway.backends))
+    if fix:
+        return message + "\n" + fix
+    if not (
+        isinstance(exc, MontyRuntimeError)
+        and isinstance(exc.exception(), NameError | AttributeError)
+    ):
+        return message
+    # Tool advice only when the missing name is a server or one of its members;
+    # any other NameError or AttributeError keeps Python's own message.
+    requested = ""
+    server = ""
+    for node in ast.walk(tree) if tree else ():
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+        ):
+            name = node.func.value.id
+            if isinstance(exc.exception(), NameError) and difflib.get_close_matches(
+                name, list(gateway.backends), n=1, cutoff=0.75
+            ):
+                requested = name
+            elif name in gateway.backends and f"'{name}' has no" in message:
+                requested, server = name + "_" + node.func.attr, name
+    if requested:
+        candidates = list(gateway.backends) if not server else list(tools)
+        suggestions = [
+            gateway.discovery.dotted(item)
+            for item in difflib.get_close_matches(requested, candidates, n=3)
+        ]
+        message += (
+            "\nExact suggestions: " + ", ".join(suggestions)
+            if suggestions
+            else "\nNo close exact names. Use help or search."
+        )
+    return message
+
+
+class Execution:
+    """One execution's state: its tools, call count, pending host calls and presentation.
+
+    Every host function Python can reach runs through `guarded`: after the execution ends
+    it refuses to start, and while it runs it is cancelled when the execution settles.
+    """
+
+    def __init__(self, gateway: Gateway, state: Presentation):
+        self.gateway = gateway
+        self.state = state
+        self.limit = gateway.config.model.execution.max_tool_calls
+        self.tools: dict[str, Any] = {}
+        self.catalog_loaded = False
+        self.catalog_lock = asyncio.Lock()
+        self.pending: set[asyncio.Task[Any]] = set()
+        self.finished = False
+        self.count = 0
+        self.upstream: Callable[..., Any] | None = None
+        self.call = self.guarded(self.call_tool)
+
+    async def ensure_catalog(self) -> None:
+        async with self.catalog_lock:
+            if not self.catalog_loaded:
+                tools = await Catalog(self.gateway).list_tools()
+                self.tools.update({tool.name: tool for tool in tools})
+                self.catalog_loaded = True
+
+    def guarded(
+        self, function: Callable[..., Coroutine[Any, Any, Any]]
+    ) -> Callable[..., Coroutine[Any, Any, Any]]:
+        def invoke(*args: Any, **kwargs: Any) -> Coroutine[Any, Any, Any]:
+            # Called here, so a wrong argument count fails at the call, as Python reports it.
+            return self.track(function(*args, **kwargs))
+
+        return invoke
+
+    async def track(self, call: Coroutine[Any, Any, Any]) -> Any:
+        if self.finished:
+            call.close()
+            raise asyncio.CancelledError
+        task = asyncio.current_task()
+        assert task is not None
+        self.pending.add(task)
+        try:
+            return await call
+        finally:
+            self.pending.discard(task)
+
+    async def settle(self) -> None:
+        """End the execution: cancel host calls still running and wait for them."""
+        self.finished = True
+        tasks = tuple(self.pending)
+        for task in tasks:
+            task.cancel()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        gateway = self.gateway
+        try:
+            if (
+                not isinstance(name, str)
+                or not isinstance(arguments, dict)
+                or not all(isinstance(key, str) for key in arguments)
+            ):
+                raise ToolError("call_tool needs an exact name and string-keyed argument mapping")
+            await self.ensure_catalog()
+            tools = self.tools
+            if name not in tools:
+                gateway.stats.stumble(gateway.discovery.kind(name), name)
+                raise ToolError(gateway.discovery.unknown(name, tools))
+            if gateway.listing.code_blocked(name):
+                gateway.stats.stumble("code_false", name)
+                raise ToolError(
+                    f"{name} has code: false, so Python cannot call it; call the listed "
+                    f"tool {name} directly from the client"
+                )
+            schema = tools[name].parameters
+            properties = schema.get("properties", {})
+            # Open/free-form schemas belong to the upstream validator (G003).
+            unknown = (
+                set(arguments) - properties.keys()
+                if "properties" in schema and schema.get("additionalProperties") is False
+                else set()
+            )
+            if unknown:
+                gateway.stats.stumble("unknown_parameter", name)
+                suggestions = difflib.get_close_matches(sorted(unknown)[0], list(properties), n=3)
+                raise ToolError(
+                    f"Unknown parameter {', '.join(sorted(unknown))} for "
+                    f"{gateway.discovery.dotted(name)}; did you mean: "
+                    f"{', '.join(suggestions) or 'none'}? "
+                    + gateway.discovery.parameter_hint(tools[name])
+                )
+            if self.count >= self.limit:
+                raise CallBudgetExceeded(
+                    f"Tool call limit of {self.limit} reached; this call was "
+                    "not dispatched. Split the work across executions, or raise "
+                    "execution.max_tool_calls in the config."
+                )
+            self.count += 1
+            assert self.upstream is not None
+            path = gateway.call_path.set("python")
+            try:
+                return await self.upstream(name, arguments)
+            finally:
+                gateway.call_path.reset(path)
+        except Exception as exc:
+            if not gateway.failure_context.get():
+                unavailable = any(
+                    isinstance(name, str)
+                    and name.startswith(backend.name + "_")
+                    and backend.state != "ready"
+                    for backend in gateway.backends.values()
+                )
+                gateway.note_failure(exc, fallback="unavailable" if unavailable else "config")
+            raise
+
+    def positional(self, name: str) -> Callable[..., Any]:
+        """A dot call: positional arguments follow the call line, required then optional."""
+
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            if args:
+                order = argument_order(self.tools[name].parameters)
+                taken = order[: len(args)]
+                if len(args) > len(order) or set(taken) & kwargs.keys():
+                    self.gateway.stats.stumble("argument_order", name)
+                    raise ToolError(
+                        f"{name} takes at most {len(order)} arguments, in this order: "
+                        + ", ".join(order)
+                        + "; each one once"
+                    )
+                kwargs = {**dict(zip(taken, args, strict=True)), **kwargs}
+            return await self.call(name, kwargs)
+
+        return invoke
+
+    def namespaces(self) -> dict[str, dict[str, Any]]:
+        """Each server's dot-callable tools, by server and member name."""
+        found: dict[str, dict[str, Any]] = {}
+        for name in self.tools:
+            owner = split(name, self.gateway.backends)
+            assert owner is not None  # Every listed tool belongs to a configured server.
+            server, member = owner
+            if dot_callable(server, member):
+                found.setdefault(server, {})[member] = self.positional(name)
+        return found
+
+    def set_format(self, value: str) -> None:
+        if self.finished:
+            raise asyncio.CancelledError
+        if not isinstance(value, str) or value not in FORMATS:
+            raise ToolError("Unknown format; use " + ", ".join(sorted(FORMATS)))
+        self.state.format = value
+
+    async def call_tools(self, calls: list[Any], *, concurrency: int = 4) -> list[dict[str, Any]]:
+        gateway = self.gateway
+        if (
+            type(concurrency) is not int
+            or not 1 <= concurrency <= 16
+            or not isinstance(calls, list)
+        ):
+            raise ToolError("calls must be a list; concurrency must be an integer from 1 to 16")
+        parsed = []
+        for item in calls:
+            if (
+                isinstance(item, dict)
+                and len(item) == 2
+                and set(item) <= {"tool", "name", "arguments"}
+                and "arguments" in item
+            ):
+                name, arguments = item.get("tool", item.get("name")), item["arguments"]
+            elif isinstance(item, list | tuple) and len(item) == 2:
+                name, arguments = item
+            else:
+                gateway.stats.stumble("batch_shape")
+                raise ToolError(
+                    'Each call is {"tool": name, "arguments": {...}} or (name, arguments)'
+                )
+            if (
+                not isinstance(name, str)
+                or not isinstance(arguments, dict)
+                or not all(isinstance(k, str) for k in arguments)
+            ):
+                raise ToolError("Each call needs a tool name and an argument mapping")
+            parsed.append((name, arguments))
+        if parsed:
+            await self.ensure_catalog()
+        outcomes = [
+            dict(index=i, tool=n, status="cancelled", error="Not dispatched")
+            for i, (n, _) in enumerate(parsed)
+        ]
+        cursor = 0
+
+        async def worker() -> None:
+            nonlocal cursor
+            while cursor < len(parsed):
+                i = cursor
+                cursor += 1
+                name, arguments = parsed[i]
+                if self.count >= self.limit:
+                    continue
+                try:
+                    value = await self.call(name, arguments)
+                    outcomes[i] = dict(index=i, tool=name, status="ok", value=value)
+                except CallBudgetExceeded:
+                    continue
+                except asyncio.CancelledError:
+                    outcomes[i] = dict(
+                        index=i,
+                        tool=name,
+                        status="unknown",
+                        error="Interrupted; outcome unknown. Do not replay.",
+                    )
+                    raise
+                except Exception as exc:
+                    cause: BaseException | None = exc
+                    unknown = False
+                    while cause is not None:
+                        unknown |= isinstance(cause, UnknownOutcome)
+                        cause = cause.__cause__
+                    outcomes[i] = dict(
+                        index=i,
+                        tool=name,
+                        status="unknown" if unknown else "error",
+                        error=gateway.protection.redact(str(exc)),
+                    )
+
+        tasks = [asyncio.create_task(worker()) for _ in range(min(concurrency, len(parsed)))]
+        try:
+            deadline = gateway.deadline.get()
+            await asyncio.wait(
+                tasks, timeout=max(0, deadline - time.monotonic() - 0.03) if deadline else None
+            ) if tasks else None
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(*tasks, return_exceptions=True)
+        return outcomes
+
+    def result_action(self, action: str) -> Callable[..., Any]:
+        """`results.<action>`: the handle and its arguments by position or keyword."""
+
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            names = RESULT_ARGUMENTS.get(action, ("handle",))
+            if len(args) > len(names) or any(key in kwargs for key in names[: len(args)]):
+                raise ToolError(
+                    f"results.{action} takes "
+                    + ", ".join(names)
+                    + " in that order, or as keywords; each once"
+                )
+            arguments = {**dict(zip(names, args, strict=False)), **kwargs}
+            return await self.gateway.results.action(action, **arguments)
+
+        return self.guarded(invoke)
+
+    @staticmethod
+    def lookup(function: Callable[..., Any]) -> Callable[..., Any]:
+        """An `ot.<name>` lookup; a bad argument is the caller's ToolError."""
+
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await function(*args, **kwargs)
+            except (TypeError, LookupError) as exc:
+                raise ToolError(str(exc)) from None
+
+        return invoke
+
+    def lookups(self) -> dict[str, Callable[..., Any]]:
+        gateway = self.gateway
+        discovery = gateway.discovery
+
+        async def status() -> dict[str, Any]:
+            return await gateway.reports.status_report()
+
+        async def stats(period: str = "all", tool: str = "") -> dict[str, Any]:
+            return await gateway.stats.read(period, discovery.resolve(tool) if tool else "")
+
+        return {
+            "search": discovery.search,
+            "help": discovery.help,
+            "tools": discovery.tools,
+            "tool_info": discovery.tool_info,
+            "servers": discovery.servers,
+            "status": status,
+            "stats": stats,
+        }
+
+
 def monty_binary() -> str | None:
     """The bundled worker when frozen; otherwise Monty finds its own (MONTY_BIN, scripts, PATH)."""
     if not getattr(sys, "frozen", False):
@@ -323,322 +692,30 @@ class OneToolSandbox:
             ):
                 raise ToolError("Unknown format; use " + ", ".join(sorted(FORMATS)))
         gateway = self.gateway
-        execution = gateway.config.model.execution
-        state = self.presentation.get() or Presentation(execution.max_output_bytes)
-        tools: dict[str, Any] = {}
-        catalog_loaded = False
-        catalog_lock = asyncio.Lock()
-
-        async def ensure_catalog() -> None:
-            nonlocal catalog_loaded
-            async with catalog_lock:
-                if not catalog_loaded:
-                    tools.update({tool.name: tool for tool in await Catalog(gateway).list_tools()})
-                    catalog_loaded = True
-
-        if tree:
-            found = references(tree, set(gateway.backends))
-            # Misspelled call forms name the tool they meant; a misused lookup names none.
-            misused = [item["tool"] for item in misuses(tree, set(gateway.backends))]
-            named = {
-                node.id
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Name) and node.id in gateway.backends
-            }
-            if found or named or misused:
-                # List only the servers the code names, so a call to one server does not
-                # wait for every other server's catalog. Any computed or unknown name
-                # needs the full catalog, for dispatch and for suggestions.
-                servers = [gateway.server_of(name) if name else None for _, name, _ in found]
-                if all(servers):
-                    scope = {server for server in servers if server} | named
-                    scope |= {
-                        server for tool in misused if tool and (server := gateway.server_of(tool))
-                    }
-                    gateway.catalog_scope.set(
-                        {
-                            other
-                            for other in gateway.backends
-                            for server in scope
-                            if other == server
-                            or other.startswith(server + "_")
-                            or server.startswith(other + "_")
-                        }
-                    )
-                await ensure_catalog()
-                gateway.preflight.validate(tree, tools)
-        original = (external_functions or {})["call_tool"]
-        pending: set[asyncio.Task[Any]] = set()
-        finished = False
-        count = 0
-
-        async def call_tool(name: str, arguments: dict[str, Any]) -> Any:
-            nonlocal count
-            if finished:
-                raise asyncio.CancelledError
-            task = asyncio.current_task()
-            assert task is not None
-            pending.add(task)
-            try:
-                if (
-                    not isinstance(name, str)
-                    or not isinstance(arguments, dict)
-                    or not all(isinstance(key, str) for key in arguments)
-                ):
-                    raise ToolError(
-                        "call_tool needs an exact name and string-keyed argument mapping"
-                    )
-                await ensure_catalog()
-                if name not in tools:
-                    gateway.stats.stumble(gateway.discovery.kind(name), name)
-                    raise ToolError(gateway.discovery.unknown(name, tools))
-                if gateway.listing.code_blocked(name):
-                    gateway.stats.stumble("code_false", name)
-                    raise ToolError(
-                        f"{name} has code: false, so Python cannot call it; call the listed "
-                        f"tool {name} directly from the client"
-                    )
-                schema = tools[name].parameters
-                properties = schema.get("properties", {})
-                # Open/free-form schemas belong to the upstream validator (G003).
-                unknown = (
-                    set(arguments) - properties.keys()
-                    if "properties" in schema and schema.get("additionalProperties") is False
-                    else set()
-                )
-                if unknown:
-                    gateway.stats.stumble("unknown_parameter", name)
-                    suggestions = difflib.get_close_matches(
-                        sorted(unknown)[0], list(properties), n=3
-                    )
-                    raise ToolError(
-                        f"Unknown parameter {', '.join(sorted(unknown))} for "
-                        f"{gateway.discovery.dotted(name)}; did you mean: "
-                        f"{', '.join(suggestions) or 'none'}? "
-                        + gateway.discovery.parameter_hint(tools[name])
-                    )
-                if count >= execution.max_tool_calls:
-                    raise CallBudgetExceeded(
-                        f"Tool call limit of {execution.max_tool_calls} reached; this call was "
-                        "not dispatched. Split the work across executions, or raise "
-                        "execution.max_tool_calls in the config."
-                    )
-                count += 1
-                path = gateway.call_path.set("python")
-                try:
-                    return await original(name, arguments)
-                finally:
-                    gateway.call_path.reset(path)
-            except Exception as exc:
-                if not gateway.failure_context.get():
-                    unavailable = any(
-                        isinstance(name, str)
-                        and name.startswith(backend.name + "_")
-                        and backend.state != "ready"
-                        for backend in gateway.backends.values()
-                    )
-                    gateway.note_failure(exc, fallback="unavailable" if unavailable else "config")
-                raise
-            finally:
-                pending.discard(task)
-
-        def method(name: str) -> Callable[..., Any]:
-            async def invoke(*args: Any, **kwargs: Any) -> Any:
-                if args:
-                    # Positional arguments follow the call line: required, then optional.
-                    order = argument_order(tools[name].parameters)
-                    taken = order[: len(args)]
-                    if len(args) > len(order) or set(taken) & kwargs.keys():
-                        gateway.stats.stumble("argument_order", name)
-                        raise ToolError(
-                            f"{name} takes at most {len(order)} arguments, in this order: "
-                            + ", ".join(order)
-                            + "; each one once"
-                        )
-                    kwargs = {**dict(zip(taken, args, strict=True)), **kwargs}
-                return await call_tool(name, kwargs)
-
-            return invoke
-
-        namespaces: dict[str, dict[str, Any]] = {}
-        for name in tools:
-            owner = split(name, gateway.backends)
-            assert owner is not None  # Every listed tool belongs to a configured server.
-            server, member = owner
-            if dot_callable(server, member):
-                namespaces.setdefault(server, {})[member] = method(name)
-
-        def set_format(value: str) -> None:
-            if finished:
-                raise asyncio.CancelledError
-            if not isinstance(value, str) or value not in FORMATS:
-                raise ToolError("Unknown format; use " + ", ".join(sorted(FORMATS)))
-            state.format = value
-
-        async def call_tools(calls: list[Any], *, concurrency: int = 4) -> list[dict[str, Any]]:
-            if (
-                type(concurrency) is not int
-                or not 1 <= concurrency <= 16
-                or not isinstance(calls, list)
-            ):
-                raise ToolError("calls must be a list; concurrency must be an integer from 1 to 16")
-            parsed = []
-            for item in calls:
-                if (
-                    isinstance(item, dict)
-                    and len(item) == 2
-                    and set(item) <= {"tool", "name", "arguments"}
-                    and "arguments" in item
-                ):
-                    name, arguments = item.get("tool", item.get("name")), item["arguments"]
-                elif isinstance(item, list | tuple) and len(item) == 2:
-                    name, arguments = item
-                else:
-                    gateway.stats.stumble("batch_shape")
-                    raise ToolError(
-                        'Each call is {"tool": name, "arguments": {...}} or (name, arguments)'
-                    )
-                if (
-                    not isinstance(name, str)
-                    or not isinstance(arguments, dict)
-                    or not all(isinstance(k, str) for k in arguments)
-                ):
-                    raise ToolError("Each call needs a tool name and an argument mapping")
-                parsed.append((name, arguments))
-            if parsed:
-                await ensure_catalog()
-            outcomes = [
-                dict(index=i, tool=n, status="cancelled", error="Not dispatched")
-                for i, (n, _) in enumerate(parsed)
-            ]
-            cursor = 0
-
-            async def worker() -> None:
-                nonlocal cursor
-                while cursor < len(parsed):
-                    i = cursor
-                    cursor += 1
-                    name, arguments = parsed[i]
-                    if count >= execution.max_tool_calls:
-                        continue
-                    try:
-                        value = await call_tool(name, arguments)
-                        outcomes[i] = dict(index=i, tool=name, status="ok", value=value)
-                    except CallBudgetExceeded:
-                        continue
-                    except asyncio.CancelledError:
-                        outcomes[i] = dict(
-                            index=i,
-                            tool=name,
-                            status="unknown",
-                            error="Interrupted; outcome unknown. Do not replay.",
-                        )
-                        raise
-                    except Exception as exc:
-                        cause: BaseException | None = exc
-                        unknown = False
-                        while cause is not None:
-                            unknown |= isinstance(cause, UnknownOutcome)
-                            cause = cause.__cause__
-                        outcomes[i] = dict(
-                            index=i,
-                            tool=name,
-                            status="unknown" if unknown else "error",
-                            error=gateway.protection.redact(str(exc)),
-                        )
-
-            tasks = [asyncio.create_task(worker()) for _ in range(min(concurrency, len(parsed)))]
-            try:
-                deadline = gateway.deadline.get()
-                await asyncio.wait(
-                    tasks, timeout=max(0, deadline - time.monotonic() - 0.03) if deadline else None
-                ) if tasks else None
-            finally:
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                with anyio.CancelScope(shield=True):
-                    await asyncio.gather(*tasks, return_exceptions=True)
-            return outcomes
-
-        async def guarded_batch(calls: list[Any], *, concurrency: int = 4) -> list[dict[str, Any]]:
-            if finished:
-                raise asyncio.CancelledError
-            task = asyncio.current_task()
-            assert task is not None
-            pending.add(task)
-            try:
-                return await call_tools(calls, concurrency=concurrency)
-            finally:
-                pending.discard(task)
-
-        def result_method(action: str) -> Callable[..., Any]:
-            async def invoke(*args: Any, **kwargs: Any) -> Any:
-                if finished:
-                    raise asyncio.CancelledError
-                names = RESULT_ARGUMENTS.get(action, ("handle",))
-                if len(args) > len(names) or any(key in kwargs for key in names[: len(args)]):
-                    raise ToolError(
-                        f"results.{action} takes "
-                        + ", ".join(names)
-                        + " in that order, or as keywords; each once"
-                    )
-                arguments = {**dict(zip(names, args, strict=False)), **kwargs}
-                task = asyncio.current_task()
-                assert task is not None
-                pending.add(task)
-                try:
-                    return await gateway.results.action(action, **arguments)
-                finally:
-                    pending.discard(task)
-
-            return invoke
-
-        def lookup_method(function: Callable[..., Any]) -> Callable[..., Any]:
-            async def invoke(*args: Any, **kwargs: Any) -> Any:
-                if finished:
-                    raise asyncio.CancelledError
-                task = asyncio.current_task()
-                assert task is not None
-                pending.add(task)
-                try:
-                    return await function(*args, **kwargs)
-                except (TypeError, LookupError) as exc:
-                    raise ToolError(str(exc)) from None
-                finally:
-                    pending.discard(task)
-
-            return invoke
-
-        discovery = gateway.discovery
-
-        async def status() -> dict[str, Any]:
-            return await gateway.reports.status_report()
-
-        async def stats(period: str = "all", tool: str = "") -> dict[str, Any]:
-            return await gateway.stats.read(period, discovery.resolve(tool) if tool else "")
-
-        lookups: dict[str, Callable[..., Any]] = {
-            "search": discovery.search,
-            "help": discovery.help,
-            "tools": discovery.tools,
-            "tool_info": discovery.tool_info,
-            "servers": discovery.servers,
-            "status": status,
-            "stats": stats,
-        }
+        state = self.presentation.get() or Presentation(
+            gateway.config.model.execution.max_output_bytes
+        )
+        current = Execution(gateway, state)
+        if tree and scope_catalog(gateway, tree):
+            await current.ensure_catalog()
+            gateway.preflight.validate(tree, current.tools)
+        current.upstream = (external_functions or {})["call_tool"]
+        namespaces = current.namespaces()
         self.methods.set(
             {
                 **namespaces,
-                "results": {action: result_method(action) for action in ACTIONS},
-                "ot": {name: lookup_method(function) for name, function in lookups.items()},
+                "results": {action: current.result_action(action) for action in ACTIONS},
+                "ot": {
+                    name: current.guarded(current.lookup(function))
+                    for name, function in current.lookups().items()
+                },
             }
         )
         lookup: dict[str, Any] = {
             **(external_functions or {}),
-            "call_tool": call_tool,
-            "call_tools": guarded_batch,
-            "set_format": set_format,
+            "call_tool": current.call,
+            "call_tools": current.guarded(current.call_tools),
+            "set_format": current.set_format,
             "results": Dispatch("results", self.methods),
             "ot": Dispatch("ot", self.methods),
             **{name: Dispatch(name, self.methods) for name in namespaces},
@@ -680,51 +757,10 @@ class OneToolSandbox:
                     else exc,
                     fallback="config",
                 )
-            message = (
-                exc.display() if isinstance(exc, MontyRuntimeError | MontySyntaxError) else str(exc)
-            )
-            fix = advice(message, set(gateway.backends))
-            if fix:
-                message += "\n" + fix
-            elif isinstance(exc, MontyRuntimeError) and isinstance(
-                exc.exception(), NameError | AttributeError
-            ):
-                # Tool advice only when the missing name is a server or one of its members;
-                # any other NameError or AttributeError keeps Python's own message.
-                requested = ""
-                server = ""
-                for node in ast.walk(tree) if tree else ():
-                    if (
-                        isinstance(node, ast.Call)
-                        and isinstance(node.func, ast.Attribute)
-                        and isinstance(node.func.value, ast.Name)
-                    ):
-                        name = node.func.value.id
-                        if isinstance(exc.exception(), NameError) and difflib.get_close_matches(
-                            name, list(gateway.backends), n=1, cutoff=0.75
-                        ):
-                            requested = name
-                        elif name in gateway.backends and f"'{name}' has no" in message:
-                            requested, server = name + "_" + node.func.attr, name
-                if requested:
-                    candidates = list(gateway.backends) if not server else list(tools)
-                    suggestions = [
-                        gateway.discovery.dotted(item)
-                        for item in difflib.get_close_matches(requested, candidates, n=3)
-                    ]
-                    message += (
-                        "\nExact suggestions: " + ", ".join(suggestions)
-                        if suggestions
-                        else "\nNo close exact names. Use help or search."
-                    )
+            message = error_message(gateway, exc, tree, current.tools)
             return ToolResult(content=safe_value(message), is_error=True)
         finally:
-            finished = True
-            tasks = tuple(pending)
-            for task in tasks:
-                task.cancel()
-            with anyio.CancelScope(shield=True):
-                await asyncio.gather(*tasks, return_exceptions=True)
+            await current.settle()
 
     async def probe_imports(self, names: list[str]) -> dict[str, bool]:
         if any(

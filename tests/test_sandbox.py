@@ -3,6 +3,8 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -11,6 +13,7 @@ from test_gateway import connected, execute, local, stdio
 
 from onetool.preflight import prepare
 from onetool.results import safe_value
+from onetool.sandbox import Execution, Presentation
 
 
 def test_prepare_retains_lines_and_inner_fences() -> None:
@@ -22,6 +25,34 @@ def test_prepare_retains_lines_and_inner_fences() -> None:
         "set": "{1}",
         "surrogate": "?",
     }
+
+
+def test_execution_guard_settles_host_calls() -> None:
+    """Every host function runs through one guard: a call still running when the execution
+    settles is cancelled, and no call starts after it."""
+
+    async def scenario() -> None:
+        config = SimpleNamespace(model=SimpleNamespace(execution=SimpleNamespace(max_tool_calls=5)))
+        current = Execution(cast(Any, SimpleNamespace(config=config)), Presentation(1024))
+        started = asyncio.Event()
+
+        async def slow() -> None:
+            started.set()
+            await asyncio.sleep(60)
+
+        task = asyncio.create_task(current.guarded(slow)())
+        await started.wait()
+        assert len(current.pending) == 1
+        await current.settle()
+        assert task.cancelled() and not current.pending
+        with pytest.raises(TypeError):
+            current.guarded(slow)(1)  # A wrong argument count fails at the call.
+        with pytest.raises(asyncio.CancelledError):
+            await current.guarded(slow)()
+        with pytest.raises(asyncio.CancelledError):
+            current.set_format("json")
+
+    asyncio.run(scenario())
 
 
 async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> None:
