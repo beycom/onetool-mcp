@@ -153,9 +153,10 @@ class Operations:
                 example = next(iter(gateway.backends), "github")
                 raise ToolError(f'{action} needs a server name, such as name="{example}"')
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
+        if action == "status":
+            return gateway.reports.server_detail(name)
         one = {
             "refresh": self.refresh_one,
-            "status": self.status,
             "enable": self.enable,
             "disable": self.disable,
             "restart": self.restart,
@@ -178,9 +179,6 @@ class Operations:
 
     async def refresh_one(self, name: str) -> dict[str, Any]:
         return {"server": name, **await self.refresh(name)}
-
-    async def status(self, name: str) -> dict[str, Any]:
-        return self.gateway.reports.server_detail(name)
 
     def report(self, name: str, details: dict[str, Any]) -> dict[str, Any]:
         return {"server": name, **self.gateway.reports.server_status(name), **details}

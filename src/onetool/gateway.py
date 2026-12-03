@@ -219,115 +219,131 @@ class GatewayCalls(Middleware):
         start = time.monotonic()
         try:
             if context.message.name != "execute":
-                try:
-                    result = await call_next(context)
-                except ToolError as exc:
-                    raise ToolError(
-                        gateway.with_arguments(context.message.name, str(exc))
-                    ) from None
-                if result.is_error:
-                    text = "\n".join(
-                        block.text for block in result.content if isinstance(block, mt.TextContent)
-                    )
-                    extended = gateway.with_arguments(context.message.name, text)
-                    if extended != text:
-                        result = result.model_copy(
-                            update={"content": [mt.TextContent(type="text", text=extended)]}
-                        )
-                event(
-                    gateway.logger,
-                    "request_completed",
-                    request_id=request_id,
-                    tool=context.message.name,
-                    outcome="error" if result.is_error else "success",
-                    duration=time.monotonic() - start,
-                )
-                return gateway.protection.protect_result(gateway.protection.sanitize_error(result))
-            if (context.message.arguments or {}).get("reset") is True:
-                await gateway.sandbox.session.reset("reset was requested")
-            deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
-            deadline_token = gateway.deadline.set(deadline)
-            scope_token = gateway.catalog_scope.set(None)
-            presentation = Presentation(gateway.config.model.execution.max_output_bytes)
-            presentation_token = gateway.sandbox.presentation.set(presentation)
-            try:
-                async with gateway.operations.execution(), asyncio.timeout_at(deadline):
-                    result = await call_next(context)
-            except TimeoutError:
-                gateway.note_failure(TimeoutError())
-                event(
-                    gateway.logger,
-                    "execution_timeout",
-                    level=logging.WARNING,
-                    request_id=request_id,
-                    tool="execute",
-                    outcome="unknown",
-                    error_category="timeout",
-                )
-                result = ToolResult(
-                    content=(
-                        "Execution timed out; dispatched call outcomes are unknown. Do not replay."
-                    ),
-                    is_error=True,
-                )
-            except asyncio.CancelledError:
-                gateway.note_failure(asyncio.CancelledError())
-                event(
-                    gateway.logger,
-                    "execution_cancelled",
-                    level=logging.WARNING,
-                    request_id=request_id,
-                    tool="execute",
-                    outcome="unknown",
-                    error_category="cancelled",
-                )
-                task = asyncio.current_task()
-                if task in gateway.operations.draining:
-                    gateway.operations.draining.discard(task)
-                    assert task is not None
-                    task.uncancel()
-                    raise ToolError(
-                        "Execution cancelled; dispatched call outcomes are unknown. Do not replay."
-                    ) from None
-                raise
-            except ToolError as exc:
-                gateway.note_failure(exc, fallback="config")
-                result = ToolResult(content=gateway.protection.redact(str(exc)), is_error=True)
-            finally:
-                gateway.deadline.reset(deadline_token)
-                gateway.catalog_scope.reset(scope_token)
-                gateway.sandbox.presentation.reset(presentation_token)
-            event(
-                gateway.logger,
-                "execution_completed",
-                request_id=request_id,
-                tool="execute",
-                duration=time.monotonic() - start,
-                outcome="error" if result.is_error else "success",
-            )
-            if result.is_error and gateway.failure_context.get():
-                result = result.model_copy(
-                    update={
-                        "meta": {**(result.meta or {}), "onetool": gateway.failure_context.get()}
-                    }
-                )
-            result = gateway.sandbox.compose(
-                gateway.protection.sanitize_error(result), presentation
-            )
-            result = gateway.protection.protect_result(result)
-            presentation.value = gateway.protection.protect_value(presentation.value)
-            bounded = gateway.results.bound(result, native=presentation.value)
-            if bounded is not result:
-                return bounded  # Reuse the first receipt/error; never retain the same result twice.
-            rendered = gateway.sandbox.render(bounded, presentation)
-            if rendered is not bounded:  # New text from printed output; the rest is protected.
-                rendered = gateway.protection.protect_result(rendered)
-            if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
-                return gateway.results.bound(result, force=True, native=presentation.value)
-            return rendered
+                return await self.tool(context, call_next, request_id, start)
+            return await self.execute(context, call_next, request_id, start)
         finally:
             gateway.request_id.reset(token)
             gateway.failure_context.reset(failure_token)
+
+    async def tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+        request_id: str,
+        start: float,
+    ) -> ToolResult:
+        """An admin or listed tool: argument hints on an error, then protection."""
+        gateway = self.gateway
+        try:
+            result = await call_next(context)
+        except ToolError as exc:
+            raise ToolError(gateway.with_arguments(context.message.name, str(exc))) from None
+        if result.is_error:
+            text = "\n".join(
+                block.text for block in result.content if isinstance(block, mt.TextContent)
+            )
+            extended = gateway.with_arguments(context.message.name, text)
+            if extended != text:
+                result = result.model_copy(
+                    update={"content": [mt.TextContent(type="text", text=extended)]}
+                )
+        event(
+            gateway.logger,
+            "request_completed",
+            request_id=request_id,
+            tool=context.message.name,
+            outcome="error" if result.is_error else "success",
+            duration=time.monotonic() - start,
+        )
+        return gateway.protection.protect_result(gateway.protection.sanitize_error(result))
+
+    async def execute(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+        request_id: str,
+        start: float,
+    ) -> ToolResult:
+        """Python execution: its deadline, presentation, interruptions and stored result."""
+        gateway = self.gateway
+        if (context.message.arguments or {}).get("reset") is True:
+            await gateway.sandbox.session.reset("reset was requested")
+        deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
+        deadline_token = gateway.deadline.set(deadline)
+        scope_token = gateway.catalog_scope.set(None)
+        presentation = Presentation(gateway.config.model.execution.max_output_bytes)
+        presentation_token = gateway.sandbox.presentation.set(presentation)
+        try:
+            async with gateway.operations.execution(), asyncio.timeout_at(deadline):
+                result = await call_next(context)
+        except TimeoutError:
+            gateway.note_failure(TimeoutError())
+            event(
+                gateway.logger,
+                "execution_timeout",
+                level=logging.WARNING,
+                request_id=request_id,
+                tool="execute",
+                outcome="unknown",
+                error_category="timeout",
+            )
+            result = ToolResult(
+                content=(
+                    "Execution timed out; dispatched call outcomes are unknown. Do not replay."
+                ),
+                is_error=True,
+            )
+        except asyncio.CancelledError:
+            gateway.note_failure(asyncio.CancelledError())
+            event(
+                gateway.logger,
+                "execution_cancelled",
+                level=logging.WARNING,
+                request_id=request_id,
+                tool="execute",
+                outcome="unknown",
+                error_category="cancelled",
+            )
+            task = asyncio.current_task()
+            if task in gateway.operations.draining:
+                gateway.operations.draining.discard(task)
+                assert task is not None
+                task.uncancel()
+                raise ToolError(
+                    "Execution cancelled; dispatched call outcomes are unknown. Do not replay."
+                ) from None
+            raise
+        except ToolError as exc:
+            gateway.note_failure(exc, fallback="config")
+            result = ToolResult(content=gateway.protection.redact(str(exc)), is_error=True)
+        finally:
+            gateway.deadline.reset(deadline_token)
+            gateway.catalog_scope.reset(scope_token)
+            gateway.sandbox.presentation.reset(presentation_token)
+        event(
+            gateway.logger,
+            "execution_completed",
+            request_id=request_id,
+            tool="execute",
+            duration=time.monotonic() - start,
+            outcome="error" if result.is_error else "success",
+        )
+        if result.is_error and gateway.failure_context.get():
+            result = result.model_copy(
+                update={"meta": {**(result.meta or {}), "onetool": gateway.failure_context.get()}}
+            )
+        result = gateway.sandbox.compose(gateway.protection.sanitize_error(result), presentation)
+        result = gateway.protection.protect_result(result)
+        presentation.value = gateway.protection.protect_value(presentation.value)
+        bounded = gateway.results.bound(result, native=presentation.value)
+        if bounded is not result:
+            return bounded  # Reuse the first receipt/error; never retain the same result twice.
+        rendered = gateway.sandbox.render(bounded, presentation)
+        if rendered is not bounded:  # New text from printed output; the rest is protected.
+            rendered = gateway.protection.protect_result(rendered)
+        if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
+            return gateway.results.bound(result, force=True, native=presentation.value)
+        return rendered
 
 
 class Gateway:
