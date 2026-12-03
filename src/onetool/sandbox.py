@@ -14,7 +14,7 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable, Coroutine
-from contextlib import AbstractAsyncContextManager
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -622,7 +622,11 @@ class OneToolSandbox:
         )
         self.pool: AsyncMonty | None = None
         self.pool_close: Callable[[], Awaitable[None]] | None = None
-        self.session = PythonSession(gateway.logger, self.checkout)
+        # The caller's own session is keyed None; named sessions by name. A session is live
+        # while it holds a pool worker; at most session.max_sessions are.
+        self.sessions: dict[str | None, PythonSession] = {}
+        self.selected: ContextVar[str | None] = ContextVar("session_name", default=None)
+        self.opening = asyncio.Lock()
 
     def limits(self, *, persistent: bool) -> ResourceLimits:
         model = self.gateway.config.model
@@ -636,35 +640,88 @@ class OneToolSandbox:
 
     async def open(self) -> AsyncMonty:
         if self.pool is None:
+            settings = self.gateway.config.model
             pool, self.pool_close = await hold(
                 AsyncMonty(
                     binary_path=monty_binary(),
                     min_processes=1,
+                    # Each live session holds a worker; one spare serves fresh runs and probes.
+                    max_processes=settings.session.max_sessions + 1,
+                    # A full pool fails instead of waiting forever.
+                    checkout_timeout=settings.execution.timeout_seconds,
                     # Backstop: a worker unresponsive past the deadline is killed and replaced.
-                    request_timeout=self.gateway.config.model.execution.timeout_seconds + 5,
+                    request_timeout=settings.execution.timeout_seconds + 5,
                 )
             )
             self.pool = pool
         return self.pool
 
-    async def checkout(self) -> AbstractAsyncContextManager[AsyncMontySession]:
-        """A persistent session's checkout from the pool."""
-        pool = await self.open()
-        return pool.checkout(limits=self.limits(persistent=True), script_name="submitted.py")
+    def session(self, name: str | None) -> PythonSession:
+        """The caller's own session, or the named one, created on first use."""
+        found = self.sessions.get(name)
+        if found is None:
+            # Forget sessions that hold no worker and have nothing left to report.
+            for key, old in list(self.sessions.items()):
+                if key is not None and not (old.active or old.notice or old.lock.locked()):
+                    del self.sessions[key]
+            found = self.sessions[name] = PythonSession(
+                self.gateway.logger, self.open_session, name
+            )
+        return found
+
+    async def open_session(
+        self, session: PythonSession
+    ) -> tuple[AsyncMontySession, Callable[[], Awaitable[None]]]:
+        """A worker for `session`. At session.max_sessions live sessions, the least recently
+        used idle one is discarded first; when every one is running, nothing runs."""
+        limit = self.gateway.config.model.session.max_sessions
+        async with self.opening:
+            live = [s for s in self.sessions.values() if s.active and s is not session]
+            if len(live) >= limit:
+                idle = [s for s in live if not s.lock.locked()]
+                if not idle:
+                    raise ToolError(
+                        f"All {limit} Python sessions are running (session.max_sessions is "
+                        f"{limit}); nothing ran. Try again when one finishes, or raise "
+                        "session.max_sessions."
+                    )
+                oldest = min(idle, key=lambda s: s.used or 0)
+                await oldest.discard(f"it was replaced; session.max_sessions is {limit}")
+            pool = await self.open()
+            return await hold(
+                pool.checkout(limits=self.limits(persistent=True), script_name="submitted.py")
+            )
+
+    def session_status(self) -> dict[str, Any]:
+        """The caller's session, and each named session by name."""
+        enabled = self.gateway.config.model.session.enabled
+        found = self.session(None).status(enabled)
+        named = {
+            name: session.status(enabled)
+            for name, session in self.sessions.items()
+            if name is not None
+        }
+        if named:
+            found["named"] = named
+        return found
 
     async def close(self) -> None:
-        await self.session.discard(None)
+        for session in list(self.sessions.values()):
+            await session.discard(None)
         close, self.pool_close, self.pool = self.pool_close, None, None
         if close is not None:
             await close()
 
     async def restart(self, reason: str) -> None:
-        """Reload: discard the session and replace the pool's workers."""
-        async with self.session.lock:
-            had_session = self.session.active
+        """Reload: discard every session and replace the pool's workers."""
+        async with AsyncExitStack() as held:
+            sessions = list(self.sessions.values())
+            for session in sessions:
+                await held.enter_async_context(session.lock)
+            active = [session for session in sessions if session.active]
             await self.close()
-            if had_session:
-                self.session.report(reason)
+            for session in active:
+                session.report(reason)
             await self.open()
 
     async def run(
@@ -730,7 +787,7 @@ class OneToolSandbox:
                     return await session.feed_run(
                         source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                     )
-            return await self.session.feed(
+            return await self.session(self.selected.get()).feed(
                 gateway.config.model.session.idle_timeout_seconds,
                 lambda session: session.feed_run(
                     source, inputs=inputs, external_lookup=lookup, print_callback=state.capture

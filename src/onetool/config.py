@@ -152,12 +152,14 @@ class Execution(StrictModel):
 
 
 class SessionConfig(StrictModel):
-    """One Python session per gateway process; names persist between execute calls."""
+    """Persistent Python sessions: the caller's own, and named ones any caller can reach."""
 
     enabled: bool = True
     idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
     max_memory_bytes: Annotated[int, Field(ge=1_000_000, le=4_000_000_000)] = 100_000_000
     max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 100_000
+    # Live sessions, each holding one Monty worker of about 5 MiB.
+    max_sessions: Annotated[int, Field(ge=1, le=256)] = 16
 
 
 class StatsConfig(StrictModel):

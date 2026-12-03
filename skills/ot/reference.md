@@ -28,6 +28,7 @@ Run Python that calls the configured MCP servers' tools as `await github.<tool>(
 | --- | --- | --- | --- |
 | `code` | string | required | Python async code to execute tool calls via call_tool(name, arguments) |
 | `reset` | boolean | `False` | Discard the persistent Python session before running |
+| `session` | string | `None` | Run in this named session instead of your own; any caller passing the name reaches the same names. Created on first use |
 
 ### help
 
@@ -209,3 +210,4 @@ Defaults; the user's config can change them.
 | `session.idle_timeout_seconds` | 1800 |
 | `session.max_memory_bytes` | 100000000 |
 | `session.max_host_calls` | 100000 |
+| `session.max_sessions` | 16 |

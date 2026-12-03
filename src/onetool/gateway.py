@@ -56,6 +56,7 @@ from onetool.sandbox import (
     OneToolSandbox,
     Presentation,
 )
+from onetool.session import SESSION_NAME, session_name
 from onetool.status import Status
 from onetool.usage import Usage
 
@@ -107,8 +108,8 @@ class ClientHints(Transform):
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         return [self.decorate(tool) for tool in tools]
 
-    def with_reset(self, tool: Tool) -> Tool:
-        """Add `reset` to execute's arguments; GatewayCalls acts on it before the call."""
+    def with_session(self, tool: Tool) -> Tool:
+        """Add `reset` and `session` to execute's arguments; GatewayCalls acts on them."""
         if self.execute is None or self.execute[0] is not tool:
 
             async def execute(
@@ -117,6 +118,14 @@ class ClientHints(Transform):
                     bool,
                     Field(description="Discard the persistent Python session before running"),
                 ] = False,
+                session: Annotated[
+                    str | None,
+                    Field(
+                        description="Run in this named session instead of your own; any "
+                        "caller passing the name reaches the same names. Created on first use",
+                        pattern=SESSION_NAME,
+                    ),
+                ] = None,
             ) -> Any:
                 return await forward(code=code)
 
@@ -131,7 +140,7 @@ class ClientHints(Transform):
 
     def decorate(self, tool: Tool) -> Tool:
         if tool.name == "execute" and self.gateway.config.model.session.enabled:
-            tool = self.with_reset(tool)
+            tool = self.with_session(tool)
         meta = client_hints(self.gateway.config, tool.name)
         update: dict[str, Any] = {}
         if meta:
@@ -266,13 +275,16 @@ class GatewayCalls(Middleware):
     ) -> ToolResult:
         """Python execution: its deadline, presentation, interruptions and stored result."""
         gateway = self.gateway
-        if (context.message.arguments or {}).get("reset") is True:
-            await gateway.sandbox.session.reset("reset was requested")
+        arguments = context.message.arguments or {}
+        name = session_name(arguments.get("session"))
+        if arguments.get("reset") is True:
+            await gateway.sandbox.session(name).reset("reset was requested")
         deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
         deadline_token = gateway.deadline.set(deadline)
         scope_token = gateway.catalog_scope.set(None)
         presentation = Presentation(gateway.config.model.execution.max_output_bytes)
         presentation_token = gateway.sandbox.presentation.set(presentation)
+        session_token = gateway.sandbox.selected.set(name)
         try:
             async with gateway.operations.execution(), asyncio.timeout_at(deadline):
                 result = await call_next(context)
@@ -320,6 +332,7 @@ class GatewayCalls(Middleware):
             gateway.deadline.reset(deadline_token)
             gateway.catalog_scope.reset(scope_token)
             gateway.sandbox.presentation.reset(presentation_token)
+            gateway.sandbox.selected.reset(session_token)
         event(
             gateway.logger,
             "execution_completed",

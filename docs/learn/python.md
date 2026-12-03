@@ -99,6 +99,22 @@ The second call returns `{"seen": 1}`. Concurrent executions queue on the one se
 
 The session is cleared after a time or memory limit, a cancelled or timed-out execution, `session.max_host_calls` calls, `session.idle_timeout_seconds` of idle time (30 minutes by default) or `onetool_reload`. The next result then starts with a line saying why. Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
 
+### Named sessions
+
+Pass `"session": "<name>"` to `execute` to run in a named session instead of your own. Any caller that passes the same name reaches the same names, so a subagent can leave its work in a session and its parent can read it:
+
+```json
+{"tool": "execute", "arguments": {"code": "total = await alpha.add(a=2, b=3)", "session": "worker-orders"}}
+```
+
+```json
+{"tool": "execute", "arguments": {"code": "return total", "session": "worker-orders"}}
+```
+
+A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once. Each session has its own lock: a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
+
+At most `session.max_sessions` sessions (16 by default) are live at once, each holding a Python worker of about 5 MiB. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs.
+
 ## The Python subset
 
 The Python runs in Monty, a sandboxed interpreter for a subset of Python. Functions, closures, lambdas, comprehensions, your own classes and inheritance between them, dunder methods, `@dataclass`, `try`/`except`, `with`, `match`, f-strings, top-level `await` and `asyncio.gather` all work. These don't, and each error names the alternative:

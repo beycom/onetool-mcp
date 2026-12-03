@@ -13,7 +13,7 @@ import yaml
 from pydantic_monty import AsyncMonty, MontyRuntimeError
 from test_gateway import connected, eventually, execute, gone, stdio
 
-from onetool.session import PythonSession
+from onetool.session import PythonSession, hold
 
 
 def monty_workers(gateway_pid: int) -> list[int]:
@@ -189,11 +189,11 @@ def test_python_session_discard_rules() -> None:
     async def scenario() -> None:
         async with AsyncMonty(min_processes=1) as pool:
 
-            async def checkout() -> Any:
+            async def opener(_: PythonSession) -> Any:
                 limits = {"max_feed_duration_secs": 0.5, "max_memory": 100_000_000}
-                return pool.checkout(limits=limits, script_name="submitted.py")
+                return await hold(pool.checkout(limits=limits, script_name="submitted.py"))
 
-            session = PythonSession(logging.getLogger("test.session"), checkout)
+            session = PythonSession(logging.getLogger("test.session"), opener)
             printed: list[str] = []
 
             def capture(stream: str, text: str) -> None:
@@ -236,3 +236,64 @@ def test_python_session_discard_rules() -> None:
             }
 
     asyncio.run(scenario())
+
+
+async def named(client: Any, code: str, session: str, **kwargs: Any) -> Any:
+    return await client.call_tool("execute", {"code": code, "session": session}, **kwargs)
+
+
+async def test_named_sessions_share_names_by_name_and_report_once(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+        await execute(client, "x = 'own'")
+        created = await named(client, "x = 'w1'\nreturn 1", "w1")
+        assert created.content[0].text.startswith("[Python session w1 created.]")
+        again = await named(client, "return x", "w1")
+        assert again.content[-1].text == "w1" and "created" not in str(again.content)
+        assert (await execute(client, "return x")).content[-1].text == "own"
+
+        # Reset discards only the session the call runs in, and says so once.
+        reset = await client.call_tool(
+            "execute", {"code": "return 2", "session": "w1", "reset": True}
+        )
+        assert "[Python session w1 reset: reset was requested." in str(reset.content)
+        assert (await named(client, "return 3", "w1")).content[-1].text == "3"
+        assert (await execute(client, "return x")).content[-1].text == "own"
+
+        for bad in ("default", "two words", "x" * 33, ""):
+            refused = await named(client, "x = 'changed'", bad, raise_on_error=False)
+            assert refused.is_error and "session must be" in str(refused.content)
+        assert (await execute(client, "return x")).content[-1].text == "own"
+
+        status = (await client.call_tool("onetool_status", {})).data["sandbox"]["session"]
+        assert status["active"] and status["named"]["w1"]["active"]
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        assert "session" in tools["execute"].input_schema["properties"]
+
+
+async def test_max_sessions_replaces_the_least_recently_used_idle_session(
+    tmp_path: Path,
+) -> None:
+    data = {"servers": {"alpha": stdio()}, "session": {"max_sessions": 2}}
+    async with connected(tmp_path, data) as (client, _, _):
+        await execute(client, "v = 'own'")
+        await named(client, "v = 'a'", "a")
+        await execute(client, "return v")  # The caller's session is now the newer one.
+        await named(client, "v = 'b'", "b")  # Replaces "a", the least recently used.
+        assert (await execute(client, "return v")).content[-1].text == "own"
+        replaced = await named(client, "return 1", "a", raise_on_error=False)
+        assert "[Python session a reset: it was replaced; session.max_sessions is 2." in str(
+            replaced.content
+        )
+        pid = (await client.call_tool("onetool_status", {})).data["runtime"]["pid"]
+        assert len(monty_workers(pid)) <= 3  # Two sessions and one spare.
+
+        # Every live session running: a new one fails, naming the cap, and nothing runs.
+        await execute(client, "await alpha.delay(seconds=0)")  # Connect alpha first.
+        busy_own = asyncio.create_task(execute(client, "await alpha.delay(seconds=2)"))
+        busy_a = asyncio.create_task(named(client, "await alpha.delay(seconds=2)", "a"))
+        await asyncio.sleep(0.5)
+        full = await named(client, "v = 'c'", "c", raise_on_error=False)
+        assert full.is_error and "session.max_sessions is 2" in str(full.content)
+        await asyncio.gather(busy_own, busy_a)
+        created = await named(client, "return 4", "c")
+        assert created.content[0].text.startswith("[Python session c created.]")

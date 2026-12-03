@@ -4,15 +4,34 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 import anyio
+from fastmcp.exceptions import ToolError
 from pydantic_monty import AsyncMontySession, MontyCrashedError, MontyRuntimeError
 
 from onetool.diagnostics import event
+
+# A named session: letters, digits, `_` and `-`; `default` is reserved.
+SESSION_NAME = r"^[A-Za-z0-9_-]{1,32}$"
+
+
+def session_name(value: object) -> str | None:
+    """The session an execute call names, or None for the caller's own; a bad name is the
+    caller's error, before anything runs."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(SESSION_NAME, value) or value == "default":
+        raise ToolError(
+            "session must be 1 to 32 letters, digits, '_' or '-', and not 'default'; "
+            "omit it to use your own session"
+        )
+    return value
+
 
 # Monty's message when a session reaches its max_suspensions (session.max_host_calls).
 HOST_CALL_LIMIT = "suspension limit"
@@ -53,17 +72,25 @@ async def hold[T](
         raise
 
 
+# Opens a session's Monty handle: the handle and its close.
+Opener = Callable[
+    ["PythonSession"], Awaitable[tuple[AsyncMontySession, Callable[[], Awaitable[None]]]]
+]
+
+
 class PythonSession:
     """A persistent Monty session, opened on first use. Executions queue on its lock and
-    share its names; a discard drops them, and the next execution is told why, once."""
+    share its names; a discard drops them, and the next execution is told why, once.
 
-    def __init__(
-        self,
-        logger: logging.Logger,
-        checkout: Callable[[], Awaitable[AbstractAsyncContextManager[AsyncMontySession]]],
-    ):
+    `name` is None for the caller's own session; a named session is reached by any caller
+    that passes its name, and its first execution is told it was created.
+    """
+
+    def __init__(self, logger: logging.Logger, opener: Opener, name: str | None = None):
         self.logger = logger
-        self.checkout = checkout
+        self.opener = opener
+        self.name = name
+        self.created = name is not None
         self.handle: AsyncMontySession | None = None
         self.close: Callable[[], Awaitable[None]] | None = None
         self.started: float | None = None
@@ -101,7 +128,7 @@ class PythonSession:
             await self.discard(f"it was idle for more than {idle:g} seconds")
         handle = self.handle
         if handle is None:
-            entered, self.close = await hold(await self.checkout())
+            entered, self.close = await self.opener(self)
             self.handle = handle = entered
             self.started = time.monotonic()
         self.used = time.monotonic()
@@ -126,11 +153,13 @@ class PythonSession:
         # Concurrent executions queue on the one session and share its names.
         async with self.lock:
             handle = await self.current(idle)
-            if self.notice:
-                capture(
-                    "stdout", f"[Python session reset: {self.notice}. Earlier names are gone.]\n"
-                )
-                self.notice = None
+            label = f"Python session {self.name}" if self.name else "Python session"
+            if self.created:
+                capture("stdout", f"[{label} created.]\n")
+                self.created = False
+            elif self.notice:
+                capture("stdout", f"[{label} reset: {self.notice}. Earlier names are gone.]\n")
+            self.notice = None
             try:
                 return await run(handle)
             except MontyCrashedError:

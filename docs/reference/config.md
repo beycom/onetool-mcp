@@ -87,10 +87,11 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `execution.max_tool_calls` | `50` | 1 to 1,000 calls per execution |
 | `execution.max_output_bytes` | `65536` | 1,024 to 1,048,576; larger results become a receipt |
 | `execution.drain_seconds` | `5` | 0 to 60; how long reload, disable and restart let running calls finish |
-| `session.enabled` | `true` | Keep one Python session for the process |
+| `session.enabled` | `true` | Keep Python sessions between `execute` calls |
 | `session.idle_timeout_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
 | `session.max_memory_bytes` | `100000000` | 1,000,000 to 4,000,000,000 |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
+| `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), about 5 MiB each; the least recently used idle one is replaced |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `ONETOOL_LOG_LEVEL` overrides it |
 | `logging.file` | none | A log file path relative to the config folder or starting `~/`; `none` turns off a file an included config set |
 | `logging.format` | `text` | `text` or `json` |

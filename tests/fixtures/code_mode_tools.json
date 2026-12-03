@@ -97,6 +97,19 @@
           "default": false,
           "description": "Discard the persistent Python session before running",
           "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Run in this named session instead of your own; any caller passing the name reaches the same names. Created on first use"
         }
       },
       "required": [
