@@ -27,6 +27,8 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
     if os.environ.get("ONETOOL_FIXTURE_EXTRA"):
         server.add_tool(Tool.from_function(lambda: "extra", name="extra"))
     count = 0
+    # Also from the environment, so a cached list stays valid while listing turns slow.
+    catalog_delay = catalog_delay or float(os.environ.get("ONETOOL_FIXTURE_CATALOG_DELAY", 0))
 
     def record(event: str) -> None:
         if events:

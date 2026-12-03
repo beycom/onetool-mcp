@@ -41,33 +41,36 @@ class Listed(Provider):
         return "proxy" if config.proxy is not None else self.gateway.config.model.mode
 
     def proxied(self) -> list[Backend]:
-        return [
-            backend
-            for backend in self.gateway.backends.values()
-            if backend.enabled and self.mode(backend) == "proxy"
-        ]
+        return [backend for backend in self.gateway.backends.values() if self.lists(backend)]
 
-    def choose(self, backend: Backend) -> dict[str, tuple[Tool, str]]:
-        """{name: (tool as listed, why)} from the server's kept list."""
-        chosen: dict[str, tuple[Tool, str]] = {}
-        for tool in backend.tools or ():
-            member = tool.name[len(backend.name) + 1 :]
-            original = backend.renamed.get(member, member)
-            if backend.config.proxy is None:
-                why = "mode: proxy"
-            else:
-                rule = next(
-                    (rule for rule in backend.config.proxy if matches(rule, member, original)),
-                    None,
-                )
-                if rule is None:
-                    continue
-                why = f"proxy: {rule}"
-            chosen[tool.name] = (self.present(backend, tool, member, original), why)
-        return chosen
+    def lists(self, backend: Backend) -> bool:
+        return backend.enabled and self.mode(backend) == "proxy"
 
-    def present(self, backend: Backend, tool: Tool, member: str, original: str) -> Tool:
-        _, item = curation(backend.config.tools, member, original)
+    def why(self, backend: Backend, name: str) -> str | None:
+        """Why the server lists this kept tool, or None when it does not. Copies nothing."""
+        if backend.config.proxy is None:
+            return "mode: proxy"
+        member = name[len(backend.name) + 1 :]
+        original = backend.renamed.get(member, member)
+        rule = next(
+            (rule for rule in backend.config.proxy if matches(rule, member, original)), None
+        )
+        return None if rule is None else f"proxy: {rule}"
+
+    def reasons(self, backend: Backend) -> dict[str, str]:
+        """{name: why} for each tool the server lists, from its kept list."""
+        return {
+            tool.name: why for tool in backend.tools or () if (why := self.why(backend, tool.name))
+        }
+
+    def listed(self, backend: Backend, name: str) -> bool:
+        """A kept tool this server lists."""
+        kept = any(tool.name == name for tool in backend.tools or ())
+        return kept and self.why(backend, name) is not None
+
+    def present(self, backend: Backend, tool: Tool) -> Tool:
+        member = tool.name[len(backend.name) + 1 :]
+        _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
         detail = (item.listing if item is not None else None) or backend.config.listing
         update: dict[str, Any] = {}
         if self.gateway.config.model.client_hints:
@@ -103,7 +106,7 @@ class Listed(Provider):
         if server is None:
             return None
         backend = self.gateway.backends[server]
-        if backend not in self.proxied() or name not in self.choose(backend):
+        if not self.lists(backend) or not self.listed(backend, name):
             return None
         member = name[len(server) + 1 :]
         _, item = curation(backend.config.tools, member, backend.renamed.get(member, member))
@@ -126,10 +129,16 @@ class Listed(Provider):
 
     async def _list_tools(self) -> Sequence[Tool]:
         backends = self.proxied()
+        names = {backend.name for backend in backends}
+        self.warnings = {name: why for name, why in self.warnings.items() if name in names}
         await asyncio.gather(*(self.bounded(backend) for backend in backends))
         tools = []
         for backend in backends:
-            chosen = self.choose(backend)
+            chosen = [
+                self.present(backend, tool)
+                for tool in backend.tools or ()
+                if self.why(backend, tool.name)
+            ]
             event(
                 self.gateway.logger,
                 "listing",
@@ -138,7 +147,7 @@ class Listed(Provider):
                 listed=len(chosen),
                 count=len(backend.tools or ()),
             )
-            tools += [tool for tool, _ in chosen.values()]
+            tools += chosen
         return tools
 
     async def _get_tool(self, name: str, version: VersionSpec | None = None) -> Tool | None:
@@ -146,23 +155,17 @@ class Listed(Provider):
         if server is None:
             return None
         backend = self.gateway.backends[server]
-        if backend not in self.proxied():
+        if not self.lists(backend):
             return None
         await backend.catalog()
-        if name not in self.choose(backend):
+        if not self.listed(backend, name):
             return None
         live = await backend.resolve(name, version)  # A cached entry cannot run itself.
-        if live is None:
-            return None
-        member = name[len(server) + 1 :]
-        return self.present(backend, live, member, backend.renamed.get(member, member))
+        return None if live is None else self.present(backend, live)
 
     def snapshot(self) -> dict[str, dict[str, str]]:
         """What each proxy-mode server lists now, and why. Connects nothing."""
-        return {
-            backend.name: {name: why for name, (_, why) in self.choose(backend).items()}
-            for backend in self.proxied()
-        }
+        return {backend.name: self.reasons(backend) for backend in self.proxied()}
 
     def names(self) -> set[str]:
         return {name for listed in self.snapshot().values() for name in listed}

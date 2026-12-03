@@ -60,6 +60,7 @@ from onetool.diagnostics import (
     logging_context,
     span,
 )
+from onetool.discovery import compact
 from onetool.listing import Listed
 from onetool.names import ToolNames, matches
 from onetool.operations import SERVER_ACTIONS, Operations, UnknownOutcome
@@ -579,6 +580,12 @@ class Backend:
                     )
 
     async def close(self) -> None:
+        # A background re-read left running would reconnect this discarded backend.
+        checks = tuple(self.checks)
+        for task in checks:
+            task.cancel()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(*checks, return_exceptions=True)
         await self.close_client()
         self.state = "lazy" if self.config.enabled else "disabled"
         self.tool_count = None
@@ -1034,7 +1041,9 @@ class GatewayCalls(Middleware):
             bounded = gateway.results.bound(result, native=presentation.value)
             if bounded is not result:
                 return bounded  # Reuse the first receipt/error; never retain the same result twice.
-            rendered = gateway.protect_result(gateway.sandbox.render(bounded, presentation))
+            rendered = gateway.sandbox.render(bounded, presentation)
+            if rendered is not bounded:  # New text from printed output; the rest is protected.
+                rendered = gateway.protect_result(rendered)
             if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
                 return gateway.results.bound(result, force=True, native=presentation.value)
             return rendered
@@ -1048,6 +1057,7 @@ class Gateway:
         self.config = config
         self.logger = logger
         self.redact = redact
+        self.protector = Redactor(())  # Secrets-file values, kept out of every result.
         self.start_time = datetime.now(UTC).isoformat()
         self.revision = 1
         self.deadline: ContextVar[float | None] = ContextVar("execution_deadline", default=None)
@@ -1152,7 +1162,8 @@ class Gateway:
         }
         if not protected:
             return value
-        redact = Redactor(tuple(sorted(protected, key=len, reverse=True)))
+        redact = self.protector
+        redact.values = tuple(sorted(protected, key=len, reverse=True))  # Recompiles on change.
 
         def clean(item: Any) -> Any:
             if isinstance(item, str):
@@ -1245,8 +1256,13 @@ class Gateway:
             pass  # No request in flight, so only listen streams hear it.
 
     def proxy_warnings(self) -> list[str]:
-        warnings = [f"{name}: {text}" for name, text in self.listing.warnings.items()]
-        for backend in self.listing.proxied():
+        proxied = self.listing.proxied()
+        # A server disabled, removed or switched to code mode since it was left out is not.
+        current = {backend.name for backend in proxied}
+        warnings = [
+            f"{name}: {text}" for name, text in self.listing.warnings.items() if name in current
+        ]
+        for backend in proxied:
             if backend.tools is None:
                 continue
             names = [
@@ -1360,7 +1376,13 @@ class Gateway:
         Connects to no server.
         """
         imports = await self.sandbox.probe_imports([check] if check else PROBED)
-        return self.status_snapshot(imports, usage=True)
+        return await self.status_report(imports)
+
+    async def status_report(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
+        """The status snapshot with its usage section, which reads the usage file."""
+        data = self.status_snapshot(imports)
+        data["usage"] = self.protect_value(await self.stats.summary())
+        return data
 
     def server_detail(self, name: str) -> dict[str, Any]:
         """One server's status with its instructions, which overviews leave out."""
@@ -1370,7 +1392,8 @@ class Gateway:
             self.protect_value(
                 {
                     "server": name,
-                    **self.status_snapshot()["servers"][name],
+                    **self.server_status(name),
+                    "renamed": backend.renamed or None,
                     "instructions": backend.native_instructions,
                     "instructions_truncated": backend.instructions_truncated or None,
                     "configured_instructions": backend.config.instructions,
@@ -1378,10 +1401,38 @@ class Gateway:
             ),
         )
 
-    def status_snapshot(
-        self, imports: dict[str, bool] | None = None, *, usage: bool = False
-    ) -> dict[str, Any]:
-        listed = self.listing.snapshot()
+    def server_status(self, name: str) -> dict[str, Any]:
+        """One server's state, with empty fields left out. Its renames are in its detail."""
+        backend = self.backends[name]
+        listed = self.listing.reasons(backend) if self.listing.lists(backend) else None
+        return cast(
+            dict[str, Any],
+            self.protect_value(
+                compact(
+                    {
+                        "transport": backend.config.transport,
+                        "configured_enabled": backend.config.enabled,
+                        "session_enabled": backend.enabled,
+                        "state": backend.state,
+                        "tool_count": backend.tool_count,
+                        "allowed": f"{len(backend.tools)} of {backend.upstream_count}"
+                        if backend.tools is not None and backend.upstream_count is not None
+                        else None,
+                        "last_error": backend.last_error,
+                        "description": backend.config.description,
+                        "source": backend.config.source,
+                        "warnings": backend.warnings,
+                        "mode": self.listing.mode(backend),
+                        "fast_start": backend.fast_start,
+                        **backend.source,
+                        "listed": listed,
+                        "failure": backend.failure_info,
+                    }
+                )
+            ),
+        )
+
+    def status_snapshot(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
         warnings = [
             f"{name}: {warning}"
             for name, backend in self.backends.items()
@@ -1429,29 +1480,7 @@ class Gateway:
                 "start_time": self.start_time,
                 "config_revision": self.revision,
             },
-            "servers": {
-                name: {
-                    "transport": backend.config.transport,
-                    "configured_enabled": backend.config.enabled,
-                    "session_enabled": backend.enabled,
-                    "state": backend.state,
-                    "tool_count": backend.tool_count,
-                    "allowed": f"{len(backend.tools)} of {backend.upstream_count}"
-                    if backend.tools is not None and backend.upstream_count is not None
-                    else None,
-                    "last_error": backend.last_error,
-                    "description": backend.config.description,
-                    "source": backend.config.source,
-                    "warnings": backend.warnings,
-                    "renamed": backend.renamed,
-                    "mode": self.listing.mode(backend),
-                    "fast_start": backend.fast_start,
-                    **backend.source,
-                    "listed": listed.get(name),
-                    "failure": backend.failure_info,
-                }
-                for name, backend in self.backends.items()
-            },
+            "servers": {name: self.server_status(name) for name in self.backends},
             "config": {
                 "execution": self.config.model.execution.model_dump(),
                 "logging": {
@@ -1463,15 +1492,15 @@ class Gateway:
                 },
                 "environment": self.config.redacted_env(),
                 "sources": [str(source) for source in self.config.sources],
+                # Only servers defined in an included file; the rest are in `config`.
                 "server_sources": {
-                    name: str(source) for name, source in self.config.server_sources.items()
+                    name: str(source)
+                    for name, source in self.config.server_sources.items()
+                    if source != self.config.path
                 },
                 "secrets_file": str(self.config.secrets_path) if self.config.secrets_path else None,
             },
         }
-
-        if usage:
-            data["usage"] = self.stats.summary()
         return cast(dict[str, Any], self.protect_value(data))
 
     async def reload(self) -> dict[str, object]:

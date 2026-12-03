@@ -20,7 +20,7 @@ For credentials, prefer `${NAME}` references. Values of eight characters or more
 
 ## Server controls and reload
 
-`onetool_servers(action, name=None)` controls servers for this session. Actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values. Unknown names list configured names.
+`onetool_servers(action, name=None)` controls servers for this session. Actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`. List/status are read-only and open no connection. They show configured/session enabled, state, transport, tool count and sanitized errors, without arguments or credential values; empty fields are left out, and `status` adds the server's instructions and `renamed` map. Unknown names list configured names.
 
 Enable connects immediately and reports a tool count; an already-ready server is unchanged. Disable removes that server from discovery, waits up to `execution.drain_seconds` (5 by default) for its calls, cancels the rest and closes its process. Calls to other servers continue. Toggles never edit YAML and reset on successful reload or gateway process restart. Interrupted outcomes are unknown and must not be replayed.
 

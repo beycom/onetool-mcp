@@ -64,6 +64,21 @@ def test_strict_root(tmp_path: Path, update: dict) -> None:
 
 
 @pytest.mark.parametrize(
+    ("stats", "field"),
+    [
+        ({"retention_days": 0}, "retention_days"),
+        ({"retention_days": 367}, "retention_days"),
+        ({"retention_days": True}, "retention_days"),
+        ({"keep": 3}, "keep"),
+    ],
+)
+def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> None:
+    path = write(tmp_path, {"version": 4, "servers": {}, "stats": stats})
+    with pytest.raises(ConfigError, match=f"stats.*{field}"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(
     "server",
     [
         {"transport": "sse", "url": "http://127.0.0.1/mcp"},

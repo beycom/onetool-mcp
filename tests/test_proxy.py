@@ -103,6 +103,9 @@ async def test_a_slow_server_is_left_out_of_the_list(tmp_path: Path) -> None:
         assert set(listed) == {"alpha_add"}
         status = (await client.call_tool("onetool_status", {})).data
         assert "slow: left out of the tool list: no answer in 1s" in status["warnings"]
+        await client.call_tool("onetool_servers", {"action": "disable", "name": "slow"})
+        status = (await client.call_tool("onetool_status", {})).data
+        assert not any(warning.startswith("slow:") for warning in status["warnings"])
 
 
 async def test_changes_to_the_listed_set_ask_for_a_reconnect(tmp_path: Path) -> None:

@@ -1,19 +1,56 @@
 """Usage counts, stumbles and suggestions, through a real client against the fixtures."""
 
+import asyncio
 import json
 import re
 import subprocess
 import sys
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 import yaml
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, local, stdio
+
+from onetool import usage
+from onetool.config import StatsConfig
 
 SECRET = "usage-secret-value-0123"
 
 
-def usage_file(directory: Path) -> Path:
-    return directory / "runtime" / "stats" / "usage.jsonl"
+def usage_text(directory: Path) -> str:
+    """Every day file's lines, oldest day first."""
+    days = sorted((directory / "runtime" / "stats").glob("usage-*.jsonl"))
+    return "".join(day.read_text() for day in days)
+
+
+def day_file(directory: Path, day: date) -> Path:
+    return directory / "runtime" / "stats" / f"usage-{day.isoformat()}.jsonl"
+
+
+def record(day: date, tool: str = "alpha_add") -> str:
+    moment = datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=12)
+    return (
+        json.dumps(
+            {"time": moment.timestamp(), "type": "call", "server": "alpha", "tool": tool}
+            | {"original": "add", "outcome": "success", "path": "python"}
+        )
+        + "\n"
+    )
+
+
+def stub(directory: Path, **stats: object) -> usage.Usage:
+    """Usage on its own, for the disk rules; real-client tests cover the reports."""
+    model = SimpleNamespace(stats=StatsConfig.model_validate(stats))
+    gateway = SimpleNamespace(
+        config=SimpleNamespace(path=directory / "onetool.yaml", model=model, server_sources={}),
+        client=None,
+        listing=SimpleNamespace(snapshot=dict),
+        server_of=lambda name: None,
+        backends={},
+    )
+    return usage.Usage(gateway)  # type: ignore[arg-type]
 
 
 async def test_counts_split_by_path_and_survive_a_restart(tmp_path: Path) -> None:
@@ -26,7 +63,7 @@ async def test_counts_split_by_path_and_survive_a_restart(tmp_path: Path) -> Non
         await execute(client, f'return await alpha.echo(value="{SECRET}")')
         stumble = await execute(client, "return await alpha_add(a=1, b=2)", raise_on_error=False)
         assert stumble.is_error
-    text = usage_file(tmp_path).read_text()
+    text = usage_text(tmp_path)
     assert SECRET not in text and '"a": 1' not in text
     code_only = {"servers": {"alpha": stdio(events)}}
     handshakes = events.read_text().count("handshake")
@@ -73,6 +110,108 @@ async def test_suggestions_name_the_tool_file_and_lines(tmp_path: Path) -> None:
         reload = await client.call_tool("onetool_reload", {})
         assert reload.data["client_reconnect_required"] is True
         assert "alpha_add" in {tool.name for tool in await client.list_tools()}
+
+
+async def test_stats_settings_apply_on_reload(tmp_path: Path) -> None:
+    today = datetime.now(UTC).date()
+    old = day_file(tmp_path, today - timedelta(days=3))
+    old.parent.mkdir(parents=True)
+    old.write_text(record(today - timedelta(days=3)))
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, config, _):
+        await execute(client, "return await alpha.add(a=1, b=1)")
+        section = (await client.call_tool("onetool_status", {})).data["usage"]
+        assert (section["retention_days"], section["calls"], len(section["files"])) == (7, 2, 2)
+        assert section["since"].startswith((today - timedelta(days=3)).isoformat())
+        month = await execute(client, 'return await ot.stats(period="month")', raise_on_error=False)
+        assert month.is_error and "day, week, all" in str(month.content)
+
+        async def reload(**stats: object) -> None:
+            edited = yaml.safe_load(config.read_text())
+            config.write_text(yaml.safe_dump({**edited, "stats": stats}))
+            assert not (await client.call_tool("onetool_reload", {})).is_error
+
+        await reload(retention_days=2)
+        assert not old.exists(), "a lower retention applies on reload"
+        await reload(enabled=False)
+        lines = usage_text(tmp_path)
+        assert (await client.call_tool("onetool_status", {})).data["usage"] == {"enabled": False}
+        off = await execute(client, "return await ot.stats()", raise_on_error=False)
+        assert off.is_error and "stats.enabled" in str(off.content)
+        await execute(client, "return await alpha.add(a=1, b=1)")
+        assert usage_text(tmp_path) == lines, "recording off writes nothing and deletes nothing"
+
+
+def test_records_go_to_each_utc_day_and_old_days_are_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = stub(tmp_path)
+    midnight = datetime(2026, 12, 3, tzinfo=UTC).timestamp()
+    folder = tmp_path / "runtime" / "stats"
+    folder.mkdir(parents=True)
+    for back in (6, 7, 30):
+        day_file(tmp_path, date(2026, 12, 2) - timedelta(days=back)).write_text(
+            record(date(2026, 11, 1))
+        )
+    others = [folder / "notes.txt", folder / "usage.jsonl", folder / "usage-2020-13-40.jsonl"]
+    for other in others:
+        other.write_text("kept")
+
+    def names() -> list[str]:
+        return sorted(path.name[6:16] for path in folder.glob("usage-2026-*.jsonl"))
+
+    monkeypatch.setattr(usage.time, "time", lambda: midnight - 1)
+    counts.call("alpha", "add", "add", "success", None, 0.1)
+    assert names() == ["2026-11-26", "2026-12-02"], "7 days counting 2026-12-02"
+    monkeypatch.setattr(usage.time, "time", lambda: midnight + 1)
+    counts.call("alpha", "add", "add", "success", None, 0.1)
+    assert names() == ["2026-12-02", "2026-12-03"], "the first record of a day deletes"
+    assert all(other.exists() for other in others), "other names are never touched"
+    report = asyncio.run(counts.read())
+    assert report["tools"]["alpha_add"]["calls"] == 2, "both sides of midnight count"
+    assert report["since"] == "2026-12-02T00:00:00+00:00"
+    assert report["files"] == [str(day_file(tmp_path, date(2026, 12, d))) for d in (2, 3)]
+
+
+def test_a_day_report_opens_two_files_and_finished_days_are_parsed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = stub(tmp_path)
+    today = datetime.now(UTC).date()
+    for back in range(1, 5):
+        path = day_file(tmp_path, today - timedelta(days=back))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(record(today - timedelta(days=back)) * 2)
+    opened: list[str] = []
+    real = Path.open
+
+    def spy(self: Path, *args: object, **kwargs: object) -> object:
+        opened.append(self.name)
+        return real(self, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(Path, "open", spy)
+    first = asyncio.run(counts.read())
+    second = asyncio.run(counts.read())
+    assert first["calls"] == second["calls"] == 8
+    finished = [name for name in opened if name != f"usage-{today.isoformat()}.jsonl"]
+    assert len(finished) == 4, "each finished day parsed once across two reads"
+    opened.clear()
+    day = asyncio.run(counts.read("day"))
+    assert len(day["files"]) <= 2 and len(opened) <= 2, opened
+    opened.clear()
+    changed = day_file(tmp_path, today - timedelta(days=2))
+    with real(changed, "a") as stream:
+        stream.write(record(today - timedelta(days=2)))
+    assert asyncio.run(counts.read())["calls"] == 9
+    assert opened.count(changed.name) == 1, "a changed finished day is parsed again"
+    with pytest.raises(ValueError, match="day, week, all"):
+        asyncio.run(counts.read("month"))
+
+
+def test_recording_off_writes_nothing(tmp_path: Path) -> None:
+    counts = stub(tmp_path, enabled=False)
+    counts.call("alpha", "add", "add", "success", None, 0.1)
+    counts.stumble("bare_name", "alpha_add")
+    assert not (tmp_path / "runtime").exists() and counts.warning is None
 
 
 def test_a_gateway_that_cannot_start_says_why(tmp_path: Path) -> None:

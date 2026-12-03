@@ -115,6 +115,7 @@ class Operations:
             finally:
                 self.accepting = True
             gateway.apply_log_level()
+            gateway.stats.prune()  # A lower retention_days applies at once.
             event(
                 gateway.logger,
                 "config_reloaded",
@@ -154,10 +155,12 @@ class Operations:
         if action not in SERVER_ACTIONS:
             raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))
         if action == "list":
-            return {"servers": gateway.status_snapshot()["servers"]}
+            return {"servers": {n: gateway.server_status(n) for n in gateway.backends}}
         if action == "refresh" and name is None:
+            # Concurrently: one slow or dead server must not hold up the others' re-read.
             names = [n for n, backend in gateway.backends.items() if backend.enabled]
-            return {"servers": {n: await self.refresh(n, login=False) for n in names}}
+            found = await asyncio.gather(*(self.refresh(n, login=False) for n in names))
+            return {"servers": dict(zip(names, found, strict=True))}
         if action == "restart" and name is None:
             names = [n for n, backend in gateway.backends.items() if backend.enabled]
             return {"servers": {n: await self.act("restart", n) for n in names}}
@@ -269,7 +272,7 @@ class Operations:
                     backend.allow_login = False
             else:
                 backend.state = "disabled"
-            return {"server": name, **gateway.status_snapshot()["servers"][name], **details}
+            return {"server": name, **gateway.server_status(name), **details}
 
     async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
         """Read one enabled server's tools again; connects it if needed. A named refresh may
@@ -283,14 +286,11 @@ class Operations:
         try:
             after = {tool.name for tool in await backend.catalog()}
         except Exception:
-            return {
-                **self.gateway.status_snapshot()["servers"][name],
-                "error_category": "unavailable",
-            }
+            return {**self.gateway.server_status(name), "error_category": "unavailable"}
         finally:
             backend.allow_login = False
         return {
-            **self.gateway.status_snapshot()["servers"][name],
+            **self.gateway.server_status(name),
             "added": sorted(after - before),
             "removed": sorted(before - after) if before else [],
         }

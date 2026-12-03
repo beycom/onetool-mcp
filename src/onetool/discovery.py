@@ -38,6 +38,9 @@ def compact(value: Any) -> Any:
     return value
 
 
+# What the help overview shows of each server: enough to choose one and see trouble.
+OVERVIEW = ("state", "mode", "description", "allowed", "last_error", "warnings", "failure")
+
 # Optional arguments a compact hit names before it says how many more there are.
 OPTIONAL_SHOWN = 3
 # About how many characters a whole search reply may take; the best hits that fit are kept.
@@ -381,7 +384,11 @@ class Discovery:
     async def help(self, query: str | None = None, detail: str = "default") -> dict[str, Any]:
         gateway = self.gateway
         tools = self.known()
-        servers = gateway.status_snapshot()["servers"]
+        servers = {
+            name: {key: status[key] for key in OVERVIEW if key in status}
+            for name in gateway.backends
+            if (status := gateway.server_status(name))
+        }
         if not query:
             data: dict[str, Any] = {
                 "servers": servers,
@@ -465,7 +472,7 @@ class Discovery:
         return cast(dict[str, Any], self.tool_detail(tool, "full"))
 
     async def servers(self, pattern: str = "") -> dict[str, Any]:
-        servers = self.gateway.status_snapshot()["servers"]
+        servers = {name: self.gateway.server_status(name) for name in self.gateway.backends}
         return {
             name: info for name, info in servers.items() if not pattern or matches(pattern, name)
         }

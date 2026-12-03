@@ -55,8 +55,13 @@ async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Pa
         assert (await execute(client, "return await raw.acme_list_items()")).data["tool"] == (
             "acme_list-items"
         )
-        status = (await client.call_tool("onetool_status", {})).data["servers"]["acme"]
-        assert status["renamed"]["get_page"] == "acme_getPage"
+        status = await client.call_tool("onetool_status", {})
+        assert "renamed" not in status.data["servers"]["acme"], "renames are in the detail"
+        detail = await client.call_tool("onetool_servers", {"action": "status", "name": "acme"})
+        assert detail.data["renamed"]["get_page"] == "acme_getPage"
+        overview = (await client.call_tool("help", {})).structured_content
+        # Compact JSON bytes: 1,225 before the overview left out renames and status detail.
+        assert len(json.dumps(overview, separators=(",", ":"))) <= 800
         python = await execute(client, 'return await ot.tool_info("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"

@@ -160,6 +160,13 @@ class SessionConfig(StrictModel):
     max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 100_000
 
 
+class StatsConfig(StrictModel):
+    """Usage counts: one file per UTC day under runtime/stats, kept retention_days days."""
+
+    enabled: bool = True
+    retention_days: Annotated[int, Field(ge=1, le=366)] = 7
+
+
 class LoggingConfig(StrictModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     # Relative to the config's folder, as V3 laid it out; `none` writes no file.
@@ -201,6 +208,7 @@ class GatewayConfig(StrictModel):
     execution: Execution = Field(default_factory=Execution)
     session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    stats: StatsConfig = Field(default_factory=StatsConfig)
 
     @field_validator("version")
     @classmethod

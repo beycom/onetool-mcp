@@ -16,7 +16,7 @@ from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import jmespath
 import regex
@@ -436,7 +436,8 @@ class ResultFiles:
             previous = number
         return {"matches": matches, "text": "\n".join(output), "truncated": truncated}
 
-    async def worker(self, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    async def worker[T](self, work: Callable[[], T]) -> T:
+        """Run file reads and scans off the event loop, one at a time."""
         await self.worker_lock.acquire()
         try:
             future = asyncio.create_task(asyncio.to_thread(work))
@@ -444,7 +445,7 @@ class ResultFiles:
             self.worker_lock.release()
             raise
 
-        def finished(task: asyncio.Task[dict[str, Any]]) -> None:
+        def finished(task: asyncio.Task[T]) -> None:
             self.worker_lock.release()
             if not task.cancelled():
                 task.exception()  # Consume failures even when the caller has already cancelled.
@@ -529,8 +530,11 @@ class ResultFiles:
             return self._write(value, source)
         if action == "purge":
             count = len(self.entries)
-            for h in list(self.entries):
-                self._delete(h)
+            for path, _ in self.files:
+                path.unlink(missing_ok=True)
+                self._forget(path, "deleted")
+            self.files.clear()
+            self.total = 0
             return {"deleted": count}
         if action == "query":
             return await self.worker(lambda: self.query(handle, expression))
@@ -545,25 +549,15 @@ class ResultFiles:
                     timeout_seconds,
                 )
             )
-        entry, envelope, text = self._snapshot(handle)
-        assert handle is not None
-        if action == "inspect":
-            return self.fit(
-                {
-                    "handle": handle,
-                    "format": entry.format,
-                    "source": entry.source,
-                    "is_error": entry.is_error,
-                    "size": entry.path.stat().st_size,
-                    "lines": text.count("\n") + bool(text and not text.endswith("\n")),
-                }
-            )
         if action == "delete":
-            self._delete(handle)
+            self._delete(cast(str, handle))
             return {"deleted": handle}
         if action == "append":
             if not isinstance(value, str):
                 raise ToolError("append value must be text")
+            entry, _, text = await self.worker(lambda: self._snapshot(handle))
+            self._entry(handle)  # Deleted or evicted during the read: never bring it back.
+            assert handle is not None
             receipt = self._write(
                 text + "\n" + value, source or entry.source, is_error=entry.is_error
             )
@@ -575,6 +569,32 @@ class ResultFiles:
             self.entries[handle] = new_entry
             self.path_handles[new_entry.path] = handle
             return self.fit({**receipt, "handle": handle})
+        if action not in {"inspect", "toc", "slice", "read"}:
+            raise ToolError("Unknown results action; use " + ", ".join(ACTIONS))
+        return await self.worker(lambda: self.view(action, handle, offset, limit, tail, select))
+
+    def view(
+        self,
+        action: str,
+        handle: str | None,
+        offset: int,
+        limit: int,
+        tail: bool,
+        select: str | None,
+    ) -> dict[str, Any]:
+        """inspect, toc, slice and read: they only read the stored file."""
+        entry, envelope, text = self._snapshot(handle)
+        if action == "inspect":
+            return self.fit(
+                {
+                    "handle": handle,
+                    "format": entry.format,
+                    "source": entry.source,
+                    "is_error": entry.is_error,
+                    "size": entry.path.stat().st_size,
+                    "lines": text.count("\n") + bool(text and not text.endswith("\n")),
+                }
+            )
         if action == "toc":
             return self.fit({"handle": handle, "sections": self._toc(entry, envelope, text)})
         start, end = offset + 1, offset + limit
@@ -612,8 +632,6 @@ class ResultFiles:
                     ),
                     text.count("\n") + 1,
                 )
-        elif action != "read":
-            raise ToolError("Unknown results action; use " + ", ".join(ACTIONS))
         lines: list[str] | deque[str] = deque(maxlen=limit) if tail else []
         for number, line in enumerate(io.StringIO(text), 1):
             if tail or start <= number <= end:

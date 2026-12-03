@@ -737,10 +737,10 @@ class OneToolSandbox:
         discovery = gateway.discovery
 
         async def status() -> dict[str, Any]:
-            return gateway.status_snapshot(usage=True)
+            return await gateway.status_report()
 
         async def stats(period: str = "all", tool: str = "") -> dict[str, Any]:
-            return gateway.stats.read(period, discovery.resolve(tool) if tool else "")
+            return await gateway.stats.read(period, discovery.resolve(tool) if tool else "")
 
         lookups: dict[str, Callable[..., Any]] = {
             "search": discovery.search,

@@ -6,7 +6,7 @@ OneTool lists `search`, `help`, `check` and `execute`, plus its `onetool_*` cont
 
 One `search` call returns matching tools, at most eight by default. Every hit carries `call`, the exact line to write in `execute` with the required arguments; `optional`, up to three optional argument names and how many more; `returns`, what Python receives; the first sentence of the description; and the server's `read_only` or `destructive` marks. A description you wrote in the config is shown whole, and argument descriptions you wrote appear under `arguments`. The whole reply stays near 4,000 characters: when more hits match than fit, it keeps the best and says how many more matched and how to narrow. Search matches tool names, descriptions, argument names and the server's description, and treats a plural as its singular. `read_only: true` keeps only read-only tools. Search reads each server's tool list once and keeps it in memory, so later searches contact no server; see [kept tool lists](#kept-tool-lists).
 
-`help()` gives the server overview, with empty fields left out. An exact tool name, as `github_get_me` or `github.get_me`, shows that tool; an exact server name shows its state, instructions and kept tools. Other words return matching servers and tools. Help never calls a tool or connects a server.
+`help()` gives the server overview: each server's state, mode, description and tool count, and any error or warning. An exact tool name, as `github_get_me` or `github.get_me`, shows that tool; an exact server name shows its state, instructions and kept tools. Other words return matching servers and tools. Help never calls a tool or connects a server.
 
 `search` and `help` take the same `detail` words: `names`; `signatures`, one line per tool; `default`; and `full`, which shows the whole description and adds the argument schema, the server name and the server's own name for the tool. Every level above `names` includes the call line.
 
@@ -113,7 +113,7 @@ The `ot` namespace answers the same questions as the client tools, so code can l
 | `await ot.tool_info(name)` | One tool at `full` detail |
 | `await ot.servers(pattern="")` | Servers with their state and tool counts |
 | `await ot.status()` | The gateway status, without a fresh import probe |
-| `await ot.stats(period="all", tool="")` | [Usage counts](config.md#usage-counts) and suggestions |
+| `await ot.stats(period="all", tool="")` | [Usage counts](config.md#usage-counts) and suggestions; `period` is `day`, `week` or `all` |
 
 ```python
 hit = (await ot.search("add two numbers", limit=1))["tools"][0]

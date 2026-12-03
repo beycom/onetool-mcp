@@ -132,6 +132,22 @@ async def test_a_change_without_a_new_version_is_caught_in_the_background(tmp_pa
     }
 
 
+async def test_closing_a_server_stops_its_background_reread(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    data = {"servers": {"alpha": stdio(events)}}
+    await run(tmp_path, data)
+    data["servers"]["alpha"]["env"] = {"ONETOOL_FIXTURE_CATALOG_DELAY": "1"}
+    async with connected(tmp_path, data) as (client, _, _):
+        await client.call_tool("search", {"query": "add"})
+        await execute(client, "return await alpha.add(a=1, b=1)")  # Starts the re-read.
+        await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
+        handshakes = events.read_text().count("handshake")
+        status = (await client.call_tool("onetool_status", {})).data
+        assert status["last_failure"] is None, "an interrupted re-read is not a failure"
+        assert status["servers"]["alpha"]["state"] == "disabled"
+    assert events.read_text().count("handshake") == handshakes, "nothing reconnected"
+
+
 async def test_a_cached_tool_the_server_dropped_says_so(tmp_path: Path) -> None:
     data = {"servers": {"alpha": stdio(env={"ONETOOL_FIXTURE_EXTRA": "1"})}}
     await run(tmp_path, data)
@@ -174,8 +190,8 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
     await asyncio.gather(*(agent(index) for index in range(3)))
     for server in ("alpha", "beta"):
         assert json.loads(cache_file(folder, server).read_text())["tools"]
-    usage = (folder / "runtime" / "stats" / "usage.jsonl").read_text().splitlines()
-    records = [json.loads(line) for line in usage]
+    days = sorted((folder / "runtime" / "stats").glob("usage-*.jsonl"))
+    records = [json.loads(line) for day in days for line in day.read_text().splitlines()]
     assert sum(record.get("type") == "call" for record in records) == 30
     assert all(record["client"] for record in records if record.get("type") == "call")
     assert (logs / "onetool.log.1").exists(), "the run rotated the log once"

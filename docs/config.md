@@ -131,7 +131,7 @@ Each server's tool names go through one pipeline when its list is read: clean, t
 - `naming: as_is` keeps the server's names apart from the hyphens.
 - `rename` maps a pattern to a new name, in file order; the first match wins. `*` in the pattern matches any run of characters and `*` in the new name puts it back. An exact name is also a rule. Rules match the cleaned name, and a new name must be a Python name.
 
-Two tools that end up with one name fail when the server's tools are read, with both original names in the message. The old name of a renamed tool is refused, and the error gives the new one. `onetool_status` shows each server's `renamed` map, new name to the server's own.
+Two tools that end up with one name fail when the server's tools are read, with both original names in the message. The old name of a renamed tool is refused, and the error gives the new one. `onetool_servers(action="status", name=...)` and `help(server)` show the server's `renamed` map, new name to the server's own.
 
 ```yaml
 version: 4
@@ -218,9 +218,19 @@ Several agents, each with its own OneTool process, can share one config folder a
 
 ## Usage counts
 
-Every upstream call that completes, from Python or directly, adds one line to `runtime/stats/usage.jsonl` beside the config file: time, server, tool, the server's own name for it, outcome, failure kind, duration and whether it came from Python or the client. A call refused before dispatch for its form (a bare tool name, an unknown argument, an old name) adds a stumble with its kind instead. Lines hold names and numbers only: never code, arguments, results or secret values. If the folder cannot be written, status shows a warning and calls carry on.
+Every upstream call that completes, from Python or directly, adds one line to that UTC day's file, `runtime/stats/usage-YYYY-MM-DD.jsonl` beside the config file: time, server, tool, the server's own name for it, outcome, failure kind, duration, whether it came from Python or the client, and the client. A call refused before dispatch for its form (a bare tool name, an unknown argument, an old name) adds a stumble with its kind instead. Lines hold names and numbers only: never code, arguments, results or secret values. If the folder cannot be written, status shows a warning and calls carry on.
 
-Read the counts with `ot.stats(period="all", tool="")` inside `execute` (`period` is `all`, `day`, `week` or `month`), or in the `usage` section of `onetool_status`, which shows the ten most used tools. Neither connects a server. Both include suggestions: a code-mode tool called five or more times from Python, which listing would let the client call directly, and a listed tool never called once twenty calls are recorded, which costs context on every request. Each suggestion names the config file and the YAML to add. OneTool never edits its config: you or your agent edit the file and call `onetool_reload`.
+```yaml
+version: 4
+servers: {}
+stats:
+  enabled: true        # false records nothing; existing day files stay
+  retention_days: 7    # 1 to 366
+```
+
+Day files older than `retention_days` UTC days, counting today, are deleted on a process's first record of each day and on `onetool_reload`; other files in the folder are never touched. Both keys apply on reload. A busy day of 100,000 calls is about 20 MB. Files from earlier versions, `usage.jsonl` and `usage.jsonl.1`, are ignored and can be deleted.
+
+Read the counts with `ot.stats(period="all", tool="")` inside `execute`, or in the `usage` section of `onetool_status`, which shows the ten most used tools. `period` is `day` (the last 24 hours), `week` (the last 7 UTC days) or `all` (every retained day); a longer period than the retention returns what is kept. Each report names its `retention_days`, the `files` it read and `since`, the start of the oldest day read. A finished day is counted once per process and again only when its file changes. Neither connects a server. With `stats.enabled: false` the status section is `{"enabled": false}` and `ot.stats` fails, naming the setting. Both include suggestions: a code-mode tool called five or more times from Python, which listing would let the client call directly, and a listed tool never called once twenty calls are retained, which costs context on every request. Each suggestion names the config file and the YAML to add. OneTool never edits its config: you or your agent edit the file and call `onetool_reload`.
 
 ## Security
 
@@ -301,4 +311,4 @@ execution:
 
 Includes resolve from the declaring file, depth first in listed order; the declaring file wins last. Each server entry replaces its whole definition. Other sections merge one immediate property, and lists replace. Empty `servers: {}` adds no overrides. Root version is required and must be 4; an included file may omit version, but any declared version must be 4. No globs, URLs, variable expansion, optional files or packaged fallback.
 
-Limits are 8 levels including root, 32 file reads and 1 MiB combined. Cycles, missing files, unsafe/duplicate YAML and invalid final values fail with file/line/field context, without rejected values. Command/cwd resolve from the winning server definition's file; logging.file resolves from its winning property's file. Arguments stay literal. Check-config lists the files read and each server's source; status reports those sources too. Reload and named restart validate every include before changing runtime state.
+Limits are 8 levels including root, 32 file reads and 1 MiB combined. Cycles, missing files, unsafe/duplicate YAML and invalid final values fail with file/line/field context, without rejected values. Command/cwd resolve from the winning server definition's file; logging.file resolves from its winning property's file. Arguments stay literal. Check-config lists the files read and each server's source; status reports the source of each server defined in an included file. Reload and named restart validate every include before changing runtime state.
