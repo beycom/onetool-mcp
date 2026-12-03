@@ -16,7 +16,8 @@ Use UTF-8 YAML, one mapping document, at most 1 MiB. Unknown keys, duplicate key
 | `servers` | Required mapping, which may be empty |
 | `execution` | Optional execution limits |
 | `logging` | Optional operational logging |
-| `instructions` | Gateway guidance; built-in discovery/execution guidance by default |
+| `instructions` | Gateway guidance; built-in discovery/execution guidance by default. See [prompts](#prompts) |
+| `descriptions` | Replacement descriptions for OneTool's own tools, by tool name. See [prompts](#prompts) |
 | `env` | Shared string values, also passed to every stdio server |
 | `client_hints` | `true` by default; `false` omits the client hints in [servers.md](servers.md#client-hints) |
 | `mode` | `code` by default; `proxy` puts every server without its own `mode` in [proxy mode](#proxy-mode) |
@@ -228,6 +229,23 @@ Each secrets file has its own age X25519 identity. `init` creates it in the supp
 `rotate` re-encrypts one file under a new identity and a new ID, then removes the old keyring entry. Other secrets files are unaffected. At every step the file on disk names an identity that is in the keyring; on failure the prior file is restored. A copy of the file made before a rotation, such as a backup or another worktree's copy, can no longer be decrypted afterwards. No plaintext backup is made. Status and audit show key names, storage form, permissions and identity presence, never values; audit also names plain values too short to redact.
 
 Secrets-file values of eight characters or more, including decrypted values, are masked in diagnostics and in returned and stored results. `set` warns when a value is shorter. Real platform keychain prompts remain an owner check.
+
+## Prompts
+
+OneTool's instructions and the descriptions of its own tools are what the model reads first. Both can be replaced:
+
+- `instructions` replaces the built-in instructions. OneTool still appends one line per enabled server and each server's own `instructions`.
+- `descriptions` replaces the description of any of `execute`, `search`, `help`, `check`, `onetool_status`, `onetool_reload`, `onetool_servers` and `onetool_results`. Another name fails validation.
+
+In both, `{example}` becomes a call line with one of your server names, such as `await github.<tool>(arg=value)`. [examples/prompts.yaml](../examples/prompts.yaml) holds the built-in texts; copy it beside your config, include it and edit what you want to change:
+
+```yaml
+version: 4
+include: [prompts.yaml]
+servers: {}
+```
+
+A test keeps that file equal to the built-in texts. A change to either key reaches the client after `onetool_reload` and a reconnect; reload reports `client_reconnect_required`.
 
 ## Several instances of one server
 

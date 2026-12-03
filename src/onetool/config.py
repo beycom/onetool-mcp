@@ -162,6 +162,19 @@ class LoggingConfig(StrictModel):
     file: str | None = None
 
 
+# OneTool's own tools, whose descriptions `descriptions` may replace.
+OWN_TOOLS = (
+    "execute",
+    "search",
+    "help",
+    "check",
+    "onetool_status",
+    "onetool_reload",
+    "onetool_servers",
+    "onetool_results",
+)
+
+
 class GatewayConfig(StrictModel):
     env: dict[str, str] = Field(default_factory=dict)
     instructions: str = (
@@ -173,6 +186,7 @@ class GatewayConfig(StrictModel):
         "controls them, onetool_status diagnoses, and onetool_results reads stored output. "
         "Never replay unknown outcomes. The ot agent skill describes these workflows."
     )
+    descriptions: dict[str, str] = Field(default_factory=dict)
     client_hints: bool = True
     mode: Mode = "code"
     version: int
@@ -186,6 +200,13 @@ class GatewayConfig(StrictModel):
     def v4_only(cls, value: int) -> int:
         if value != 4:
             raise ValueError("version must be 4")
+        return value
+
+    @field_validator("descriptions")
+    @classmethod
+    def own_tools(cls, value: dict[str, str]) -> dict[str, str]:
+        if any(name not in OWN_TOOLS for name in value):
+            raise ValueError("descriptions: only " + ", ".join(OWN_TOOLS))
         return value
 
     @field_validator("servers")

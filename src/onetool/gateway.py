@@ -163,6 +163,26 @@ def client_hints(config: LoadedConfig, name: str) -> dict[str, Any]:
     return meta
 
 
+class Descriptions(Transform):
+    """The config's `descriptions` replace OneTool's own tool descriptions on every list."""
+
+    def __init__(self, gateway: Gateway):
+        self.gateway = gateway
+
+    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
+        texts = self.gateway.config.model.descriptions
+        return [
+            tool.model_copy(
+                update={
+                    "description": texts[tool.name].replace("{example}", self.gateway.example())
+                }
+            )
+            if tool.name in texts
+            else tool
+            for tool in tools
+        ]
+
+
 class ClientHints(Transform):
     """Client hints and read-only annotations on the tools CodeMode synthesizes."""
 
@@ -878,6 +898,7 @@ class Gateway:
         )
         self.server.provider_error_strategy = "raise"
         self.server.mount(code)
+        self.server.add_transform(Descriptions(self))
         self.listing = Listed(self)
         self.server.add_provider(self.listing)
         admin: list[tuple[Callable[..., Any], str]] = [

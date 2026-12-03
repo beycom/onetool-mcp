@@ -16,6 +16,8 @@ Proxy mode: `mode: proxy` on a server, or at the top level, lists its allowed to
 
 Set-up: with no `--config`, OneTool uses `.onetool/onetool.yaml` and `.onetool/secrets.yaml`; `check-config` reports every unset variable and what each server needs; `onetool secrets unset` removes a value and piped `set` input is read quietly; `auth: {type: basic}` builds Basic auth from two values; an OAuth server with no stored login shows `needs_login` and opens a browser only on an explicit enable; restarting a server keeps the Python session, and restart with no name restarts them all; values from the top-level `env` are never masked.
 
+Prompts: a top-level `descriptions` mapping replaces the descriptions of OneTool's own tools, as V3's prompts file did, and `instructions` keeps the server lines and `{example}`. `examples/prompts.yaml` holds the built-in texts to include and edit.
+
 The `ot` agent skill in `skills/ot` tells agents when to use OneTool and when to use their own tools; its reference is generated from the code.
 The candidate also ships a self-contained executable (PyInstaller one-folder) for macOS arm64, alongside the wheel.
 

@@ -94,6 +94,7 @@ class Operations:
                 )
             try:
                 old_instructions = gateway.instructions()
+                old_descriptions = gateway.config.model.descriptions
                 old_listing = gateway.listing.settings()
                 await self.drain()
                 await gateway.close_backends()
@@ -111,6 +112,7 @@ class Operations:
             return {
                 "revision": gateway.revision,
                 "client_reconnect_required": old_instructions != gateway.instructions()
+                or old_descriptions != gateway.config.model.descriptions
                 or old_listing != gateway.listing.settings(),
                 "message": (
                     "All upstream state was reset. Connections are lazy. "
