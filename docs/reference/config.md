@@ -47,9 +47,9 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `command` | required | Executable name, found on PATH, or a path relative to the config folder |
+| `command` | required | Executable name, found on PATH, or a path relative to the config folder or starting `~/` |
 | `args` | `[]` | Arguments, passed without a shell |
-| `cwd` | none | The child's working folder, relative to the config folder |
+| `cwd` | none | The child's working folder, relative to the config folder or starting `~/` |
 | `env` | `{}` | Extra environment variables for the child |
 | `inherit_env` | `false` | Pass OneTool's whole environment to the child |
 
@@ -92,7 +92,7 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `session.max_memory_bytes` | `100000000` | 1,000,000 to 4,000,000,000 |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `ONETOOL_LOG_LEVEL` overrides it |
-| `logging.file` | none | A log file path relative to the config folder; `none` turns off a file an included config set |
+| `logging.file` | none | A log file path relative to the config folder or starting `~/`; `none` turns off a file an included config set |
 | `logging.format` | `text` | `text` or `json` |
 | `stats.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
 | `stats.retention_days` | `7` | 1 to 366 |
@@ -119,7 +119,7 @@ execution:
   max_tool_calls: 10
 ```
 
-Includes resolve from the declaring file, depth first in the listed order, and the declaring file wins. A server entry replaces the whole entry; other sections merge one level deep, and lists replace. An included file may leave out `version`. There are no globs, URLs or optional files. The limits are 8 levels, 32 files and 1 MiB in total. A server's `command` and `cwd` resolve from the file that defined it. `check-config` lists the files it read and each server's source.
+Includes resolve from the declaring file, depth first in the listed order, and the declaring file wins. A server entry replaces the whole entry; other sections merge one level deep, and lists replace. An included file may leave out `version`. A leading `~/` in `include`, `command`, `cwd` or `logging.file` expands to your home folder; `~user` is refused, and arguments are never expanded. There are no globs, URLs or optional files. The limits are 8 levels, 32 files and 1 MiB in total. A server's `command` and `cwd` resolve from the file that defined it. `check-config` lists the files it read and each server's source.
 
 ## Prompts
 

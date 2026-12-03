@@ -324,9 +324,21 @@ def _validate_url(value: str) -> None:
         ) from None
 
 
-def _path(value: str, directory: Path) -> str:
-    path = Path(value)
-    return os.path.abspath(directory / path)
+def expand_home(value: str) -> str:
+    """Expand a leading `~` or `~/` to the home folder. `~user` depends on other accounts."""
+    if not value.startswith("~"):
+        return value
+    if value != "~" and value[1] not in "/" + os.sep:
+        raise ConfigError("~user paths are not supported; write ~/ or a full path")
+    return os.path.expanduser(value)
+
+
+def _path(value: str, directory: Path, location: str) -> str:
+    try:
+        expanded = expand_home(value)
+    except ConfigError as exc:
+        raise ConfigError(f"{location}: {exc}") from None
+    return os.path.abspath(directory / expanded)
 
 
 if TYPE_CHECKING:
@@ -506,15 +518,14 @@ def load_config(
     for name, server in model.servers.items():
         directory = composed.origin(("servers", name)).parent
         if isinstance(server, StdioServer):
-            command = server.command
+            command, cwd = server.command, server.cwd
             if "/" in command or "\\" in command:
-                command = _path(command, directory)
-            server = server.model_copy(
-                update={
-                    "command": command,
-                    "cwd": _path(server.cwd, directory) if server.cwd is not None else None,
-                }
-            )
+                where = composed.location(("servers", name, "command"))
+                command = _path(command, directory, f"{where} servers.{name}.command")
+            if cwd is not None:
+                where = composed.location(("servers", name, "cwd"))
+                cwd = _path(cwd, directory, f"{where} servers.{name}.cwd")
+            server = server.model_copy(update={"command": command, "cwd": cwd})
         templates[name] = server
         try:
             resolved[name] = resolve_values(server, variables, runtime=False)
@@ -531,7 +542,8 @@ def load_config(
         assert logging.file is not None
         declared = "file" in logging.model_fields_set
         folder = composed.origin(("logging", "file")).parent if declared else path.parent
-        logging = logging.model_copy(update={"file": _path(logging.file, folder)})
+        where = f"{composed.location(('logging', 'file'))} logging.file"
+        logging = logging.model_copy(update={"file": _path(logging.file, folder, where)})
     model = model.model_copy(update={"servers": resolved, "logging": logging})
     return LoadedConfig(
         path,

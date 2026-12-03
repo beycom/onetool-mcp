@@ -8,7 +8,7 @@ import pytest
 import yaml
 from test_gateway import connected, execute, stdio
 
-from onetool.config import ConfigError, HttpServer, load_config
+from onetool.config import ConfigError, HttpServer, StdioServer, load_config
 
 
 def write(path: Path, data: dict) -> Path:
@@ -168,3 +168,55 @@ def test_loader_resource_errors_remain_safe_config_errors(tmp_path: Path, kind: 
     with pytest.raises(ConfigError) as error:
         load_config(path)
     assert str(path) in str(error.value)
+
+
+def test_home_expands_in_path_fields_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    write(home / "shared/servers.yaml", {"servers": {"alpha": stdio()}})
+    beta = {
+        "transport": "stdio",
+        "command": "~/bin/server",
+        "cwd": "~/work",
+        "args": ["~/x", "~"],
+    }
+    root = write(
+        tmp_path / "config/onetool.yaml",
+        {
+            "version": 4,
+            "include": ["~/shared/servers.yaml"],
+            "servers": {"beta": beta},
+            "logging": {"file": "~/logs/gateway.log"},
+        },
+    )
+    config = load_config(root)
+    server = config.model.servers["beta"]
+    assert isinstance(server, StdioServer)
+    assert (server.command, server.cwd) == (str(home / "bin/server"), str(home / "work"))
+    assert server.args == ["~/x", "~"]
+    assert config.server_sources["alpha"] == home / "shared/servers.yaml"
+    assert config.model.logging.file == str(home / "logs/gateway.log")
+
+
+@pytest.mark.parametrize(
+    ("update", "field"),
+    [
+        ({"include": ["~root/x.yaml"]}, "include"),
+        ({"servers": {"a": {"transport": "stdio", "command": "~root/x"}}}, "servers.a.command"),
+        (
+            {"servers": {"a": {"transport": "stdio", "command": "x", "cwd": "~root"}}},
+            "servers.a.cwd",
+        ),
+        ({"logging": {"file": "~root/x.log"}}, "logging.file"),
+    ],
+)
+def test_home_of_another_user_is_refused(tmp_path: Path, update: dict, field: str) -> None:
+    config = write(tmp_path / "onetool.yaml", {"version": 4, "servers": {}, **update})
+    result = subprocess.run(
+        [sys.executable, "-m", "onetool", "check-config", "--config", str(config)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert f"{field}: ~user paths are not supported" in result.stderr

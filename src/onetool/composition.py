@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from onetool.config import ConfigError, read_document
+from onetool.config import ConfigError, expand_home, read_document
 
 
 @dataclass(frozen=True)
@@ -89,8 +89,12 @@ def compose(path: Path) -> Composition:
                         del origins[old]
                 origins[(key,)] = incoming.get((key,), current)
 
-        for include in includes:
-            included = Path(include)
+        for index, include in enumerate(includes):
+            try:
+                included = Path(expand_home(include))
+            except ConfigError as exc:
+                line = lines[current].get(("include", str(index)), 1)
+                raise ConfigError(f"{current}:{line} include: {exc}") from None
             target = Path(current.parent / included).absolute()
             document, incoming = visit(target, (*stack, canonical))
             overlay(document, incoming)

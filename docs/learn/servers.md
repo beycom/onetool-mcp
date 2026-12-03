@@ -16,7 +16,7 @@ servers:
     description: Current time and time-zone conversion
 ```
 
-OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced.
+OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, so write `${HOME}/x` in an argument.
 
 The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables) plus the entry's `env`. Anything else from OneTool's own environment needs an `env` entry or `inherit_env: true`.
 
