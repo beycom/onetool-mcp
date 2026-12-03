@@ -16,7 +16,7 @@ from typing import Any
 from fastmcp import Client
 
 from onetool.config import Execution, SessionConfig, load_config
-from onetool.diagnostics import NEXT_ACTIONS, Redactor
+from onetool.diagnostics import NEXT_ACTIONS, Identity, Redactor
 from onetool.gateway import Gateway
 from onetool.operations import SERVER_ACTIONS
 from onetool.results import ACTIONS
@@ -47,7 +47,9 @@ async def tools() -> list[Any]:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "onetool.yaml"
         path.write_text("version: 4\nservers: {}\n")
-        gateway = Gateway(load_config(path), logging.getLogger("skill-reference"), Redactor(()))
+        gateway = Gateway(
+            load_config(path), logging.getLogger("skill-reference"), Redactor(()), Identity()
+        )
         async with Client(gateway.server) as client:
             return list(await client.list_tools())
 

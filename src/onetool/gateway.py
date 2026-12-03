@@ -328,21 +328,25 @@ class GatewayCalls(Middleware):
 
 
 class Gateway:
-    def __init__(self, config: LoadedConfig, logger: logging.Logger, redact: Redactor):
+    def __init__(
+        self, config: LoadedConfig, logger: logging.Logger, redact: Redactor, identity: Identity
+    ):
         self.config = config
         self.logger = logger
         self.redact = redact
+        self.identity = identity  # The client, for log lines and usage records
         self.protector = Redactor(())  # Secrets-file values, kept out of every result.
         self.start_time = datetime.now(UTC).isoformat()
         self.revision = 1
         self.deadline: ContextVar[float | None] = ContextVar("execution_deadline", default=None)
+        # How an upstream call was made: "python" inside execute, else "direct".
+        self.call_path: ContextVar[str] = ContextVar("call_path", default="direct")
         self.request_id: ContextVar[str] = ContextVar("request_id", default="-")
         self.failure_context: ContextVar[dict[str, str] | None] = ContextVar(
             "failure_context", default=None
         )
         self.last_failure: dict[str, str] | None = None
         self.reconnect = False  # A re-read changed what the client lists
-        self.client: tuple[str, str, str] | None = None
         self.catalog_allowed: ContextVar[bool] = ContextVar("catalog_allowed", default=False)
         # A prompt or resource request: FastMCP lists tools for it too, to build Prefab
         # renderer resources. Those lists read no server, so the request starts none.
@@ -500,12 +504,8 @@ class Gateway:
         if params is None:
             return
         client = (params.client_info.name, params.client_info.version, params.protocol_version)
-        if client != self.client:
-            self.client = client
-            for handler in self.logger.handlers:
-                for item in handler.filters:
-                    if isinstance(item, Identity):
-                        item.client = client[0]
+        if client != self.identity.client:
+            self.identity.client = client
             event(
                 self.logger,
                 "client_connected",
@@ -703,8 +703,8 @@ class Gateway:
 @contextmanager
 def built(config: LoadedConfig) -> Iterator[Gateway]:
     """The gateway as `onetool serve` builds it, with its log sinks, ready for a transport."""
-    with logging_context(config) as (logger, redact):
-        yield Gateway(config, logger, redact)
+    with logging_context(config) as (logger, redact, identity):
+        yield Gateway(config, logger, redact, identity)
 
 
 def serve(config: LoadedConfig) -> None:

@@ -125,16 +125,17 @@ class EventFormatter(logging.Formatter):
 
 class Identity(logging.Filter):
     """Every record names its process and, once known, its client, so several gateway
-    processes sharing one log can be told apart."""
+    processes sharing one log can be told apart. The one owner of the client identity:
+    its name, version and protocol."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.client: str | None = None
+        self.client: tuple[str, str, str] | None = None
 
     def filter(self, record: logging.LogRecord) -> bool:
         record.pid = os.getpid()
         if self.client is not None and not hasattr(record, "client"):
-            record.client = self.client
+            record.client = self.client[0]
         return True
 
 
@@ -197,7 +198,9 @@ def log_level(config: LoadedConfig) -> str:
 
 
 @contextmanager
-def logging_context(config: LoadedConfig) -> Iterator[tuple[logging.Logger, Redactor]]:
+def logging_context(
+    config: LoadedConfig,
+) -> Iterator[tuple[logging.Logger, Redactor, Identity]]:
     """Own sinks once; suppress upstream payload/wire/debug traces and raw stderr."""
     redact = Redactor(config.secret_values)
     logger = logging.getLogger("onetool")
@@ -225,7 +228,7 @@ def logging_context(config: LoadedConfig) -> Iterator[tuple[logging.Logger, Reda
             handler.addFilter(identity)
         logger.handlers = handlers
         logger.setLevel(log_level(config))
-        yield logger, redact
+        yield logger, redact, identity
     finally:
         for handler in handlers:
             handler.close()

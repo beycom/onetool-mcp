@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,7 +51,8 @@ def stub(directory: Path, **stats: object) -> usage.Usage:
             model=model,
             server_sources={},
         ),
-        client=None,
+        identity=SimpleNamespace(client=None),
+        call_path=ContextVar("call_path", default="direct"),
         listing=SimpleNamespace(snapshot=dict),
         server_of=lambda name: None,
         backends={},

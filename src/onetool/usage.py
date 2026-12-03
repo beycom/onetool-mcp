@@ -13,7 +13,6 @@ import json
 import os
 import re
 import time
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -32,9 +31,6 @@ PROXY_AFTER_CALLS = 5
 # Suggest unlisting a never-called listed tool once the retained files hold this many calls.
 UNLIST_AFTER_RECORDS = 20
 DAY_FILE = re.compile(r"usage-(\d{4}-\d{2}-\d{2})\.jsonl")
-
-# Where an upstream call came from; the sandbox sets "python".
-call_path: ContextVar[str] = ContextVar("call_path", default="direct")
 
 
 def stamp(seconds: float) -> str:
@@ -153,7 +149,7 @@ class Usage:
         if not self.settings.enabled:
             self.warning = None
             return
-        client = self.gateway.client
+        client = self.gateway.identity.client
         now = time.time()
         record = {"time": now, **record, "client": client[0] if client else None}
         day = utc_day(now)
@@ -200,7 +196,7 @@ class Usage:
                 "outcome": outcome,
                 "kind": kind,
                 "duration": round(duration, 3),
-                "path": call_path.get(),
+                "path": self.gateway.call_path.get(),
             }
         )
 

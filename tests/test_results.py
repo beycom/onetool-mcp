@@ -69,7 +69,7 @@ async def test_cancelled_query_keeps_worker_slot_until_real_completion(
     from test_gateway import execute, stdio
 
     from onetool.config import load_config
-    from onetool.diagnostics import Redactor
+    from onetool.diagnostics import Identity, Redactor
     from onetool.gateway import Gateway
 
     path = tmp_path / "config.yaml"
@@ -82,7 +82,9 @@ async def test_cancelled_query_keeps_worker_slot_until_real_completion(
             }
         )
     )
-    gateway = Gateway(load_config(path), logging.getLogger("test.results"), Redactor(()))
+    gateway = Gateway(
+        load_config(path), logging.getLogger("test.results"), Redactor(()), Identity()
+    )
     saved = await gateway.results.action("write", value={"value": 2})
     original = gateway.results.query
     started = threading.Event()

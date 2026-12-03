@@ -42,7 +42,6 @@ from onetool.diagnostics import event
 from onetool.names import dot_callable, split
 from onetool.preflight import call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
-from onetool.usage import call_path
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -504,11 +503,11 @@ class OneToolSandbox:
                         "execution.max_tool_calls in the config."
                     )
                 count += 1
-                path = call_path.set("python")
+                path = gateway.call_path.set("python")
                 try:
                     return await original(name, arguments)
                 finally:
-                    call_path.reset(path)
+                    gateway.call_path.reset(path)
             except Exception as exc:
                 if not gateway.failure_context.get():
                     unavailable = any(
