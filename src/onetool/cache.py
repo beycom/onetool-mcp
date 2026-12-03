@@ -1,9 +1,10 @@
 """A small cache of each server's tool list, so a start needs no server (fast_start).
 
-It holds the least that listing and search need, as the server sent it: never anything from
-the config, results, secrets or logins. The config's naming, allow, proxy and listing rules
-run on it at every start. Several gateway processes may share one config folder: each write
-is atomic, and an unreadable or unknown-format file is ignored.
+It also keeps the server's prompts, resources and resource templates, so listing them never
+starts a server. It holds the least that listing and search need, as the server sent it:
+never anything from the config, results, secrets or logins. The config's naming, allow,
+proxy and listing rules run on it at every start. Several gateway processes may share one
+config folder: each write is atomic, and an unreadable or unknown-format file is ignored.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from mcp.types import ToolAnnotations
 if TYPE_CHECKING:
     from onetool.config import HttpServer, StdioServer
 
-FORMAT = 1
+FORMAT = 2
+# Listings kept beside the tools: the server's own MCP entries, None until first read.
+LISTINGS = ("prompts", "resources", "resource_templates")
 
 
 def fingerprint(server: StdioServer | HttpServer) -> str:
@@ -81,17 +84,35 @@ class ToolCache:
         return data
 
     def save(
-        self, print_: str, name: str | None, version: str | None, tools: list[dict[str, Any]]
+        self,
+        print_: str,
+        name: str | None,
+        version: str | None,
+        tools: list[dict[str, Any]],
+        listings: dict[str, list[dict[str, Any]] | None],
+        capabilities: dict[str, bool],
     ) -> None:
         """Replace the file atomically, owner-only. A failed write leaves the old file."""
-        data = {
-            "format": FORMAT,
-            "fingerprint": print_,
-            "server_name": name,
-            "server_version": version,
-            "saved": time.time(),
-            "tools": tools,
-        }
+        self.write(
+            {
+                "format": FORMAT,
+                "fingerprint": print_,
+                "server_name": name,
+                "server_version": version,
+                "saved": time.time(),
+                "capabilities": capabilities,
+                "tools": tools,
+                **{kind: listings.get(kind) for kind in LISTINGS},
+            }
+        )
+
+    def update(self, print_: str, kind: str, entries: list[dict[str, Any]]) -> None:
+        """Replace one listing in a file already written for this definition."""
+        data = self.load(print_)
+        if data is not None:
+            self.write({**data, kind: entries})
+
+    def write(self, data: dict[str, Any]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, temporary = tempfile.mkstemp(prefix=".tools-", dir=self.path.parent)

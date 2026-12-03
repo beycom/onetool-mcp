@@ -167,6 +167,8 @@ class ToolNames(Transform):
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         """A list read from the server: cache it as sent, then apply the config's rules."""
+        if self.backend.gateway.prompt_or_resource.get():
+            return []  # FastMCP's Prefab lookup for a prompt or resource request; no list.
         self.backend.remember(tools)
         return self.apply(tools)
 

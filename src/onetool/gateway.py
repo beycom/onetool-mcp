@@ -36,7 +36,13 @@ from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers import FastMCPProvider, Provider
-from fastmcp.server.providers.proxy import ProxyProvider, StatefulProxyClient
+from fastmcp.server.providers.proxy import (
+    ProxyPrompt,
+    ProxyProvider,
+    ProxyResource,
+    ProxyTemplate,
+    StatefulProxyClient,
+)
 from fastmcp.server.transforms import Namespace, Transform
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.tool_transform import forward
@@ -47,7 +53,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
 from onetool import __version__
-from onetool.cache import ToolCache, fingerprint
+from onetool.cache import LISTINGS, ToolCache, fingerprint
 from onetool.cache import entry as cache_entry
 from onetool.cache import tool as cached_tool
 from onetool.config import BasicAuth, HttpServer, LoadedConfig, StdioServer
@@ -256,6 +262,73 @@ class BackendServer(FastMCP[Any]):
         await super().notify_tools_changed()
 
 
+class CachedProxyProvider(ProxyProvider):
+    """A server's prompts, resources and templates from the fast-start cache until it is
+    connected, so a listing never starts a server. Fetching or reading one connects it."""
+
+    def __init__(self, backend: Backend):
+        # The provider's cache follows OneTool's own list: every list re-reads the server,
+        # and calls resolve against the last list, so a call does not re-list.
+        super().__init__(backend.get_client, cache_ttl=math.inf)
+        self.backend = backend
+
+    async def _list_tools(self) -> Sequence[Tool]:
+        # Stand-in for an upstream FastMCP gap: resources/list also lists every tool, to
+        # build Prefab renderer resources, which would start the server. Upstream issue
+        # draft: planning [gateway]-prompt-listing-starts-servers evidence.
+        if self.backend.gateway.prompt_or_resource.get():
+            return []
+        return await super()._list_tools()
+
+    async def _list_prompts(self) -> Sequence[Prompt]:
+        return await self.listing(
+            "prompts",
+            super()._list_prompts,
+            lambda item: ProxyPrompt.from_mcp_prompt(
+                self.client_factory, mt.Prompt.model_validate(item), identity=self.identity
+            ),
+            lambda prompt: prompt.to_mcp_prompt(),
+        )
+
+    async def _list_resources(self) -> Sequence[Resource]:
+        return await self.listing(
+            "resources",
+            super()._list_resources,
+            lambda item: ProxyResource.from_mcp_resource(
+                self.client_factory, mt.Resource.model_validate(item), identity=self.identity
+            ),
+            lambda resource: resource.to_mcp_resource(),
+        )
+
+    async def _list_resource_templates(self) -> Sequence[ResourceTemplate]:
+        return await self.listing(
+            "resource_templates",
+            super()._list_resource_templates,
+            lambda item: ProxyTemplate.from_mcp_template(
+                self.client_factory,
+                mt.ResourceTemplate.model_validate(item),
+                identity=self.identity,
+            ),
+            lambda template: template.to_mcp_template(),
+        )
+
+    async def listing[T](
+        self,
+        kind: str,
+        live: Callable[[], Awaitable[Sequence[T]]],
+        build: Callable[[dict[str, Any]], T],
+        wire: Callable[[T], Any],
+    ) -> Sequence[T]:
+        backend = self.backend
+        if backend.connected or not backend.fast_start:
+            items = await live()
+            backend.listed(
+                kind, [wire(item).model_dump(mode="json", by_alias=True) for item in items]
+            )
+            return items
+        return [build(item) for item in backend.cached_listing(kind) or ()]
+
+
 class Backend:
     def __init__(
         self,
@@ -302,11 +375,11 @@ class Backend:
             self.state = "error"
             self.last_error = self.loaded_config.server_errors[name]
         self.client: StatefulProxyClient[Any] | None = None
-        # The provider's cache follows OneTool's own list: every list re-reads the server,
-        # and calls resolve against the last list, so a call does not re-list.
+        # Prompts, resources and templates last read from the server, by cache key.
+        self.listings: dict[str, list[dict[str, Any]]] = {}
         proxy = BackendServer(
             name,
-            providers=[ProxyProvider(self.get_client, cache_ttl=math.inf)],
+            providers=[CachedProxyProvider(self)],
             middleware=[BackendCalls(self)],
         )
         proxy.backend = self
@@ -318,6 +391,10 @@ class Backend:
         if config.exclude_tags is not None:
             proxy.disable(tags=set(config.exclude_tags))
         self.provider = FastMCPProvider(proxy).wrap_transform(Namespace(name))
+
+    @property
+    def connected(self) -> bool:
+        return self.client is not None and self.client.is_connected()
 
     @property
     def enabled(self) -> bool:
@@ -370,6 +447,8 @@ class Backend:
         return self.client
 
     def observe_metadata(self, client: Any) -> None:
+        # An open connection is ready, whatever opened it.
+        self.state, self.last_error = "ready", None
         raw = self.gateway.redact(client.instructions or "").encode("utf-8", errors="replace")
         self.instructions_truncated = len(raw) > 8192
         self.native_instructions = (
@@ -452,7 +531,39 @@ class Backend:
             info.name if info else None,
             info.version if info else None,
             [cache_entry(tool, return_shape(tool)) for tool in tools],
+            {kind: self.listings.get(kind) for kind in LISTINGS},
+            self.capabilities,
         )
+
+    def listed(self, kind: str, entries: list[dict[str, Any]]) -> None:
+        """Keep a listing read from the server, and cache it beside the tools."""
+        self.listings[kind] = entries
+        if self.fast_start:
+            self.cache.update(self.fingerprint(), kind, entries)
+
+    def cached_listing(self, kind: str) -> list[dict[str, Any]] | None:
+        """A listing for a server that is not connected: kept, else cached, else None."""
+        if kind in self.listings:
+            return self.listings[kind]
+        data = self.cache.load(self.fingerprint())
+        return data.get(kind) if data else None
+
+    async def read_listings(self) -> None:
+        """Read the prompts, resources and templates the server offers, to cache them."""
+        kinds = [
+            call
+            for capability, call in (
+                ("prompts", self.provider.list_prompts),
+                ("resources", self.provider.list_resources),
+                ("resources", self.provider.list_resource_templates),
+            )
+            if self.capabilities.get(capability)
+        ]
+        token = self.gateway.prompt_or_resource.set(True)
+        try:
+            await asyncio.gather(*(call() for call in kinds), return_exceptions=True)
+        finally:
+            self.gateway.prompt_or_resource.reset(token)
 
     async def verify(self) -> None:
         """After the first connect on a cached list: re-read now if the server's version
@@ -552,6 +663,8 @@ class Backend:
                     self.tools = list(await self.provider.list_tools())
                     self.source = {"tools_from": "server"}
                     fields["count"] = len(self.tools)
+                if self.fast_start:
+                    await self.read_listings()
                 self.observed_once = True
                 self.observed_at = time.monotonic()
             return self.tools
@@ -594,6 +707,7 @@ class Backend:
         self.former.clear()
         self.native_instructions = None
         self.capabilities.clear()
+        self.listings.clear()
         self.warnings.clear()
 
     def failure(self, exc: Exception) -> None:
@@ -653,6 +767,29 @@ class BackendCalls(Middleware):
                 outcome="unavailable",
             )
             raise ToolError(f"{backend.name}: catalog unavailable ({type(exc).__name__})") from None
+
+    async def bounded(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
+        """A prompt or resource request within the server's timeout. One that fails and
+        leaves no open connection marks the server failed, as a failed catalog read does."""
+        backend = self.backend
+        try:
+            async with asyncio.timeout(self.timeout()):
+                return await call_next(context)
+        except Exception as exc:
+            if isinstance(exc, TimeoutError) or not backend.connected:
+                backend.failure(exc)
+                event(
+                    backend.gateway.logger,
+                    "catalog_unavailable",
+                    level=logging.WARNING,
+                    server=backend.name,
+                    error_category=type(exc).__name__,
+                    outcome="unavailable",
+                )
+            raise
+
+    on_list_prompts = on_get_prompt = bounded
+    on_list_resources = on_list_resource_templates = on_read_resource = bounded
 
     async def on_call_tool(
         self,
@@ -810,7 +947,7 @@ class Catalog(Provider):
         return None
 
     async def _list_tools(self) -> Sequence[Tool]:
-        if not self.live_request():
+        if not self.live_request() or self.gateway.prompt_or_resource.get():
             return []
         scope = self.gateway.catalog_scope.get()
         backends = [
@@ -895,6 +1032,9 @@ class GatewayCalls(Middleware):
         if context.method == "logging/setLevel":
             gateway.set_log_level(getattr(context.message, "level", None))
         token = gateway.catalog_allowed.set(allowed)
+        listing_token = gateway.prompt_or_resource.set(
+            str(context.method).startswith(("prompts/", "resources/"))
+        )
         start = time.monotonic()
         outcome = "error"
         try:
@@ -903,6 +1043,7 @@ class GatewayCalls(Middleware):
             return result
         finally:
             gateway.catalog_allowed.reset(token)
+            gateway.prompt_or_resource.reset(listing_token)
             event(
                 gateway.logger,
                 "request",
@@ -1068,6 +1209,9 @@ class Gateway:
         self.reconnect = False  # A re-read changed what the client lists
         self.client: tuple[str, str, str] | None = None
         self.catalog_allowed: ContextVar[bool] = ContextVar("catalog_allowed", default=False)
+        # A prompt or resource request: FastMCP lists tools for it too, to build Prefab
+        # renderer resources. Those lists read no server, so the request starts none.
+        self.prompt_or_resource: ContextVar[bool] = ContextVar("prompt_or_resource", default=False)
         # The servers one execution's code names; None lists every enabled server.
         self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
         self.results = ResultFiles(

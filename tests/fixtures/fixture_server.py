@@ -239,9 +239,20 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
     def resource() -> str:
         return "fixture resource"
 
+    @server.resource("fixture://item/{key}")
+    def item(key: str) -> str:
+        return f"item {key}"
+
     @server.prompt
     def greeting(name: str) -> str:
         return f"Hello {name}"
+
+    if os.environ.get("ONETOOL_FIXTURE_SLOW_PROMPT"):
+
+        @server.prompt
+        async def slow() -> str:
+            await asyncio.sleep(30)
+            return "late"
 
     return server
 

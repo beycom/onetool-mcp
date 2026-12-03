@@ -4,9 +4,11 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from mcp.shared.exceptions import MCPError
 from test_gateway import connected, eventually, execute, stdio
 
 SECRET = "cache-secret-value-0123"
@@ -51,7 +53,11 @@ async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path:
         "server_name",
         "server_version",
         "saved",
+        "capabilities",
         "tools",
+        "prompts",
+        "resources",
+        "resource_templates",
     }
     assert set(stored["tools"][0]) == {
         "name",
@@ -74,6 +80,72 @@ async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path:
         assert started(events) == before, "no upstream process started"
         assert (await client.call_tool("alpha_add", {"a": 1, "b": 2})).data == {"value": 3}
     assert started(events) == before + 1
+
+
+async def listings(client: Any) -> list[Any]:
+    return [
+        [item.model_dump(mode="json") for item in await client.list_prompts()],
+        [item.model_dump(mode="json") for item in await client.list_resources()],
+        [item.model_dump(mode="json") for item in await client.list_resource_templates()],
+    ]
+
+
+async def state(client: Any) -> str:
+    status = await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+    return status.data["state"]
+
+
+async def test_listings_come_from_the_cache_and_start_no_server(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    data = {"servers": {"alpha": stdio(events)}, "logging": LOG}
+    async with connected(tmp_path, data) as (client, _, _):
+        assert await listings(client) == [[], [], []], "a lazy server with no cache file"
+        assert started(events) == 0
+        await client.call_tool("search", {"query": "add"})
+        live = await listings(client)
+    assert [len(kind) for kind in live] == [1, 1, 1]
+    stored = json.loads(cache_file(tmp_path).read_text())
+    assert stored["format"] == 2
+    assert stored["capabilities"] == {"resources": True, "prompts": True}
+    before = started(events)
+    async with connected(tmp_path, data) as (client, _, _):
+        assert await listings(client) == live
+        assert started(events) == before, "listing started no server"
+        assert await state(client) == "lazy"
+        prompt = await client.get_prompt("alpha_greeting", {"name": "Ada"})
+        assert prompt.messages[0].content.text == "Hello Ada"
+        assert started(events) == before + 1
+        assert await state(client) == "ready"
+    async with connected(tmp_path, data) as (client, _, _):
+        read = await client.read_resource("fixture://alpha/item/x")
+        assert read[0].text == "item x"
+        assert await state(client) == "ready"
+    async with connected(tmp_path, data) as (client, _, _):
+        read = await client.read_resource("fixture://alpha/value")
+        assert read[0].text == "fixture resource"
+    assert started(events) == before + 3
+
+
+async def test_a_format_1_cache_is_read_again(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    data = {"servers": {"alpha": stdio(events)}}
+    await run(tmp_path, data)
+    stored = json.loads(cache_file(tmp_path).read_text())
+    cache_file(tmp_path).write_text(json.dumps({**stored, "format": 1}))
+    count = started(events)
+    await run(tmp_path, data)
+    assert started(events) == count + 1
+    assert json.loads(cache_file(tmp_path).read_text())["format"] == 2
+
+
+async def test_a_prompt_request_is_bounded_by_the_server_timeout(tmp_path: Path) -> None:
+    alpha = stdio(env={"ONETOOL_FIXTURE_SLOW_PROMPT": "1"}, timeout_seconds=1)
+    data = {"servers": {"alpha": alpha}, "logging": LOG, "fast_start": False}
+    async with connected(tmp_path, data) as (client, _, _):
+        with pytest.raises(MCPError):
+            await asyncio.wait_for(client.get_prompt("alpha_slow"), 10)
+        assert await state(client) == "error"
+    assert "catalog_unavailable" in log(tmp_path)
 
 
 async def test_a_changed_definition_discards_the_cache(tmp_path: Path) -> None:
