@@ -9,13 +9,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
-from onetool.backend import Backend
-from onetool.config import ConfigError, load_config
+from onetool.backend import Backend, drain
+from onetool.config import ConfigError, LoadedConfig, load_config
 from onetool.diagnostics import event
 
 if TYPE_CHECKING:
@@ -57,27 +56,27 @@ class Operations:
     async def drain(self) -> None:
         self.accepting = False
         tasks = self.active - {asyncio.current_task()}
-        if tasks:
-            _, pending = await asyncio.wait(
-                tasks, timeout=self.gateway.config.model.execution.drain_seconds
+        seconds = self.gateway.config.model.execution.drain_seconds
+        try:
+            await drain(
+                tasks, seconds, self.draining, "Dispatched call outcome unknown; do not replay"
             )
-            for task in pending:
-                if task.cancel("Dispatched call outcome unknown; do not replay"):
-                    self.draining.add(task)
-            try:
-                await asyncio.gather(*pending, return_exceptions=True)
-            finally:
-                self.draining.difference_update(pending)
+        finally:
+            self.draining.difference_update(tasks)
+
+    async def load_candidate(self) -> LoadedConfig:
+        """The config on disk, with per-server errors deferred; a whole-file error is the
+        caller's ToolError."""
+        config = self.gateway.config
+        try:
+            return load_config(config.path, secrets_path=config.secrets_path, defer_errors=True)
+        except ConfigError as exc:
+            raise ToolError(str(exc)) from None
 
     async def reload(self) -> dict[str, object]:
         async with self.lock:
             gateway = self.gateway
-            try:
-                candidate = load_config(
-                    gateway.config.path, secrets_path=gateway.config.secrets_path, defer_errors=True
-                )
-            except ConfigError as exc:
-                raise ToolError(str(exc)) from None
+            candidate = await self.load_candidate()
             restart = restart_only(gateway.config.model, candidate.model)
             if restart:
                 raise ToolError(
@@ -146,99 +145,95 @@ class Operations:
         gateway = self.gateway
         if action not in SERVER_ACTIONS:
             raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))
-        if action == "list":
-            return {"servers": {n: gateway.reports.server_status(n) for n in gateway.backends}}
-        if action == "refresh" and name is None:
-            # Concurrently: one slow or dead server must not hold up the others' re-read.
-            names = [n for n, backend in gateway.backends.items() if backend.enabled]
-            found = await asyncio.gather(*(self.refresh(n, login=False) for n in names))
-            return {"servers": dict(zip(names, found, strict=True))}
-        if action == "restart" and name is None:
-            names = [n for n, backend in gateway.backends.items() if backend.enabled]
-            return {"servers": {n: await self.act("restart", n) for n in names}}
-        if action == "refresh" and name in gateway.backends:
-            return {"server": name, **await self.refresh(name)}
+        every = {"list": self.list_all, "refresh": self.refresh_all, "restart": self.restart_all}
+        if action == "list" or (name is None and action in every):
+            return {"servers": await every[action]()}
         if name not in gateway.backends:
             if name is None:
                 example = next(iter(gateway.backends), "github")
                 raise ToolError(f'{action} needs a server name, such as name="{example}"')
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
-        assert name is not None
-        if action == "status":
-            return gateway.reports.server_detail(name)
-        # Serialize controls with whole-composition reload; other-server calls continue.
+        one = {
+            "refresh": self.refresh_one,
+            "status": self.status,
+            "enable": self.enable,
+            "disable": self.disable,
+            "restart": self.restart,
+        }
+        return await one[action](name)
+
+    async def list_all(self) -> dict[str, Any]:
+        gateway = self.gateway
+        return {name: gateway.reports.server_status(name) for name in gateway.backends}
+
+    async def refresh_all(self) -> dict[str, Any]:
+        # Concurrently: one slow or dead server must not hold up the others' re-read.
+        names = [n for n, backend in self.gateway.backends.items() if backend.enabled]
+        found = await asyncio.gather(*(self.refresh(n, login=False) for n in names))
+        return dict(zip(names, found, strict=True))
+
+    async def restart_all(self) -> dict[str, Any]:
+        names = [n for n, backend in self.gateway.backends.items() if backend.enabled]
+        return {name: await self.restart(name) for name in names}
+
+    async def refresh_one(self, name: str) -> dict[str, Any]:
+        return {"server": name, **await self.refresh(name)}
+
+    async def status(self, name: str) -> dict[str, Any]:
+        return self.gateway.reports.server_detail(name)
+
+    def report(self, name: str, details: dict[str, Any]) -> dict[str, Any]:
+        return {"server": name, **self.gateway.reports.server_status(name), **details}
+
+    # Server controls are serialized with whole-composition reload; other servers' calls go on.
+
+    async def enable(self, name: str) -> dict[str, Any]:
         async with self.lock:
-            backend = gateway.backends[name]
-            candidate = None
-            if action == "restart":
-                try:
-                    candidate = load_config(
-                        gateway.config.path,
-                        secrets_path=gateway.config.secrets_path,
-                        defer_errors=True,
-                    )
-                except ConfigError as exc:
-                    raise ToolError(str(exc)) from None
-                if name not in candidate.model.servers:
-                    raise ToolError("Server absent from disk config; use reload to apply removals")
-            seconds = gateway.config.model.execution.drain_seconds
-            if action == "disable":
-                await backend.disable(seconds)
-            elif action == "restart":
-                await backend.drain(seconds)
-            details: dict[str, Any] = {}
-            if candidate is not None:
-                pending_names = [
-                    n
-                    for n in set(candidate.model.servers) | set(gateway.config.model.servers)
-                    if n != name
-                    and candidate.model.servers.get(n) != gateway.config.model.servers.get(n)
-                ]
-                restart_required = [
-                    key
-                    for key in ("execution", "session", "logging", "client_hints")
-                    if getattr(candidate.model, key) != getattr(gateway.config.model, key)
-                ]
-                configs = {**gateway.config.model.servers, name: candidate.model.servers[name]}
-                secrets = tuple(
-                    sorted(
-                        set(gateway.config.secret_values + candidate.secret_values),
-                        key=len,
-                        reverse=True,
-                    )
-                )
-                gateway.config = replace(
-                    gateway.config,
-                    model=gateway.config.model.model_copy(update={"servers": configs}),
-                    secret_values=secrets,
-                    env_names=gateway.config.env_names | candidate.env_names,
-                    variables=candidate.variables,
-                    sources=candidate.sources,
-                    server_sources={
-                        **gateway.config.server_sources,
-                        name: candidate.server_sources[name],
-                    },
-                    templates={**gateway.config.templates, name: candidate.templates[name]},
-                    server_errors={
-                        n: message for n, message in candidate.server_errors.items() if n == name
-                    },
-                )
-                backend = Backend(gateway, name, candidate.model.servers[name], candidate)
-                gateway.backends[name] = backend
-                # Config values and every live server's masks, including secrets another
-                # server decrypted when it connected (B3).
-                gateway.protection.refresh()
-                details = {
-                    "pending_servers": sorted(pending_names),
-                    "restart_required": restart_required,
-                    "message": (
-                        "Named server refreshed; reload applies other definitions. "
-                        "Interrupted outcomes are unknown; do not replay."
-                    ),
-                }
-            if action in {"enable", "restart"} and not await backend.enable():
+            ok = await self.gateway.backends[name].enable()
+            return self.report(name, {} if ok else {"error_category": "unavailable"})
+
+    async def disable(self, name: str) -> dict[str, Any]:
+        async with self.lock:
+            seconds = self.gateway.config.model.execution.drain_seconds
+            await self.gateway.backends[name].disable(seconds)
+            return self.report(name, {})
+
+    async def restart(self, name: str) -> dict[str, Any]:
+        """Re-read one server's definition from disk and start it again."""
+        async with self.lock:
+            gateway = self.gateway
+            candidate = await self.load_candidate()
+            if name not in candidate.model.servers:
+                raise ToolError("Server absent from disk config; use reload to apply removals")
+            await gateway.backends[name].drain(gateway.config.model.execution.drain_seconds)
+            pending_names = [
+                n
+                for n in set(candidate.model.servers) | set(gateway.config.model.servers)
+                if n != name
+                and candidate.model.servers.get(n) != gateway.config.model.servers.get(n)
+            ]
+            restart_required = [
+                key
+                for key in ("execution", "session", "logging", "client_hints")
+                if getattr(candidate.model, key) != getattr(gateway.config.model, key)
+            ]
+            gateway.config = gateway.config.with_server(name, candidate)
+            backend = Backend(gateway, name, candidate.model.servers[name], candidate)
+            gateway.backends[name] = backend
+            # Config values and every live server's masks, including secrets another
+            # server decrypted when it connected (B3).
+            gateway.protection.refresh()
+            details: dict[str, Any] = {
+                "pending_servers": sorted(pending_names),
+                "restart_required": restart_required,
+                "message": (
+                    "Named server refreshed; reload applies other definitions. "
+                    "Interrupted outcomes are unknown; do not replay."
+                ),
+            }
+            if not await backend.enable():
                 details["error_category"] = "unavailable"
-            return {"server": name, **gateway.reports.server_status(name), **details}
+            return self.report(name, details)
 
     async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
         """Read one enabled server's tools again; connects it if needed. A named refresh may

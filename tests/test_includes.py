@@ -69,6 +69,31 @@ def test_includes_merge_and_winning_source_paths(tmp_path: Path) -> None:
     assert f"Server beta: {nested}" in result.stderr and not (nested.parent / "logs").exists()
 
 
+def test_with_server_takes_one_server_from_the_candidate(tmp_path: Path) -> None:
+    root = write(
+        tmp_path / "root.yaml",
+        {"version": 4, "servers": {"alpha": stdio(), "beta": stdio()}},
+    )
+    old = load_config(root)
+    write(tmp_path / "extra.yaml", {"servers": {"alpha": stdio(env={"TOKEN": "new-secret"})}})
+    write(
+        root,
+        {
+            "version": 4,
+            "include": ["extra.yaml"],
+            "servers": {"beta": {"transport": "http", "url": "http://127.0.0.1:8765/mcp"}},
+        },
+    )
+    candidate = load_config(root)
+    merged = old.with_server("alpha", candidate)
+    assert merged.model.servers["alpha"] == candidate.model.servers["alpha"]
+    assert merged.model.servers["beta"] == old.model.servers["beta"]
+    assert merged.server_sources == {"alpha": tmp_path / "extra.yaml", "beta": root}
+    assert merged.sources == candidate.sources
+    assert set(merged.secret_values) == set(old.secret_values) | set(candidate.secret_values)
+    assert old.model.servers["alpha"] != candidate.model.servers["alpha"]  # old is unchanged
+
+
 @pytest.mark.parametrize(
     "problem",
     ["cycle", "duplicate", "version", "unsafe", "missing", "depth", "count", "combined", "schema"],

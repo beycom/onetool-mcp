@@ -60,6 +60,27 @@ class UnknownOutcome(ToolError):
         self.category = category
 
 
+async def drain(
+    tasks: set[asyncio.Task[Any]],
+    seconds: float,
+    draining: set[asyncio.Task[Any]],
+    message: str | None = None,
+    *,
+    shield: bool = False,
+) -> None:
+    """Let running calls finish for `seconds`, then cancel the rest and wait for them,
+    shielded from the caller's cancellation when `shield`. A cancelled call is added to
+    `draining`: its outcome is unknown and is never replayed."""
+    if not tasks:
+        return
+    _, pending = await asyncio.wait(tasks, timeout=seconds)
+    for task in pending:
+        if task.cancel(message):
+            draining.add(task)
+    with anyio.CancelScope(shield=shield):
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 # A server's state as status reports it.
 State = Literal["lazy", "disabled", "error", "ready", "connecting", "needs_login"]
 
@@ -618,14 +639,7 @@ class Backend:
         outcome is unknown), then close the connection."""
         self.accepting = False
         try:
-            tasks = set(self.active)
-            if tasks:
-                _, pending = await asyncio.wait(tasks, timeout=seconds)
-                for task in pending:
-                    if task.cancel():
-                        self.draining.add(task)
-                with anyio.CancelScope(shield=True):
-                    await asyncio.gather(*pending, return_exceptions=True)
+            await drain(set(self.active), seconds, self.draining, shield=True)
         finally:
             with anyio.CancelScope(shield=True):
                 await self.close()

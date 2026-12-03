@@ -6,7 +6,7 @@ import ipaddress
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
@@ -350,6 +350,26 @@ class LoadedConfig:
     def runtime(self) -> Path:
         """The folder beside the config that holds cache, results, usage counts and logs."""
         return self.path.parent / "runtime"
+
+    def with_server(self, name: str, candidate: LoadedConfig) -> LoadedConfig:
+        """This config with one server's definition, and what it needs, from `candidate`.
+        Secret values are kept from both, so neither load's values reach a log."""
+        secrets = tuple(
+            sorted(set(self.secret_values + candidate.secret_values), key=len, reverse=True)
+        )
+        return replace(
+            self,
+            model=self.model.model_copy(
+                update={"servers": {**self.model.servers, name: candidate.model.servers[name]}}
+            ),
+            secret_values=secrets,
+            env_names=self.env_names | candidate.env_names,
+            variables=candidate.variables,
+            sources=candidate.sources,
+            server_sources={**self.server_sources, name: candidate.server_sources[name]},
+            templates={**self.templates, name: candidate.templates[name]},
+            server_errors={n: m for n, m in candidate.server_errors.items() if n == name},
+        )
 
     def redacted_env(self) -> dict[str, bool]:
         return {
