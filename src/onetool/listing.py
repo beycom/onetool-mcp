@@ -15,7 +15,7 @@ from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
 from onetool.diagnostics import event
-from onetool.discovery import first_sentence
+from onetool.discovery import summary, written_notes
 from onetool.names import matches, unprefixed
 
 if TYPE_CHECKING:
@@ -34,11 +34,7 @@ class Listed(Provider):
         self.warnings: dict[str, str] = {}  # server -> why it was left out of the last list
 
     def mode(self, backend: Backend) -> str:
-        """A server's own mode; a `proxy` list implies proxy mode; else the top-level mode."""
-        config = backend.config
-        if config.mode is not None:
-            return config.mode
-        return "proxy" if config.proxy is not None else self.gateway.config.model.mode
+        return backend.config.effective_mode(self.gateway.config.model.mode)
 
     def proxied(self) -> list[Backend]:
         return [backend for backend in self.gateway.backends.values() if self.lists(backend)]
@@ -78,15 +74,8 @@ class Listed(Provider):
         properties = tool.parameters.get("properties", {})
         if detail == "compact":
             # Words the user wrote stay whole: the tool's description and any argument's.
-            written = item is not None and item.description is not None
-            update["description"] = (
-                tool.description if written else first_sentence(tool.description)
-            )
-            notes = {
-                name: argument.description
-                for name, argument in (item.arguments.items() if item is not None else ())
-                if argument.description
-            }
+            update["description"] = summary(tool, item)
+            notes = written_notes(item, properties)
             update["parameters"] = {
                 "type": "object",
                 "properties": {
@@ -176,7 +165,7 @@ class Listed(Provider):
         return {
             name: {key: getattr(backend.config, key) for key in keys}
             for name, backend in self.gateway.backends.items()
-            if self.mode(backend) == "proxy" or backend.config.mode == "proxy"
+            if self.mode(backend) == "proxy"
         } | {"mode": self.gateway.config.model.mode}
 
     def code_blocked(self, name: str) -> bool:

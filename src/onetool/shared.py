@@ -188,6 +188,15 @@ def discover(runtime: Path) -> dict[str, Any] | None:
     return info
 
 
+def headers(info: dict[str, Any], client_id: str, project: str) -> dict[str, str]:
+    """What a client sends the shared gateway: its token, and who and where it is."""
+    return {
+        "Authorization": f"Bearer {info['token']}",
+        CLIENT_HEADER: client_id,
+        PROJECT_HEADER: project,
+    }
+
+
 class Unreachable(Exception):
     """The shared gateway named in the discovery file did not answer, or the connection
     dropped; a call that may have started has an unknown outcome."""
@@ -201,12 +210,8 @@ async def call(
     project: str,
 ) -> CallToolResult:
     """One tool call to the shared gateway, over a session of its own."""
-    headers = {
-        "Authorization": f"Bearer {info['token']}",
-        "X-OneTool-Client": client_id,
-        "X-OneTool-Project": project,
-    }
-    client = Client(StreamableHttpTransport(info["url"], headers=headers), client_info=CLI_CLIENT)
+    transport = StreamableHttpTransport(info["url"], headers=headers(info, client_id, project))
+    client = Client(transport, client_info=CLI_CLIENT)
     try:
         async with client:
             return await client.call_tool_mcp(tool, arguments)
@@ -266,17 +271,12 @@ def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) ->
                     )
                 found.append(again)
             info = found[0]
-            headers = {
-                "Authorization": f"Bearer {info['token']}",
-                "X-OneTool-Client": client_id,
-                "X-OneTool-Project": project,
-            }
             params = get_context().session.client_params
             client = declared[0] if declared else params.client_info if params else None
             # `auto` negotiates 2026-07-28 with OneTool, the era whose `listen` stream
             # carries list changes.
             backend: StatefulProxyClient[StreamableHttpTransport] = StatefulProxyClient(
-                StreamableHttpTransport(info["url"], headers=headers),
+                StreamableHttpTransport(info["url"], headers=headers(info, client_id, project)),
                 mode="auto",
                 client_info=client,
             )

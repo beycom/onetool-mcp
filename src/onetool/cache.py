@@ -23,7 +23,7 @@ from mcp.types import ToolAnnotations
 if TYPE_CHECKING:
     from onetool.config import HttpServer, StdioServer
 
-FORMAT = 2
+FORMAT = 3  # 3: return shapes name anyOf types
 # Listings kept beside the tools: the server's own MCP entries, None until first read.
 LISTINGS = ("prompts", "resources", "resource_templates")
 
@@ -118,8 +118,6 @@ class ToolCache:
             fd, temporary = tempfile.mkstemp(prefix=".tools-", dir=self.path.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    if hasattr(os, "fchmod"):
-                        os.fchmod(stream.fileno(), 0o600)
                     json.dump(data, stream, ensure_ascii=False)
                 os.replace(temporary, self.path)
             finally:
@@ -128,22 +126,33 @@ class ToolCache:
             pass  # The cache is an optimisation; the next start reads the server instead.
 
 
+def type_name(schema: dict[str, Any]) -> str:
+    """An argument's type in a few characters, as FastMCP's search renders it: `string`,
+    `string[]`, `integer?` for a nullable one, `any`."""
+    kind = schema.get("type")
+    if kind == "array":
+        return type_name(schema.get("items") or {}) + "[]"
+    if isinstance(kind, str):
+        return kind
+    if isinstance(kind, list):
+        return "|".join(map(str, kind))
+    options = schema.get("anyOf") or schema.get("oneOf")
+    if options:
+        names = list(dict.fromkeys(type_name(option) for option in options))
+        present = [name for name in names if name != "null"]
+        return "|".join(present) + "?" if len(present) < len(names) else "|".join(names)
+    return "object" if "$ref" in schema or "properties" in schema else "any"
+
+
 def return_shape(tool: Tool) -> str:
     """What Python receives: structured content with an output schema."""
     schema = tool.output_schema
     if not schema:
         return "not declared: a dict when the tool sends structured content, otherwise text"
-
-    def kind(item: dict[str, Any]) -> str:
-        value = item.get("type")
-        if value == "array":
-            return kind(item.get("items") or {}) + "[]"
-        return "|".join(value) if isinstance(value, list) else str(value or "any")
-
     properties = schema.get("properties") or {}
     if schema.get("x-fastmcp-wrap-result"):
-        return f'dict: {{"result": {kind(properties.get("result", {}))}}}'
+        return f'dict: {{"result": {type_name(properties.get("result", {}))}}}'
     if properties:
-        keys = ", ".join(f"{key}: {kind(value)}" for key, value in properties.items())
+        keys = ", ".join(f"{key}: {type_name(value)}" for key, value in properties.items())
         return f"dict: {{{keys}}}"
     return "dict: structured content with keys the schema does not declare"

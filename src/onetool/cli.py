@@ -66,13 +66,11 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             command.add_argument("query", nargs=None if name == "search" else "?")
     init = commands.add_parser("init", help="create a starter config explicitly")
-    init.add_argument(
-        "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}"
-    )
+    init.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
     init.add_argument("--force", action="store_true")
     secrets_command = commands.add_parser("secrets", help="manage an explicit secrets file")
     secret_actions = secrets_command.add_subparsers(dest="secret_action", required=True)
-    for action in ("init", "set", "unset", "encrypt", "status", "rotate", "audit"):
+    for action in ("init", "set", "unset", "encrypt", "status", "rotate"):
         child = secret_actions.add_parser(action)
         child.add_argument("--secrets", type=Path, default=DEFAULT_SECRETS)
         if action in {"set", "unset"}:
@@ -119,8 +117,10 @@ def secrets(args: argparse.Namespace) -> int:
 def init(args: argparse.Namespace) -> int:
     from onetool.initialize import InitializationError, initialize
 
+    # The file serve would use: --config, else $ONETOOL_CONFIG, else the default.
+    path = args.config or Path(os.environ.get("ONETOOL_CONFIG") or DEFAULT_CONFIG)
     try:
-        for message in initialize(args.config, force=args.force):
+        for message in initialize(path, force=args.force):
             print(message, file=sys.stderr)
         return 0
     except OSError as exc:

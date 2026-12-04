@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from fastmcp.tools import Tool
 from pydantic import Field
 
-from onetool.cache import return_shape
+from onetool.cache import return_shape, type_name
 from onetool.catalog import Catalog
 from onetool.diagnostics import event
 from onetool.names import aliases, dot_callable, matches, snake, split, unprefixed
@@ -69,22 +69,20 @@ def first_sentence(text: str | None) -> str:
     return line[: match.start() + 1] if match else line
 
 
-def type_name(schema: dict[str, Any]) -> str:
-    """An argument's type in a few characters, as FastMCP's search renders it: `string`,
-    `string[]`, `integer?` for a nullable one, `any`."""
-    kind = schema.get("type")
-    if kind == "array":
-        return type_name(schema.get("items") or {}) + "[]"
-    if isinstance(kind, str):
-        return kind
-    if isinstance(kind, list):
-        return "|".join(map(str, kind))
-    options = schema.get("anyOf") or schema.get("oneOf")
-    if options:
-        names = list(dict.fromkeys(type_name(option) for option in options))
-        present = [name for name in names if name != "null"]
-        return "|".join(present) + "?" if len(present) < len(names) else "|".join(names)
-    return "object" if "$ref" in schema or "properties" in schema else "any"
+def summary(tool: Tool, item: Any) -> str | None:
+    """A description the user wrote (`item`, the tool's curation) is whole; a server's is
+    cut to one sentence."""
+    written = item is not None and item.description is not None
+    return tool.description if written else first_sentence(tool.description)
+
+
+def written_notes(item: Any, properties: dict[str, Any]) -> dict[str, str]:
+    """The argument descriptions the user wrote, for these arguments."""
+    return {
+        name: argument.description
+        for name, argument in (item.arguments.items() if item is not None else ())
+        if argument.description and name in properties
+    }
 
 
 def argument_line(schema: dict[str, Any], required: bool, meaning: str | None) -> str:
@@ -252,15 +250,13 @@ class Discovery:
         optional = [name for name in properties if name not in required]
         shown = optional[:OPTIONAL_SHOWN]
         more = f"+{len(optional) - len(shown)} more" if len(optional) > len(shown) else None
-        # A description the user wrote is shown whole; a server's is cut to one sentence.
-        written = item is not None and item.description is not None
-        summary = tool.description if written else first_sentence(tool.description)
+        brief = summary(tool, item)
         if detail == "signatures":
             head = call.rsplit("(", 1)[0]
             arguments = [n for n in properties if n in required] + [f"{n}=None" for n in shown]
             arguments += [more] if more else []
             flags = "".join(f" [{mark}]" for mark in marks(tool))
-            return f"{head}({', '.join(arguments)}) -> {returns}{flags}  # {summary}"
+            return f"{head}({', '.join(arguments)}) -> {returns}{flags}  # {brief}"
         if detail == "full":
             member = unprefixed(tool.name, backend.name)
             return compact(
@@ -276,11 +272,7 @@ class Discovery:
                     "output_schema": tool.output_schema,
                 }
             )
-        notes = {
-            name: argument.description
-            for name, argument in (item.arguments.items() if item is not None else ())
-            if argument.description and name in properties
-        }
+        notes = written_notes(item, properties)
         if self.gateway.config.model.search_return_args == "full":
             # Every argument with its meaning; a description the user wrote wins.
             notes = {
@@ -299,7 +291,7 @@ class Discovery:
                 "optional": ", ".join([*shown, *([more] if more else [])]) or None,
                 "arguments": notes,
                 "returns": returns,
-                "description": summary,
+                "description": brief,
                 "marks": marks(tool),
             }
         )

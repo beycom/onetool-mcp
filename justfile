@@ -4,9 +4,6 @@ set positional-arguments := true
 default:
     @just --list --unsorted
 
-install:
-    uv sync --group dev
-
 install-locked:
     uv sync --locked --group dev
 
@@ -17,7 +14,7 @@ lint:
     uv run ruff format --check src tests scripts
 
 typecheck:
-    uv run mypy src scripts/release.py scripts/skill_reference.py scripts/bench.py scripts/bench_sessions.py
+    uv run mypy src scripts
 
 # All tests, in parallel. Pass pytest arguments to pick files or tests. Work stealing keeps
 # a few slow tests from stretching the run.

@@ -1,6 +1,7 @@
 """V14 and config-only stdout hygiene through the installed entry point."""
 
 import asyncio
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -116,6 +117,15 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
         ).returncode
         == 2
     )
+
+
+def test_init_honours_onetool_config(tmp_path: Path) -> None:
+    env = {**os.environ, "ONETOOL_CONFIG": "elsewhere/onetool.yaml"}
+    result = subprocess.run(
+        [sys.executable, "-m", "onetool", "init"], cwd=tmp_path, env=env, capture_output=True
+    )
+    assert result.returncode == 0 and (tmp_path / "elsewhere" / "onetool.yaml").is_file()
+    assert not (tmp_path / ".onetool").exists()
 
 
 def test_init_uses_the_default_path(tmp_path: Path) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import difflib
 import ipaddress
 import os
 import re
@@ -38,8 +40,6 @@ class BasicAuth(StrictModel):
     password: Annotated[str, Field(min_length=1)]
 
     def header(self) -> str:
-        import base64
-
         raw = f"{self.username}:{self.password}".encode()
         return "Basic " + base64.b64encode(raw).decode()
 
@@ -88,6 +88,10 @@ class Server(StrictModel):
     mode: Mode | None = None
     proxy: list[str] | None = None
     listing: Listing = "compact"
+
+    def effective_mode(self, default: Mode) -> Mode:
+        """Its own mode; a `proxy` list implies proxy mode; else the top-level `default`."""
+        return self.mode or ("proxy" if self.proxy is not None else default)
 
     @field_validator("tools")
     @classmethod
@@ -270,8 +274,9 @@ class GatewayConfig(StrictModel):
     def code_false_needs_a_listing(self) -> Self:
         """`code: false` leaves only the client's direct call, so the tool must be listed."""
         for server in self.servers.values():
-            proxy = server.mode or ("proxy" if server.proxy is not None else self.mode)
-            if proxy != "proxy" and any(not item.code for item in server.tools.values()):
+            if server.effective_mode(self.mode) != "proxy" and any(
+                not item.code for item in server.tools.values()
+            ):
                 raise ValueError(
                     "code: false needs the server in proxy mode (mode: proxy or a proxy list); "
                     "otherwise nothing could call the tool"
@@ -334,8 +339,6 @@ def _schema_error(
 
 def _hint(item: Any) -> str:
     """What to write instead: the nearest key, the allowed values, or the transport."""
-    import difflib
-
     kind, context = item["type"], item.get("ctx") or {}
     if kind == "extra_forbidden" and item["loc"]:
         near = difflib.get_close_matches(str(item["loc"][-1]), sorted(_KEYS), n=1)
@@ -667,6 +670,8 @@ _KEYS = {
         LoggingConfig,
         Execution,
         SessionConfig,
+        SharedConfig,
+        StatsConfig,
         OAuthConfig,
         BasicAuth,
     )
@@ -708,10 +713,9 @@ def warnings(model: GatewayConfig) -> list[str]:
     for name, server in model.servers.items():
         if server.enabled and not server.description:
             found.append(f"servers.{name}: no description; the model sees only the name")
-        proxy = server.mode or ("proxy" if server.proxy is not None else model.mode)
         if server.mode == "code" and server.proxy is not None:
             found.append(f"servers.{name}.proxy: has no effect with mode: code")
-        if proxy != "proxy":
+        if server.effective_mode(model.mode) != "proxy":
             if "listing" in server.model_fields_set:
                 found.append(f"servers.{name}.listing: has no effect outside proxy mode")
             found += [

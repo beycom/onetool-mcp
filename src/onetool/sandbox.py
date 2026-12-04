@@ -136,9 +136,6 @@ RESULT_ARGUMENTS = {
 }
 
 
-# Monty's message when ResourceLimits.max_suspensions is exhausted.
-
-
 def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> str:
     """One corrective sentence for a Monty error that has a known fix, else ''."""
 

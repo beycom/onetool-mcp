@@ -153,3 +153,14 @@ async def test_call_form_mistakes_state_the_right_form(tmp_path: Path) -> None:
             text = str(result.content)
             assert result.is_error and fix in text, (code, text)
             assert "nothing was run" in text, (code, text)
+
+
+def test_an_optional_return_names_its_type() -> None:
+    from fastmcp.tools import Tool
+
+    from onetool.cache import return_shape
+
+    def maybe() -> str | None:
+        return None
+
+    assert return_shape(Tool.from_function(maybe)) == 'dict: {"result": string?}'

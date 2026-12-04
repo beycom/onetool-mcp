@@ -224,8 +224,6 @@ class SecretManager:
         temporary = Path(name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                if sys.platform != "win32":
-                    os.fchmod(stream.fileno(), 0o600)
                 yaml.safe_dump(document, stream, allow_unicode=True, sort_keys=False)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -274,7 +272,7 @@ class SecretManager:
                 self._store(file_id, current)
                 self._write(file_id, values)
             return {"identity": "present", "recipient": str(current.to_public())}
-        if action in {"status", "audit"}:
+        if action == "status":
             report: dict[str, Any] = {
                 "identity_present": current is not None,
                 "keys": {

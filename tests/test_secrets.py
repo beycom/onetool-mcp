@@ -104,7 +104,7 @@ def test_secret_commands_roundtrip_and_rotation_rollback(
     assert decrypt(yaml.safe_load(manager.path.read_text())["TOKEN"], new_key) == secret
     assert len(backend.values) == 1, "the old identity is removed after a rotation"
     assert manager.run("status")["keys"] == {"PLAIN": "encrypted", "TOKEN": "encrypted"}
-    assert secret not in str(manager.run("audit"))
+    assert secret not in str(manager.run("status"))
     assert not list(tmp_path.glob("*.bak*"))
 
 
@@ -175,7 +175,7 @@ def test_set_refuses_without_an_identity(tmp_path: Path, monkeypatch: pytest.Mon
     manager.run("init")
     assert manager.run("set", "SHORT", "abc")["warning"].startswith("Values shorter than 8")
     manager.path.write_text(manager.path.read_text() + "PIN: '1234'\n")
-    assert manager.run("audit")["too_short_to_redact"] == ["PIN"]
+    assert manager.run("status")["too_short_to_redact"] == ["PIN"]
 
 
 async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path) -> None:

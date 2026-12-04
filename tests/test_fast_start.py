@@ -11,6 +11,8 @@ import yaml
 from mcp.shared.exceptions import MCPError
 from test_gateway import MODE, connected, eventually, execute, stdio
 
+from onetool.cache import FORMAT
+
 SECRET = "cache-secret-value-0123"
 
 
@@ -105,7 +107,7 @@ async def test_listings_come_from_the_cache_and_start_no_server(tmp_path: Path) 
         live = await listings(client)
     assert [len(kind) for kind in live] == [1, 1, 1]
     stored = json.loads(cache_file(tmp_path).read_text())
-    assert stored["format"] == 2
+    assert stored["format"] == FORMAT
     assert stored["capabilities"] == {"resources": True, "prompts": True}
     before = started(events)
     async with connected(tmp_path, data) as (client, _, _):
@@ -135,7 +137,7 @@ async def test_a_format_1_cache_is_read_again(tmp_path: Path) -> None:
     count = started(events)
     await run(tmp_path, data)
     assert started(events) == count + 1
-    assert json.loads(cache_file(tmp_path).read_text())["format"] == 2
+    assert json.loads(cache_file(tmp_path).read_text())["format"] == FORMAT
 
 
 async def test_a_prompt_request_is_bounded_by_the_server_timeout(tmp_path: Path) -> None:

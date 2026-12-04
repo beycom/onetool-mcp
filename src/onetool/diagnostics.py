@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import re
 import sys
+import time
 from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -307,8 +309,6 @@ def span(
     The caller may add approved fields to the yielded dict. A failure is recorded at
     WARNING with its category, and re-raised.
     """
-    import time
-
     start = time.monotonic()
     try:
         yield fields
@@ -349,8 +349,6 @@ NEXT_ACTIONS = {
 
 def failure_details(exc: BaseException, *, fallback: str = "unavailable") -> dict[str, str]:
     """Classify typed causes only; recovery instructions never imply replay."""
-    import asyncio
-
     category = fallback
     seen: set[int] = set()
     current: BaseException | None = exc

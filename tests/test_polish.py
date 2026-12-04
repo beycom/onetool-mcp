@@ -36,6 +36,15 @@ def test_config_errors_say_what_to_write(tmp_path: Path, server: dict, hint: str
         load_config(config)
 
 
+def test_shared_and_stats_keys_get_a_hint(tmp_path: Path) -> None:
+    for data, hint in (
+        ({"shared": {"idle_timeout": 5}}, "did you mean idle_timeout_seconds?"),
+        ({"stats": {"retention": 5}}, "did you mean retention_days?"),
+    ):
+        with pytest.raises(ConfigError, match=re.escape(hint)):
+            load_config(write(tmp_path / "c.yaml", data))
+
+
 def test_check_config_prints_the_hint(tmp_path: Path) -> None:
     config = write(tmp_path / "c.yaml", {"servers": {"a": {"command": "x"}}})
     result = onetool("check-config", "--config", str(config), cwd=tmp_path)
