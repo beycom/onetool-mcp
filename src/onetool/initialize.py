@@ -7,6 +7,11 @@ from pathlib import Path
 
 STARTER = """# OneTool config. docs/reference/config.md describes every key.
 version: 4
+# Every client running `onetool serve` with this file shares one gateway, started when
+# the first needs it and stopped 10 minutes after the last leaves. For one private
+# gateway per client instead:
+# shared:
+#   enabled: false
 servers:
   # A local server OneTool starts over stdio. The description is what the model reads
   # first, so say what the server is for.

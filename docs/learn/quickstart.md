@@ -60,7 +60,7 @@ With no `--config`, every command uses `.onetool/onetool.yaml` in the current fo
 
 ## 4. Connect your agent
 
-Give your MCP client the command `onetool serve --config PATH`, with an absolute path, because clients start servers from folders of their own choosing.
+Give your MCP client the command `onetool serve --config PATH`, with an absolute path, because clients start servers from folders of their own choosing. Every client registered with the same config shares one gateway: the first to start launches it in the background, and it exits 10 minutes after the last one leaves. See [one gateway for every client](operations.md#one-gateway-for-every-client).
 
 ### Claude Code
 

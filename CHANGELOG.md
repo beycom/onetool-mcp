@@ -32,10 +32,13 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 
 ### Running it
 
-- A shared gateway: `onetool serve --shared` serves every client over local HTTP, and `onetool serve --attach` relays one client to it, or serves privately when none runs.
-- `share` (`gateway`, `project` or `client`) decides how many instances of a server a shared gateway runs.
-- An HTTP server with a `command` is started on first use and stopped with OneTool.
-- `onetool run`, `onetool search` and `onetool help` make the same calls from a shell, for subagents and scripts.
+- Sharing is on by default: the first `onetool serve` for a config starts a shared gateway in the background and every client attaches to it. It exits `shared.idle_exit_seconds` (10 minutes) after its last client leaves; `shared.enabled: false` runs a private gateway per client with the same registration. A newer OneTool replaces an older idle gateway. `onetool serve --shared` runs the gateway by hand.
+- `share` (`gateway`, `project` or `client`) decides how many instances of a server a shared gateway runs. It defaults to `gateway`, or `project` for a server that uses `${ONETOOL_PROJECT}`. A client that exits or is killed is seen within seconds, and its `client` instances close.
+- An HTTP server with a `command` is started on first use and stopped with OneTool. `${ONETOOL_PORT}` gives it a free port.
+- `${ONETOOL_CLIENT}` names the client in a `share: client` server's `env`, `args` or `cwd`, and `on_close` runs a command when an instance closes: one agent-browser session per agent, closed with it. The docs give tested configs for Playwright, agent-browser and Chrome DevTools.
+- A private `onetool serve` and an attached one stop cleanly on SIGTERM, running each server's `on_close`.
+- `onetool run`, `onetool search` and `onetool help` make the same calls from a shell, for subagents and scripts, starting the shared gateway when none runs.
+- `onetool status` and `onetool_status` show what is connected and what is running: this process's role, the shared gateway, its clients, and each server's instances.
 - `onetool_status`, `onetool_servers` (list, status, enable, disable, restart, refresh) and `onetool_reload` operate the gateway without editing the config.
 - Fast start keeps a cache of each server's tool list, so a start contacts no server until a tool is called.
 - Usage counts per UTC day, with suggestions for which tools to list or unlist.

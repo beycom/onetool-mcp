@@ -55,7 +55,7 @@ Values from the secrets file are also removed from tool results, both returned a
 
 ## A shared gateway
 
-[`onetool serve --shared`](operations.md#one-gateway-for-every-client) listens on `127.0.0.1` only. Every request must carry the token from `runtime/gateway.json`, which is made fresh at each start and readable only by you, and requests whose `Host` or `Origin` is not local are refused, so a web page cannot reach the gateway. A client's project folder must be an existing absolute folder; logs and status show only its name. Anyone who can read your files can read the token, as they could read your config.
+The [shared gateway](operations.md#one-gateway-for-every-client), on by default, listens on `127.0.0.1` only. Every request must carry the token from `runtime/gateway.json`, which is made fresh at each start and readable only by you, and requests whose `Host` or `Origin` is not local are refused, so a web page cannot reach the gateway. A client's project folder must be an existing absolute folder; logs and status show only its name. Anyone who can read your files can read the token, as they could read your config. A gateway a client started resolves `${NAME}` from the config and the secrets file alone, so its values never depend on that client's shell.
 
 ## What OneTool never does
 

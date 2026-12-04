@@ -44,7 +44,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `allow_tools` | all | Tools the server may use, by name or `*` pattern |
 | `tools` | `{}` | Changes per tool or pattern; see [tool entries](#tool-entries) |
 | `include_tags`, `exclude_tags` | none | Filter tools by the server's tags |
-| `share` | `client` for stdio, `gateway` for HTTP | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client) |
+| `share` | `gateway`; `project` when the server uses `${ONETOOL_PROJECT}` | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). Ignored with `shared.enabled: false` |
 
 **Stdio only:**
 
@@ -55,6 +55,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `cwd` | none | The child's working folder, relative to the config folder or starting `~/`. On a shared gateway, a `share: client` server runs in a temporary subfolder per client, removed with everything in it when that client's instance closes. An argument that names an existing file or folder in `cwd` is passed as its full path, so it is still found from the subfolder |
 | `env` | `{}` | Extra environment variables for the child |
 | `inherit_env` | `false` | `true` passes OneTool's whole environment to the child; a list of names, such as `[SSH_AUTH_SOCK]`, passes just those that are set, masked like secrets |
+| `on_close` | none | Arguments for `command`, run without a shell when OneTool closes an instance normally, with its environment and folder, for at most 10 seconds; only the outcome is logged. See [browser servers](../learn/servers.md#browser-servers) |
 
 **HTTP only:**
 
@@ -64,7 +65,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `headers` | `{}` | Header values |
 | `auth` | none | `{type: oauth, scopes: [...]}`, or `{type: basic, username, password}`; not beside an `Authorization` header |
 | `command` | none | Start this [local server](../learn/servers.md#a-local-http-server-onetool-starts) on first use and stop it with OneTool; `url` must then be `localhost`, `127.0.0.1` or `::1` |
-| `args`, `cwd`, `env`, `inherit_env` | as for stdio | How `command` starts; only with `command` |
+| `args`, `cwd`, `env`, `inherit_env` | as for stdio | How `command` starts; only with `command`. `on_close` is for stdio servers only |
 
 Patterns in `proxy`, `allow_tools` and `tools` match the cleaned name or the server's own. A `proxy` pattern never shows a tool `allow_tools` hides. A pattern that matches nothing is a status warning.
 
@@ -103,7 +104,9 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `stats.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
 | `stats.retention_days` | `7` | 1 to 366 |
 | `shared.project_roots` | any folder | Folders a shared gateway's clients may work in; a project folder outside them is refused. Relative to the config folder or starting `~/` |
+| `shared.enabled` | `true` | `serve` starts or attaches to one [shared gateway](../learn/operations.md#one-gateway-for-every-client); `false` runs a private gateway per client |
 | `shared.idle_timeout_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
+| `shared.idle_exit_seconds` | `600` | Up to 86,400; a shared gateway exits this long after its last request closes |
 
 Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format` need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
 
@@ -127,7 +130,14 @@ servers:
     share: project
 ```
 
-With `onetool serve` it is the folder OneTool started in. On a [shared gateway](../learn/operations.md#one-gateway-for-every-client) it is each client's project folder, fixed for the instance's life, so the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A client that sends no project folder gets an error from such a server, and no instance starts. Defining `ONETOOL_PROJECT` in `env` or the secrets file is an error, and one in OneTool's environment is ignored. The folder is never logged.
+With a private gateway it is the folder OneTool started in. On a [shared gateway](../learn/operations.md#one-gateway-for-every-client) it is each client's project folder, fixed for the instance's life, so the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A client that sends no project folder gets an error from such a server, and no instance starts. A server that uses it and sets no `share` gets `share: project`. Defining `ONETOOL_PROJECT` in `env` or the secrets file is an error, and one in OneTool's environment is ignored. The folder is never logged.
+
+Two more names are OneTool's own, filled for each server instance:
+
+- `${ONETOOL_CLIENT}` is the client's ID: on a shared gateway the attach process's, made when it starts, and on a private gateway one per process. It works only in a `share: client` stdio server's `env`, `args` and `cwd`, so one value belongs to one instance; anywhere else is a config error. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
+- `${ONETOOL_PORT}` is a free loopback port, chosen when OneTool [starts an HTTP server](../learn/servers.md#a-local-http-server-onetool-starts). It works only in that server's `url` and `args`.
+
+Like `ONETOOL_PROJECT`, neither may be defined in `env` or the secrets file.
 
 ## Includes
 

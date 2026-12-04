@@ -137,7 +137,7 @@ onetool run -c 'return await alpha.add(a=2, b=3)'
 onetool run --session work -c 'total = await alpha.add(a=2, b=3)'   # names kept for the next --session work call
 ```
 
-Without `--session`, every call starts with no names, and calls from one folder run one at a time; parallel callers each want their own `--session`. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a shared gateway that cannot be reached. Prefer the MCP tools when you have them. The commands use the user's running shared gateway; without one, each call starts OneTool and its servers, which takes seconds.
+Without `--session`, every call starts with no names, and calls from one folder run one at a time; parallel callers each want their own `--session`. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a shared gateway that cannot be reached. Prefer the MCP tools when you have them. The commands use the user's shared gateway, starting it when none runs; with sharing turned off, each call starts OneTool and its servers, which takes seconds. `onetool status` shows what is connected and running.
 
 ## Two rules
 

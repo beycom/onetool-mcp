@@ -58,16 +58,54 @@ version: 4
 servers:
   playwright:
     transport: http
-    url: http://localhost:18931/mcp
+    url: http://localhost:${ONETOOL_PORT}/mcp
     description: Browser automation, one session per client
     command: playwright-mcp
-    args: ["--port", "18931", "--headless", "--isolated"]
+    args: ["--port", "${ONETOOL_PORT}", "--headless", "--isolated"]
     share: client
 ```
 
-OneTool does not choose ports: the port appears in both `url`, whose host must be `localhost`, `127.0.0.1` or `::1`, and `args`. If something already answers on the port before the start, OneTool refuses and starts nothing, so it only ever talks to a process it started. It waits up to `timeout_seconds` for the port to accept connections. The server stops with the gateway, even when the gateway is killed. If the server exits, calls in flight report an unknown outcome and the next call starts it again.
+`${ONETOOL_PORT}` is a free loopback port OneTool chooses when it starts the server, the same in `url` and `args`. Two gateways with one config, or a shared gateway beside a private one, never collide. A fixed port works too. The host in `url` must be `localhost`, `127.0.0.1` or `::1`. If something already answers on the port before the start, OneTool refuses and starts nothing, so it only ever talks to a process it started. It waits up to `timeout_seconds` for the port to accept connections. The server stops with the gateway, even when the gateway is killed. If the server exits, calls in flight report an unknown outcome and the next call starts it again.
 
 On a [shared gateway](operations.md#one-gateway-for-every-client), one process serves every client, and `share: client` gives each client its own MCP session. Playwright MCP, for one, keeps each session's tabs, pages and cookies apart in one browser. Files the server writes, such as screenshots, still go to its one output folder. Started servers need macOS or Linux.
+
+## Browser servers
+
+A browser holds one agent's pages, tabs and cookies, so each agent needs its own. These configs are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles. They work the same with sharing on or off:
+
+```yaml
+version: 4
+servers:
+  playwright:
+    transport: http
+    url: http://localhost:${ONETOOL_PORT}/mcp
+    command: playwright-mcp
+    args: ["--port", "${ONETOOL_PORT}", "--headless", "--isolated"]
+    share: client
+  agent_browser:
+    transport: stdio
+    command: agent-browser
+    args: ["mcp"]
+    env:
+      AGENT_BROWSER_SESSION: ${ONETOOL_CLIENT}
+    share: client
+    on_close: ["close"]
+  devtools:
+    transport: stdio
+    command: chrome-devtools-mcp
+    args: ["--isolated", "--headless"]
+    share: client
+```
+
+| Server | Shared gateway | Private gateways, same config |
+| --- | --- | --- |
+| Playwright | One server and one browser; each agent has its own MCP session, so its own browser context | Each gateway starts its own server on its own free port |
+| agent-browser | One copy per agent, each driving its own browser session, named by the agent's client ID; `close` ends that session when the agent's copy closes | One copy per gateway with its own session, closed when the gateway exits |
+| Chrome DevTools | One copy per agent, each with its own temporary profile | One copy per gateway, as without sharing |
+
+agent-browser keeps its browsers in a daemon that outlives the MCP process, and without `AGENT_BROWSER_SESSION` every copy drives the one session called `default`. That is why its entry names the session after the client and closes it with `on_close`. A tool call's own `session=` argument overrides `AGENT_BROWSER_SESSION`, so an agent that passes one leaves its own browser.
+
+`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, the client leaving a shared gateway, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only, and it does not run after OneTool is killed.
 
 ## Credentials
 

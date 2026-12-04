@@ -7,8 +7,9 @@ upstream servers and browsers. Remote HTTP servers cost no local memory and are 
 
 - direct: each session starts every local server itself, as an agent without OneTool does;
   a started HTTP server gets its own process and port per session.
-- private: one `onetool serve` per session.
-- shared: one `onetool serve --shared` and one `onetool serve --attach` per session.
+- private: one `onetool serve` per session, with `shared.enabled: false`.
+- shared: one `onetool serve --shared`, then one `onetool serve` per session, which attaches
+  to it as sharing is on by default.
 
 Two states per cell: idle (connected, tools listed, nothing called) and in use (every local
 server started, and each call in the calls file made once per session). Only counts and MiB
@@ -240,11 +241,16 @@ async def started(server: HttpServer) -> AsyncIterator[str]:
         await stop(process)
 
 
-async def direct(stack: AsyncExitStack, loaded: LoadedConfig) -> dict[str, Client[Any]]:
-    """One session's own connection to each local server."""
+async def direct(
+    stack: AsyncExitStack, loaded: LoadedConfig, session: int
+) -> dict[str, Client[Any]]:
+    """One session's own connection to each local server, with OneTool's own names filled
+    in as a private gateway would: a client ID per session and a free port."""
     clients: dict[str, Client[Any]] = {}
     for name in loaded.model.servers:
-        server = loaded.resolve_server(name, str(loaded.path.parent))
+        server = loaded.resolve_server(
+            name, str(loaded.path.parent), client=f"direct{session}", port=free_port()
+        )
         if not server.enabled or not local(server):
             continue
         if isinstance(server, StdioServer):
@@ -262,30 +268,11 @@ async def direct(stack: AsyncExitStack, loaded: LoadedConfig) -> dict[str, Clien
     return clients
 
 
-def own_ports(config: Path, session: int) -> Path:
-    """A copy of the config whose started HTTP servers listen on ports of their own: private
-    gateways each start their own, and one config's fixed port admits one gateway."""
-    copied = yaml.safe_load(config.read_text())
-    started = [
-        s for s in copied["servers"].values() if s.get("transport") == "http" and s.get("command")
-    ]
-    if not started:
-        return config
-    for server in started:
-        old, port = server["url"].split(":")[-1].split("/")[0], str(free_port())
-        server["url"] = server["url"].replace(f":{old}", f":{port}", 1)
-        server["args"] = [arg.replace(old, port) for arg in server.get("args", [])]
-    path = config.with_name(f"onetool-{session}.yaml")
-    path.write_text(yaml.safe_dump(copied, sort_keys=False))
-    return path
-
-
 async def onetool(stack: AsyncExitStack, config: Path, mode: str) -> Client[Any]:
     args = [
         "-m",
         "onetool",
         "serve",
-        *(["--attach"] if mode == "attach" else []),
         "--config",
         str(config),
     ]
@@ -349,11 +336,11 @@ async def cell(
         sessions: list[Any] = []
         for number in range(count):
             if setup == "direct":
-                sessions.append(await direct(stack, loaded))
+                sessions.append(await direct(stack, loaded, number))
             elif setup == "shared":
                 sessions.append(await onetool(stack, config, "attach"))
             else:
-                sessions.append(await onetool(stack, own_ports(config, number), "serve"))
+                sessions.append(await onetool(stack, private(config), "private"))
         idle = await watch.settled()
         for number, client in enumerate(sessions):
             await use(setup, client, loaded, calls, number)
@@ -381,12 +368,16 @@ def servers(loaded: LoadedConfig) -> frozenset[str]:
     return frozenset(found)
 
 
+def private(config: Path) -> Path:
+    return config.with_name("onetool-private.yaml")
+
+
 def variant_config(
     config: Path, folder: Path, http: list[str], shares: dict[str, str] | None = None
 ) -> Path:
     """The bench's copy: logs to its own folder; servers named in --http run as started HTTP
-    servers, one process with an MCP session per client, on a port of their own; --share
-    sets a server's share scope."""
+    servers, one process with an MCP session per client, on a port OneTool chooses; --share
+    sets a server's share scope. Beside it, the same copy with sharing off for private."""
     from bench import variant  # The bench's own copy rules, so both runs agree.
 
     source = yaml.safe_load(config.read_text())
@@ -402,17 +393,19 @@ def variant_config(
             ]
     for name in http:
         server = copied["servers"][name]
-        port = free_port()
         server.update(
             transport="http",
-            url=f"http://localhost:{port}/mcp",  # As the docs say: some bind ::1 only
+            url="http://localhost:${ONETOOL_PORT}/mcp",  # As the docs say: some bind ::1 only
             share="client",
-            args=[*server.get("args", []), "--port", str(port)],
+            args=[*server.get("args", []), "--port", "${ONETOOL_PORT}"],
         )
     for name, scope in (shares or {}).items():
         copied["servers"][name]["share"] = scope
+    copied["shared"] = {**copied.get("shared", {}), "enabled": True}
     path = folder / "onetool.yaml"
     path.write_text(yaml.safe_dump(copied, sort_keys=False))
+    copied["shared"] = {**copied.get("shared", {}), "enabled": False}
+    private(path).write_text(yaml.safe_dump(copied, sort_keys=False))
     return path
 
 

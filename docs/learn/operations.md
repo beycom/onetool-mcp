@@ -83,32 +83,55 @@ Several clients can each run their own OneTool against one config folder and one
 
 ## One gateway for every client
 
-Each `onetool serve` starts its own servers. With several agents open, one shared gateway can serve them all instead:
+Sharing is on by default. Give every MCP client the same registration, `onetool serve --config /abs/path/.onetool/onetool.yaml`. The first client finds no shared gateway, so it starts `onetool serve --shared` in the background and attaches to it. Later clients attach to that one. Clients that start at the same moment end on one gateway: each starts one, and the config's lock keeps the first while the rest exit. The gateway runs servers and Python for every client, so a server that holds no client state starts once, not once per agent. See [the measurements](../results/benchmarks.md#shared-gateway).
 
-```bash
-onetool serve --shared --config /abs/path/.onetool/onetool.yaml
+The attach process starts no server and runs no Python. It relays its client to the gateway over one HTTP connection, tool-list changes included. In our measurements it starts in about 0.5 s, uses about 106 MiB and adds about 1.5 ms per call.
+
+While its client runs, the attach process keeps that connection open, which is how the gateway knows who is there. When the client exits or is killed, the connection closes. About 2 seconds later the gateway closes that client's `share: client` instances, running their `on_close`. A client that reconnects within those 2 seconds keeps them. Its Python session stays until `session.idle_timeout_seconds`.
+
+The gateway exits `shared.idle_exit_seconds` (10 minutes) after its last request closes, and the next client starts a new one. This applies to a gateway you start yourself with `onetool serve --shared` too; set up to 86,400 seconds to keep one running longer. A client that connects by URL with the token, and each `onetool run`, `search` or `help` call, keeps the gateway running only while one of its requests is open. Between requests it does not count as connected, and its instances close after `shared.idle_timeout_seconds`.
+
+To run private gateways instead, one per client, set:
+
+```yaml
+version: 4
+servers: {}
+shared:
+  enabled: false
 ```
 
-Then give each MCP client `onetool serve --attach --config /abs/path/.onetool/onetool.yaml`. The attach process starts no server and runs no Python; it relays its client to the shared gateway over one HTTP connection, including tool-list changes. In our measurements it starts in about 0.5 s, uses about 106 MiB and adds about 1.5 ms per call. Sharing saves memory only for servers on `share: gateway` and for browsers behind a started HTTP server; with every server left on its default, it saves nothing in use. See [the measurements](../results/benchmarks.md#shared-gateway). When no shared gateway runs, `--attach` serves privately, exactly as `serve` does, and logs `gateway_private`. If the shared gateway stops under an attached client, the call in flight fails with an unknown outcome and is not replayed; later calls fail until the gateway is started again, then reach it without restarting the client. Nothing starts a shared gateway for you.
+The registration stays the same, `share` settings are ignored, and `run`, `search` and `help` run in their own process. Each private gateway fills `${ONETOOL_PORT}` and `${ONETOOL_CLIENT}` itself, so a config written for sharing also runs privately.
 
-A shell can use the shared gateway too: `onetool run`, `onetool search` and `onetool help` make one call each, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
+If the gateway cannot start, the session serves privately and logs one `gateway_private` notice with its reason as `error_category`. A newer OneTool that finds an older gateway with no client connected stops it and starts its own. If clients are connected, or the running gateway is newer, the session serves privately and the notice names both versions (`version=`, `gateway_version=`). If the gateway stops under an attached client, the call in flight fails with an unknown outcome and is not replayed; the next call starts a gateway again and reaches it.
 
-The shared gateway writes `runtime/gateway.json` beside the config, readable only by you, with its address, a token made at each start, its process ID and version, and holds `runtime/gateway.lock` while it runs. A second `--shared` for the same config fails, and so does an attach to a gateway of another OneTool version: stop the old gateway and start it again.
+The auto-started gateway takes the starting client's environment only to run processes (`PATH`, `HOME`) and for servers with `inherit_env`. `${NAME}` resolves from the config and the secrets file, as in every mode, so which client started the gateway changes no value. A shell can use the gateway too: `onetool run`, `onetool search` and `onetool help` start it when none runs, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
+
+The shared gateway writes `runtime/gateway.json` beside the config, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, and whether a client started it. The gateway holds `runtime/gateway.lock` while it runs, and a second `--shared` for the same config fails.
 
 Each server's `share` setting decides how clients split it:
 
 | `share` | Instances | A stdio server runs in |
 | --- | --- | --- |
-| `gateway` (default for HTTP) | One, for every client | its `cwd`, or the gateway's folder |
-| `project` | One per project folder | its `cwd`, or the project folder |
-| `client` (default for stdio) | One per client | `<cwd>/<client ID>/` when `cwd` is set, else the gateway's folder |
+| `gateway` (default) | One, for every client | its `cwd`, or the gateway's folder |
+| `project` (default with `${ONETOOL_PROJECT}`) | One per project folder | its `cwd`, or the project folder |
+| `client` | One per client | `<cwd>/<client ID>/` when `cwd` is set, else the gateway's folder |
 
-For an HTTP server an instance is an MCP session, not a process. Mark servers that hold no client state, such as search or documentation servers, `share: gateway` so every client uses one. A `project` or `client` instance closes after `shared.idle_timeout_seconds` (30 minutes) unused; a client that exits or is killed is never announced, so this is how its instances end. `onetool_servers` actions act on every instance of a server, and `onetool_status` counts each server's open `instances`.
+For an HTTP server an instance is an MCP session, not a process. Most servers hold no client state, so the default suits them; set `share` only for exceptions, such as a [browser](servers.md#browser-servers). A `project` or `client` instance also closes after `shared.idle_timeout_seconds` (30 minutes) unused. `onetool_servers` actions act on every instance of a server.
 
 What changes in a shared gateway:
 
 - Servers, their logins and the tool-list cache are shared. A reload or a server control acts for every client.
-- Servers run in the shared gateway's working folder, and `inherit_env` passes values from the gateway's environment, not the client's. Put per-project values in the config or the secrets file.
+- Servers run in the shared gateway's working folder, the config's folder when a client started it. `inherit_env` passes values from the gateway's environment, not the client's. Put per-project values in the config or the secrets file.
 - Each client lists and purges only its own stored results. The limits (256 MiB and 4,096 results) are the gateway's: a new result makes room by dropping the client's own oldest results first, then the oldest of any client, so a client that has gone frees its share in time. A handle still reads from any client, so an agent can hand a result to another.
 - Each client has its own Python session, and never waits for another client's. A [named session](python.md#named-sessions) is shared: any client passing its name reaches it, and `session.max_sessions` counts every client's sessions and every named one together.
-- Log and usage lines carry the client's ID and its project folder's name, and `onetool_status` lists the connected `clients`.
+- Log and usage lines carry the client's ID and its project folder's name.
+
+## What is connected and what is running
+
+`onetool_status` starts with this, and `onetool status` prints it from a shell. The shell command goes through the shared gateway when one runs and never starts one:
+
+- `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`.
+- `gateway`: its process ID, URL, version, start time, whether a client started it, the connected `clients` (ID, client name, project folder's base name, connected since, last request), and `idle_exit_in_seconds` once none is connected.
+- Per server, `instances`: each open one's owner (a client ID, or a project folder's base name), the process ID and port of a started HTTP server, the start of its MCP session ID, when it started and was last used, and `idle_close_in_seconds` on a shared gateway. `last_on_close` is the outcome of the server's last `on_close`.
+
+A stdio server's process ID is not shown: FastMCP does not expose it. Status never shows tokens, header or environment values, arguments, or full project paths. `help` with no query shows the role and client count. [Troubleshooting](troubleshooting.md#which-gateway-am-i-on) walks through it.

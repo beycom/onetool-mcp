@@ -60,52 +60,41 @@ The stdio cost comes from the MCP SDK's line reader; see [troubleshooting](../le
 Total memory of everything the agents' MCP setup runs: servers, their browsers and OneTool. The agents themselves are not counted. Measured on 2026-12-04 on an Apple silicon Mac (macOS 26.6, 36 GiB) with Python 3.13 and OneTool 4.0.0rc1, as medians of three runs.
 
 - **Direct**: each agent session starts every local server itself.
-- **Private**: one `onetool serve` per session.
-- **Shared**: one `onetool serve --shared` and one `onetool serve --attach` per session.
+- **Private**: one `onetool serve` per session, with `shared.enabled: false`.
+- **Shared**: the default: one shared gateway, and one `onetool serve` per session that attaches to it.
 
 **Idle** means the sessions are connected and nothing has been called. **In use** means every local server is started and each browser has opened one page per session. The 8-session rows are projected from the 1- and 2-session runs: memory grows by the same amount per session, and on the fixtures the projection is within 0.4 % of a measured 8-session run.
 
-Sharing saves memory only for servers marked `share: gateway` and for browsers behind a [started HTTP server](../learn/servers.md) with `share: client`. Every stdio server defaults to `share: client`, one per session, so a config that leaves the defaults saves nothing in use. Idle, OneTool saves memory with or without sharing, because it starts no server until it is used. Each attached session costs 106 MiB, about the same as a private gateway.
+Sharing saves memory for servers on `share: gateway`, the default, and for browsers behind a [started HTTP server](../learn/servers.md#a-local-http-server-onetool-starts) with `share: client`. Idle, OneTool saves memory with or without sharing, because it starts no server until it is used. Each attached session costs 106 MiB, about the same as a private gateway.
 
-### Real servers, recommended sharing
+### Real servers
 
-Brave Search and Confluence on `share: gateway`; Playwright as a started HTTP server, so one browser process serves every session. Chrome DevTools and agent-browser have no HTTP form and run per session. Servers: Playwright MCP 0.0.86, chrome-devtools-mcp 1.15.0, agent-browser 0.45.0, Brave Search MCP 2.2.0 and mcp-atlassian 0.24.8, with Chrome 158. Hosted servers use no local memory and are not counted.
+The config as written, with the defaults: Brave Search and Confluence on `share: gateway`, and the three [browser servers](../learn/servers.md#browser-servers) on `share: client`, Playwright as a started HTTP server, so one browser process serves every session. Chrome DevTools and agent-browser have no HTTP form and run per session. Servers: Playwright MCP 0.0.86, chrome-devtools-mcp 1.15.0, agent-browser 0.45.0, Brave Search MCP 2.2.0 and mcp-atlassian 0.24.8, with Chrome 158. Hosted servers use no local memory and are not counted.
 
 | Sessions | Direct | Private | Shared | Shared saves |
 | --- | --- | --- | --- | --- |
 | Idle, 1 | 432 MiB | 108 MiB | 214 MiB | 218 MiB |
-| Idle, 2 | 866 MiB | 217 MiB | 319 MiB | 547 MiB |
-| Idle, 8 (projected) | 3,470 MiB | 871 MiB | 949 MiB | 2,521 MiB |
-| In use, 1 | 2,927 MiB | 2,828 MiB | 2,942 MiB | −15 MiB |
-| In use, 2 | 5,860 MiB | 5,670 MiB | 5,220 MiB | 640 MiB |
-| In use, 8 (projected) | 23,458 MiB | 22,722 MiB | 18,888 MiB | 4,570 MiB |
+| Idle, 2 | 863 MiB | 217 MiB | 320 MiB | 543 MiB |
+| Idle, 8 (projected) | 3,449 MiB | 871 MiB | 956 MiB | 2,493 MiB |
+| In use, 1 | 2,928 MiB | 2,830 MiB | 2,940 MiB | −12 MiB |
+| In use, 2 | 5,852 MiB | 5,661 MiB | 5,213 MiB | 639 MiB |
+| In use, 8 (projected) | 23,396 MiB | 22,647 MiB | 18,851 MiB | 4,545 MiB |
 
 Browsers are most of it: about 2.5 GiB per session in use. Sharing Playwright's browser saves about 420 MiB per session.
-
-### The same servers as configured
-
-Every local server on stdio with the default `share: client`.
-
-| Sessions | Direct | Private | Shared | Shared saves |
-| --- | --- | --- | --- | --- |
-| Idle, 8 (projected) | 3,431 MiB | 871 MiB | 949 MiB | 2,482 MiB |
-| In use, 1 | 2,933 MiB | 2,826 MiB | 2,927 MiB | 6 MiB |
-| In use, 2 | 5,852 MiB | 5,655 MiB | 5,745 MiB | 107 MiB |
-| In use, 8 (projected) | 23,366 MiB | 22,629 MiB | 22,653 MiB | 713 MiB |
 
 ### Fixtures
 
 The two fixture servers, reproducible with no network or secrets. In use, each fixture server is about 94 MiB.
 
-| Sessions | Direct | Private | Shared, as configured | Shared, both on `share: gateway` |
-| --- | --- | --- | --- | --- |
-| Idle, 1 | 188 MiB | 108 MiB | 213 MiB | 214 MiB |
-| Idle, 8 (projected) | 1,511 MiB | 864 MiB | 955 MiB | 949 MiB |
-| In use, 1 | 188 MiB | 300 MiB | 407 MiB | 407 MiB |
-| In use, 2 | 377 MiB | 602 MiB | 707 MiB | 519 MiB |
-| In use, 8 (projected) | 1,511 MiB | 2,414 MiB | 2,507 MiB | 1,191 MiB |
+| Sessions | Direct | Private | Shared |
+| --- | --- | --- | --- |
+| Idle, 1 | 188 MiB | 108 MiB | 214 MiB |
+| Idle, 8 (projected) | 1,511 MiB | 864 MiB | 949 MiB |
+| In use, 1 | 188 MiB | 300 MiB | 407 MiB |
+| In use, 2 | 377 MiB | 602 MiB | 519 MiB |
+| In use, 8 (projected) | 1,511 MiB | 2,414 MiB | 1,191 MiB |
 
-With one session, sharing costs about 220 MiB more than starting the servers directly: the gateway and the attach process. With servers on `share: gateway` it pays off from about four sessions.
+With one session, sharing costs about 220 MiB more than starting the servers directly: the gateway and the attach process. With the default `share: gateway` it pays off from about four sessions.
 
 ## Run it yourself
 
