@@ -20,6 +20,7 @@ credentials/
 # Shared agent configuration and private planning
 planning
 .codex
+.agents
 .claude
 .mcp.json
 .gitworktree.json

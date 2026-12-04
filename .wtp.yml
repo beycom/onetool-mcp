@@ -13,15 +13,20 @@ hooks:
       from: "planning"
       to: "planning"
 
-    # .codex in the main worktree is the master agent configuration. Its
-    # skills directory links to planning/skills. Each worktree links to it and
-    # gets a relative .claude -> .codex like the main checkout.
+    # The main worktree owns the agent configuration: .claude holds the
+    # development skills, .codex/skills links to them, and .agents holds their
+    # settings and lessons. Each worktree links to all three.
+    - type: symlink
+      from: ".claude"
+      to: ".claude"
+
     - type: symlink
       from: ".codex"
       to: ".codex"
 
-    - type: command
-      command: "ln -sfn .codex .claude"
+    - type: symlink
+      from: ".agents"
+      to: ".agents"
 
     - type: symlink
       from: ".mcp.json"

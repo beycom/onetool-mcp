@@ -1,6 +1,6 @@
 # Worktrees and planning
 
-The workspace has sibling source, private planning and worktree directories. `planning/` is an ignored link; `.codex` is shared and `.claude` links to it. Development skills live in private `planning/skills`; the public `ot` skill is tracked in `skills/ot`.
+The workspace has sibling source, private planning and worktree directories. `planning/` is an ignored link. `.claude`, `.codex` and `.agents` are shared from the main checkout: development skills live in `.claude/skills` (`.codex/skills` links there), their settings and lessons in `.agents`; the public `ot` skill is tracked in `skills/ot`.
 
 Work on `feature/v4` or a child created with `just worktree-new BRANCH feature/v4`. The recipe uses wtp, creates the shared links and installs the locked environment. Do not commit on main. Do not create another worktree merely to verify documentation.
 
@@ -10,6 +10,6 @@ V3 is on `main` in the main checkout and on the `archive/pre-v4-main` branch. Do
 
 New source worktrees must build without planning or local skills. CI reads only tracked source inputs. Planning records stay in their owning repository and are not package data.
 
-The main checkout owns shared `.codex` configuration; each worktree points to it. `.wtp.yml` links planning, `.codex` and `.mcp.json`, then creates relative `.claude -> .codex`. This project does not link/load `.env` automatically.
+The main checkout owns the shared agent configuration; each worktree points to it. `.wtp.yml` links planning, `.claude`, `.codex`, `.agents` and `.mcp.json`. This project does not link/load `.env` automatically.
 
 A T3 thread must point to the intended checkout. A shell worktree does not change a thread's configured checkout. Confirm branch and cwd before editing. Use a separate worktree for an independent implementation only when requested; do not start additional agents or sessions implicitly. Keep one writer per checkout and freeze check inputs during verification.

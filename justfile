@@ -155,17 +155,16 @@ worktree-new branch base="main":
 
     # wtp reads .wtp.yml from the main checkout, which predates V4 until the
     # cutover merge, so make the shared links here as well. Existing links stay.
-    for shared in planning .codex .mcp.json; do
+    for shared in planning .claude .codex .agents .mcp.json; do
         if [[ -e "$main_worktree/$shared" && ! -e "$worktree_path/$shared" && ! -L "$worktree_path/$shared" ]]; then
             ln -s "$main_worktree/$shared" "$worktree_path/$shared"
         fi
     done
-    [[ -e "$worktree_path/.claude" || -L "$worktree_path/.claude" ]] || ln -s .codex "$worktree_path/.claude"
 
     (cd "$worktree_path" && just install-locked)
     printf 'Created worktree: %s\n' "$worktree_path"
 
-# Link ../onetool-mcp-planning into planning/ and restore the .claude link
+# Link ../onetool-mcp-planning into planning/ and check the shared agent configuration
 planning-link:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -183,12 +182,15 @@ planning-link:
         rm -f planning
         ln -s "$repo" planning
     fi
-    if [[ ! -d .codex ]]; then
-        echo "warning: .codex is missing; restore the agent configuration before creating worktrees" >&2
-    fi
-    [[ -e .claude || -L .claude ]] || ln -s .codex .claude
-    ls -ld planning .claude
-    if [[ -e .codex || -L .codex ]]; then ls -ld .codex; fi
+    for shared in .claude .codex .agents; do
+        if [[ ! -e "$shared" ]]; then
+            echo "warning: $shared is missing; restore the agent configuration before creating worktrees" >&2
+        fi
+    done
+    ls -ld planning
+    for shared in .claude .codex .agents; do
+        if [[ -e "$shared" || -L "$shared" ]]; then ls -ld "$shared"; fi
+    done
 
 # Uncommitted planning changes and the count of commits not yet on origin/main
 planning-status:
