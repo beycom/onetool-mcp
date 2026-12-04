@@ -698,17 +698,21 @@ class Backend:
         )
 
     def listed(self, kind: str, entries: list[dict[str, Any]]) -> None:
-        """Keep a listing read from the server, and cache it beside the tools."""
+        """Keep a listing read from the server, and cache it beside the tools if changed."""
+        if self.listings.get(kind) == entries:
+            return
         self.listings[kind] = entries
         if self.fast_start:
             self.cache.update(self.fingerprint(), kind, entries)
 
     def cached_listing(self, kind: str) -> list[dict[str, Any]] | None:
-        """A listing for a server that is not connected: kept, else cached, else None."""
-        if kind in self.listings:
-            return self.listings[kind]
-        data = self.cache.load(self.fingerprint())
-        return data.get(kind) if data else None
+        """A listing for a server that is not connected: kept, else cached (and kept),
+        else None."""
+        if kind not in self.listings:
+            data = self.cache.load(self.fingerprint())
+            if data and data.get(kind) is not None:
+                self.listings[kind] = data[kind]
+        return self.listings.get(kind)
 
     async def read_listings(self) -> None:
         """Read the prompts, resources and templates the server offers, to cache them."""
@@ -779,12 +783,12 @@ class Backend:
         On the first connect after a start from the cache, the server's version decides
         whether its list is read again before this call goes ahead.
         """
-        listed = {tool.name for tool in await self.catalog()}  # Names map back from it.
+        listed = await self.catalog()  # Names map back from it.
         tool = await self.provider.get_tool(name, version)
         if self.cached is not None:
             await self.verify()
             tool = await self.provider.get_tool(name, version)
-        if tool is None and name in listed:
+        if tool is None and any(item.name == name for item in listed):
             current = [item.name for item in self.tools or ()]
             near = [
                 self.gateway.discovery.dotted(item)

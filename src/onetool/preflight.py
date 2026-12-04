@@ -24,19 +24,16 @@ HELPERS = {"call_tool", "call_tools", "set_format", "results", "ot"}
 
 
 def bound_names(tree: ast.AST) -> set[str]:
-    bound = {
-        node.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
-    }
-    bound.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
-    bound.update(
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-    )
+    """Every name the code binds: assigned, an argument, defined, imported or caught."""
+    bound: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import | ast.ImportFrom):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound.add(node.id)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            bound.add(node.name)
+        elif isinstance(node, ast.Import | ast.ImportFrom):
             bound.update(item.asname or item.name.split(".")[0] for item in node.names)
         elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
             bound.add(node.name)
@@ -67,10 +64,10 @@ def call_form(name: str, servers: set[str]) -> tuple[str, str | None] | None:
     return None
 
 
-def misuses(tree: ast.AST, servers: set[str]) -> list[dict[str, Any]]:
+def misuses(tree: ast.AST, servers: set[str], bound: set[str]) -> list[dict[str, Any]]:
     """Call forms models get wrong: a tool name called bare, `server.` copied literally,
-    and a client tool such as search called as a Python function."""
-    bound = bound_names(tree)
+    and a client tool such as search called as a Python function. `bound` is
+    bound_names(tree)."""
     found = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -117,10 +114,10 @@ def gateway_dot(name: str, servers: set[str]) -> str:
 
 
 def references(
-    tree: ast.AST, servers: set[str]
+    tree: ast.AST, servers: set[str], bound: set[str]
 ) -> list[tuple[ast.Call, str | None, list[str] | None]]:
-    """Names bound by submitted code conservatively make namespace references unresolved."""
-    bound = bound_names(tree)
+    """Names bound by submitted code (`bound`, from bound_names) conservatively make
+    namespace references unresolved."""
     found: list[tuple[ast.Call, str | None, list[str] | None]] = []
 
     def keys(node: ast.AST | None) -> list[str] | None:
@@ -203,9 +200,10 @@ def references(
 def analyze(
     tree: ast.AST, tools: dict[str, Tool], servers: set[str], unknown: set[str]
 ) -> dict[str, list[dict[str, Any]]]:
-    errors: list[dict[str, Any]] = misuses(tree, servers)
+    bound = bound_names(tree)
+    errors: list[dict[str, Any]] = misuses(tree, servers, bound)
     warnings: list[dict[str, Any]] = []
-    for node, name, arguments in references(tree, servers):
+    for node, name, arguments in references(tree, servers, bound):
         location = {"line": node.lineno, "column": node.col_offset + 1}
         if name is None:
             warnings.append(

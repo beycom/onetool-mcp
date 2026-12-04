@@ -80,6 +80,9 @@ ARGUMENT_ERROR = re.compile(
 )
 READ_ONLY = {"search", "help", "check", "onetool_status"}
 LARGE_RESULTS = {"execute", "onetool_results"}
+# The tools CodeMode synthesizes, the only ones ClientHints changes: upstream tools pass
+# through it on every execute (CodeMode's own catalog reads), and never reach the client.
+CODE_TOOLS = {"execute", "search", "help", "check"}
 
 
 def client_hints(config: LoadedConfig, name: str) -> dict[str, Any]:
@@ -153,6 +156,8 @@ class ClientHints(Transform):
         return self.decorate(tool) if tool is not None else None
 
     def decorate(self, tool: Tool) -> Tool:
+        if tool.name not in CODE_TOOLS:
+            return tool
         if tool.name == "execute" and self.gateway.config.model.session.enabled:
             tool = self.with_session(tool)
         meta = client_hints(self.gateway.config, tool.name)
@@ -424,6 +429,7 @@ class Gateway:
         self.operations = Operations(self)
         self.stats = Usage(self)
         self.backends = self.build_backends(config)
+        self.protection.refresh()
         self.sandbox = OneToolSandbox(self)
         self.reports = Status(self)
 

@@ -50,7 +50,10 @@ class Protection:
         return [snapshot for snapshot in snapshots if snapshot is not None]
 
     def refresh(self) -> None:
-        """The only writer of both redactors' values. Recompiles only on a change."""
+        """The only writer of both redactors' values. Recompiles only on a change.
+
+        Called whenever the values can change: at start, after a server's definition
+        resolves, and on reload or a server change."""
         snapshots = self.snapshots()
         masks = set(self.gateway.config.secret_values)
         for snapshot in snapshots:
@@ -60,7 +63,6 @@ class Protection:
         self.protector.values = tuple(sorted(protected, key=len, reverse=True))
 
     def protect_value(self, value: Any) -> Any:
-        self.refresh()
         if not self.protector.values:
             return value
         entries = self.gateway.results.entries

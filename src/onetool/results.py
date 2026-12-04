@@ -125,6 +125,9 @@ class ResultFiles:
         self.entries: OrderedDict[str, ResultEntry] = OrderedDict()
         self.total = 0
         self.tombstones: OrderedDict[str, str] = OrderedDict()
+        # The last stored result read, parsed: paging one result parses its file once.
+        # Files never change; append gives the handle a new entry.
+        self.last: tuple[ResultEntry, dict[str, Any], str] | None = None
 
     def close(self) -> None:
         if self.directory is not None:
@@ -135,6 +138,7 @@ class ResultFiles:
             self.lock = None
         self.entries.clear()
         self.tombstones.clear()
+        self.last = None
         self.total = 0
         self.directory = None
 
@@ -297,6 +301,8 @@ class ResultFiles:
         """Delete a handle's file and entry, and record why in its tombstone."""
         entry = self.entries.pop(handle)
         entry.path.unlink(missing_ok=True)
+        if self.last is not None and self.last[0] is entry:
+            self.last = None
         self.total -= entry.size
         self.tombstones[handle] = reason
         while len(self.tombstones) > self.tombstone_limit:
@@ -313,12 +319,15 @@ class ResultFiles:
 
     def _snapshot(self, handle: str | None) -> tuple[ResultEntry, dict[str, Any], str]:
         entry = self._entry(handle)
+        if self.last is not None and self.last[0] is entry:
+            return self.last
         try:
             envelope = json.loads(entry.path.read_text())
         except (OSError, ValueError):
             raise ToolError("Stored result unavailable") from None
         text = "\n".join(block["text"] for block in envelope["content"] if block["type"] == "text")
-        return entry, envelope, text
+        self.last = (entry, envelope, text)
+        return self.last
 
     def fit(self, data: dict[str, Any]) -> dict[str, Any]:
         # JMESPath can repeat references: never normalize/serialize an unbounded answer.

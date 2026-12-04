@@ -38,7 +38,7 @@ from pydantic_monty import (
 from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
 from onetool.names import dot_callable, split
-from onetool.preflight import call_form, misuses, prepare, references
+from onetool.preflight import bound_names, call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
 from onetool.session import HOST_CALL_LIMIT, PythonSession, hold
 from onetool.shared import NOTICE, PRINTED
@@ -246,9 +246,10 @@ def scope_catalog(gateway: Gateway, tree: ast.AST) -> bool:
     call to one server does not wait for every other server's catalog. Any computed or
     unknown name needs the full catalog, for dispatch and for suggestions.
     """
-    found = references(tree, set(gateway.backends))
+    configured, bound = set(gateway.backends), bound_names(tree)
+    found = references(tree, configured, bound)
     # Misspelled call forms name the tool they meant; a misused lookup names none.
-    misused = [item["tool"] for item in misuses(tree, set(gateway.backends))]
+    misused = [item["tool"] for item in misuses(tree, configured, bound)]
     named = {
         node.id
         for node in ast.walk(tree)

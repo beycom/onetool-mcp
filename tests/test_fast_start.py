@@ -173,6 +173,23 @@ async def test_a_slow_listing_neither_holds_the_catalog_nor_fails_the_server(
             assert backend.state == "ready"
 
 
+async def test_an_unchanged_listing_leaves_the_cache_file_alone(tmp_path: Path) -> None:
+    from fastmcp import Client
+
+    from onetool.config import load_for_serve
+    from onetool.gateway import built
+
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    with built(load_for_serve(config)) as gateway:
+        async with Client(gateway.server, timeout=20, mode=MODE) as client:
+            await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
+            await asyncio.gather(*gateway.backends["alpha"].checks)
+            saved = cache_file(tmp_path).stat().st_mtime_ns
+            assert [prompt.name for prompt in await client.list_prompts()] == ["alpha_greeting"]
+            assert cache_file(tmp_path).stat().st_mtime_ns == saved
+
+
 async def test_reentering_an_open_connection_keeps_a_failure(tmp_path: Path) -> None:
     """A request that enters the server's open connection after a failure (here, a second
     prompt listing that waited on the same connect) does not mark the server ready again;

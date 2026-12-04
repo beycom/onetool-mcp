@@ -8,7 +8,7 @@ import pytest
 from mcp import types as mt
 from test_gateway import connected, execute, local, stdio
 
-from onetool.preflight import references
+from onetool.preflight import bound_names, references
 
 
 @pytest.mark.parametrize(
@@ -91,7 +91,8 @@ async def test_native_syntax_failure_has_no_upstream_activity(tmp_path: Path) ->
 
 
 def test_static_walk_leaves_computed_and_shadowed_names_unresolved() -> None:
-    calls = references(ast.parse('alpha={}\nalpha.get("a")\ncall_tool(name, args)'), {"alpha"})
+    tree = ast.parse('alpha={}\nalpha.get("a")\ncall_tool(name, args)')
+    calls = references(tree, {"alpha"}, bound_names(tree))
     assert len(calls) == 2 and all(name is None for _, name, _ in calls)
 
 

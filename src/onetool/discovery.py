@@ -101,44 +101,37 @@ def argument_line(schema: dict[str, Any], required: bool, meaning: str | None) -
     return f"{head}: {meaning}" if meaning else head
 
 
-def rank(tools: list[Tool], query: str, context: dict[str, str] | None = None) -> list[Tool]:
-    """BM25 over name, description, argument names and the server's own description.
+def document(tool: Tool, context: str) -> list[str]:
+    """The words search ranks a tool by: name, description, argument names and the
+    server's own description."""
+    return words(
+        " ".join(
+            [tool.name, tool.description or "", *tool.parameters.get("properties", {}), context]
+        )
+    )
+
+
+def rank(tools: list[Tool], documents: list[list[str]], query: str) -> list[Tool]:
+    """BM25 over each tool's document.
 
     Stand-in: FastMCP's BM25 index is private and its Search renderer cannot carry a call
     line. Upstream gap: planning [gateway]-proxied-tools evidence.md, search.
     """
-    context = context or {}
-    documents = [
-        words(
-            " ".join(
-                [
-                    tool.name,
-                    tool.description or "",
-                    *tool.parameters.get("properties", {}),
-                    context.get(tool.name, ""),
-                ]
-            )
-        )
-        for tool in tools
-    ]
     if not documents:
         return []
     average = sum(map(len, documents)) / len(documents) or 1
     frequency = Counter(word for document in documents for word in set(document))
+    terms = set(words(query))
     scores = []
-    for tool, document in zip(tools, documents, strict=True):
-        counts = Counter(document)
+    for tool, text in zip(tools, documents, strict=True):
+        counts = Counter(text)
         score = 0.0
-        for word in set(words(query)):
+        for word in terms:
             if counts[word]:
                 idf = math.log(
                     1 + (len(documents) - frequency[word] + 0.5) / (frequency[word] + 0.5)
                 )
-                tf = (
-                    counts[word]
-                    * 2.5
-                    / (counts[word] + 1.5 * (0.25 + 0.75 * len(document) / average))
-                )
+                tf = counts[word] * 2.5 / (counts[word] + 1.5 * (0.25 + 0.75 * len(text) / average))
                 score += idf * tf
         if score > 0:
             scores.append((score, tool))
@@ -163,6 +156,9 @@ def marks(tool: Tool) -> list[str]:
 class Discovery:
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
+        # Each listed tool's search words, by tool object: lists are kept, so a tool object
+        # stands for its text. Only the last search's tools are kept.
+        self.documents: dict[int, tuple[Tool, str, list[str]]] = {}
 
     # Client tools, synthesized by CodeMode beside execute.
 
@@ -363,6 +359,18 @@ class Discovery:
             "Find exact names with search or ot.search(words)"
         )
 
+    def texts(self, tools: list[Tool]) -> list[list[str]]:
+        """Each tool's search words, reusing the last search's for an unchanged tool."""
+        kept: dict[int, tuple[Tool, str, list[str]]] = {}
+        for tool in tools:
+            context = self.owner(tool.name).config.description or ""
+            entry = self.documents.get(id(tool))
+            if entry is None or entry[0] is not tool or entry[1] != context:
+                entry = (tool, context, document(tool, context))
+            kept[id(tool)] = entry
+        self.documents = kept
+        return [kept[id(tool)][2] for tool in tools]
+
     async def search(
         self, query: str, detail: str = "default", limit: int = 8, read_only: bool = False
     ) -> dict[str, Any]:
@@ -370,8 +378,7 @@ class Discovery:
         tools = list((await self.everything()).values())
         if read_only:
             tools = [tool for tool in tools if "read_only" in marks(tool)]
-        context = {tool.name: self.owner(tool.name).config.description or "" for tool in tools}
-        hits = rank(tools, query, context)
+        hits = rank(tools, self.texts(tools), query)
         # Hit count and time only: a query can hold private words.
         event(
             self.gateway.logger,
@@ -408,14 +415,18 @@ class Discovery:
     async def help(self, query: str | None = None, detail: str = "default") -> dict[str, Any]:
         gateway = self.gateway
         tools = self.known()
-        servers = {
-            name: {key: status[key] for key in OVERVIEW if key in status}
-            for name in gateway.backends
-            if (status := gateway.reports.server_status(name))
-        }
+
+        def overview() -> dict[str, dict[str, Any]]:
+            """Every server's overview fields; built only where help shows servers."""
+            return {
+                name: {key: status[key] for key in OVERVIEW if key in status}
+                for name in gateway.backends
+                if (status := gateway.reports.server_status(name))
+            }
+
         if not query:
             data: dict[str, Any] = {
-                "servers": servers,
+                "servers": overview(),
                 "usage": gateway.usage(),
                 "rules": [
                     "return selects the answer; print is for diagnostics, captured and bounded",
@@ -428,7 +439,7 @@ class Discovery:
             }
         elif (name := self.resolve(query)) in tools:
             data = self.tool_detail(tools[name], detail)
-        elif query in servers:
+        elif query in gateway.backends:
             backend = gateway.backends[query]
             data = {
                 **gateway.reports.server_detail(query),
@@ -452,6 +463,7 @@ class Discovery:
                 data["next_action"] = f'onetool_servers(action="enable", name="{query}")'
         else:
             lowered = query.casefold()
+            servers = overview()
             close = set(difflib.get_close_matches(query, list(tools) + list(servers), n=5))
             data = {
                 "servers": {

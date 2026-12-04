@@ -14,9 +14,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from onetool.config import ConfigError, LoadedConfig
+
+try:
+    import fcntl
+except ImportError:  # Windows: one writer per log file is assumed there.
+    fcntl = None  # type: ignore[assignment]
 
 
 class Redactor:
@@ -195,23 +200,27 @@ class SharedFileHandler(logging.FileHandler):
     def __init__(self, path: str, max_bytes: int, backups: int):
         super().__init__(path, mode="a", encoding="utf-8")
         self.max_bytes, self.backups = max_bytes, backups
-        self.lock_path = path + ".lock"
+        # Opened once; logging's handler lock keeps one emit at a time on it.
+        self.lock_file: IO[str] | None = open(path + ".lock", "a") if fcntl is not None else None
 
     def emit(self, record: logging.LogRecord) -> None:
-        try:
-            import fcntl
-        except ImportError:  # Windows: one writer per file is assumed there.
+        if self.lock_file is None:
             super().emit(record)
             return
-        with open(self.lock_path, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                self.reopen_if_moved()
-                if self.stream is not None and self.stream.tell() >= self.max_bytes:
-                    self.rotate()
-                super().emit(record)
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+        fcntl.flock(self.lock_file, fcntl.LOCK_EX)
+        try:
+            self.reopen_if_moved()
+            if self.stream is not None and self.stream.tell() >= self.max_bytes:
+                self.rotate()
+            super().emit(record)
+        finally:
+            fcntl.flock(self.lock_file, fcntl.LOCK_UN)
+
+    def close(self) -> None:
+        if self.lock_file is not None:
+            self.lock_file.close()
+            self.lock_file = None
+        super().close()
 
     def reopen_if_moved(self) -> None:
         try:
