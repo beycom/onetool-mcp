@@ -68,6 +68,38 @@ def first_sentence(text: str | None) -> str:
     return line[: match.start() + 1] if match else line
 
 
+def type_name(schema: dict[str, Any]) -> str:
+    """An argument's type in a few characters, as FastMCP's search renders it: `string`,
+    `string[]`, `integer?` for a nullable one, `any`."""
+    kind = schema.get("type")
+    if kind == "array":
+        return type_name(schema.get("items") or {}) + "[]"
+    if isinstance(kind, str):
+        return kind
+    if isinstance(kind, list):
+        return "|".join(map(str, kind))
+    options = schema.get("anyOf") or schema.get("oneOf")
+    if options:
+        names = list(dict.fromkeys(type_name(option) for option in options))
+        present = [name for name in names if name != "null"]
+        return "|".join(present) + "?" if len(present) < len(names) else "|".join(names)
+    return "object" if "$ref" in schema or "properties" in schema else "any"
+
+
+def argument_line(schema: dict[str, Any], required: bool, meaning: str | None) -> str:
+    """`string, one of "a"/"b", required: What it means.` for one argument."""
+    parts = [type_name(schema)]
+    enum = schema.get("enum")
+    if isinstance(enum, list) and 0 < len(enum) <= 8:
+        parts.append("one of " + "/".join(json.dumps(value, default=str) for value in enum))
+    if required:
+        parts.append("required")
+    elif schema.get("default") is not None:
+        parts.append("default " + json.dumps(schema["default"], default=str))
+    head = ", ".join(parts)
+    return f"{head}: {meaning}" if meaning else head
+
+
 def rank(tools: list[Tool], query: str, context: dict[str, str] | None = None) -> list[Tool]:
     """BM25 over name, description, argument names and the server's own description.
 
@@ -252,6 +284,17 @@ class Discovery:
             for name, argument in (item.arguments.items() if item is not None else ())
             if argument.description and name in properties
         }
+        if self.gateway.config.model.search_return_args == "full":
+            # Every argument with its meaning; a description the user wrote wins.
+            notes = {
+                name: argument_line(
+                    schema,
+                    name in required,
+                    notes.get(name) or first_sentence(schema.get("description")),
+                )
+                for name, schema in properties.items()
+            }
+            shown, more = [], None
         return compact(
             {
                 "name": tool.name,

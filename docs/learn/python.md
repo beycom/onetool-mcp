@@ -14,6 +14,7 @@ Each hit has:
 
 - `call`, the exact line to write, with the required arguments, such as `await alpha.add(a=..., b=...)`;
 - `optional`, up to three optional argument names and how many more there are;
+- `arguments`, what an argument means, when you described it in the config. With `search_return_args: full`, every argument is listed instead of `optional`: its type, whether it is required or its default, and the first sentence of its description;
 - `returns`, what Python receives;
 - the first sentence of the description, or the whole description if you wrote one in the config;
 - `marks`, the server's `read_only` and `destructive` flags.

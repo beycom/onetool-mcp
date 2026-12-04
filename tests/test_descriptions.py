@@ -56,6 +56,23 @@ async def test_a_hit_is_small_and_the_reply_is_bounded(tmp_path: Path) -> None:
         assert len(json.dumps(wide["tools"])) <= 4000 or len(wide["tools"]) == 1
 
 
+async def test_search_return_args_full_shows_what_each_argument_means(tmp_path: Path) -> None:
+    """`search_return_args: full`: every argument with its type, required or default, and
+    the server's first sentence; a description the user wrote wins."""
+    alpha = stdio(tools={"configure": {"arguments": {"o2": {"description": "Written."}}}})
+    data = {"search_return_args": "full", "servers": {"alpha": alpha}}
+    async with local(tmp_path, data) as (client, _, _):
+        hit = (await client.call_tool("search", {"query": "configure setting"})).data["tools"][0]
+        assert "optional" not in hit
+        assert hit["arguments"]["name"] == "string, required: The setting's name."
+        assert hit["arguments"]["o1"] == 'string, default "": First option.'
+        assert hit["arguments"]["o2"] == 'string, default "": Written.'
+        assert list(hit["arguments"]) == ["name", *(f"o{i}" for i in range(1, 11))]
+        listed = (await client.call_tool("help", {"query": "alpha"})).data["tools"]
+        configure = next(item for item in listed if item["name"] == "alpha_configure")
+        assert configure["arguments"] == hit["arguments"]  # The server listing too
+
+
 async def test_search_reads_server_descriptions_and_plurals(tmp_path: Path) -> None:
     alpha = stdio(
         description="Arithmetic helpers", tools={"echo": {"description": "Echo an issue."}}

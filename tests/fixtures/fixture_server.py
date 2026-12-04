@@ -6,7 +6,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -14,6 +14,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import Tool, ToolResult
 from mcp import types as mt
 from mcp.types import ImageContent, TextContent
+from pydantic import Field
 
 
 def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMCP:
@@ -177,8 +178,8 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
 
     @server.tool
     def configure(
-        name: str,
-        o1: str = "",
+        name: Annotated[str, Field(description="The setting's name. Case matters.")],
+        o1: Annotated[str, Field(description="First option. Empty keeps it.")] = "",
         o2: str = "",
         o3: str = "",
         o4: str = "",

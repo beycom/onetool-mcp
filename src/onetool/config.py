@@ -245,6 +245,8 @@ class GatewayConfig(StrictModel):
     descriptions: dict[str, str] = Field(default_factory=dict)
     client_hints: bool = True
     mode: Mode = "code"
+    # How search hits and server listings show arguments: names, or each one's meaning.
+    search_return_args: Literal["names", "full"] = "names"
     # Answer tool lists and search from a small cache, and start a server on first use.
     fast_start: bool = True
     version: int
