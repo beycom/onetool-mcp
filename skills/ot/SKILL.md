@@ -42,9 +42,13 @@ If you already know the call, skip the search. If a name or argument is wrong, n
 
   ```python
   import asyncio
+
   first, second = await asyncio.gather(alpha.add(a=1, b=2), beta.add(a=3, b=4))
   batch = await call_tools([("alpha_add", {"a": n, "b": 1}) for n in range(5)])
-  return {"gathered": [first["value"], second["value"]], "batch": [item["value"]["value"] for item in batch]}
+  return {
+      "gathered": [first["value"], second["value"]],
+      "batch": [item["value"]["value"] for item in batch],
+  }
   ```
 
 - **Get the return shape right; it is the usual cause of a failed run.** Read Returns in the `search` output:

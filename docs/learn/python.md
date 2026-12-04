@@ -73,6 +73,7 @@ Independent calls can run at once with `asyncio.gather`, or as a batch with `cal
 
 ```python
 import asyncio
+
 first, second = await asyncio.gather(alpha.add(a=1, b=2), beta.add(a=3, b=4))
 batch = await call_tools([("alpha_add", {"a": n, "b": 1}) for n in range(3)], concurrency=2)
 return {"gathered": [first["value"], second["value"]], "batch": [i["status"] for i in batch]}

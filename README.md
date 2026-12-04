@@ -10,6 +10,7 @@ The agent asks `search` for a tool, then writes Python that calls it. This is a 
 
 ```py
 import asyncio
+
 repos = [("PrefectHQ", "fastmcp"), ("modelcontextprotocol", "python-sdk"), ("astral-sh", "uv")]
 releases = await asyncio.gather(*[github.get_latest_release(owner=o, repo=r) for o, r in repos])
 return {repo: release["tag_name"] for (_, repo), release in zip(repos, releases)}
