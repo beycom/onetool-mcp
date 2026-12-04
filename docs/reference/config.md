@@ -21,7 +21,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server. Never masked. |
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
 | `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
-| `execution`, `session`, `logging`, `stats` | | See below |
+| `execution`, `session`, `logging`, `stats`, `shared` | | See below |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
@@ -63,7 +63,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `url` | required | HTTPS, or HTTP to a loopback address. No user, password or fragment. |
 | `headers` | `{}` | Header values |
 | `auth` | none | `{type: oauth, scopes: [...]}`, or `{type: basic, username, password}`; not beside an `Authorization` header |
-| `command` | none | Start this [local server](../learn/servers.md#a-local-http-server-onetool-starts) on first use and stop it with OneTool; `url` must then be `localhost` |
+| `command` | none | Start this [local server](../learn/servers.md#a-local-http-server-onetool-starts) on first use and stop it with OneTool; `url` must then be `localhost`, `127.0.0.1` or `::1` |
 | `args`, `cwd`, `env`, `inherit_env` | as for stdio | How `command` starts; only with `command` |
 
 Patterns in `proxy`, `allow_tools` and `tools` match the cleaned name or the server's own. A `proxy` pattern never shows a tool `allow_tools` hides. A pattern that matches nothing is a status warning.

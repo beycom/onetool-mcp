@@ -59,12 +59,4 @@ The next result starts with a line saying why: a time or memory limit, a timeout
 
 A failure carries a `category` and a `next_action`, in the result's `_meta.onetool`, in a server's `failure`, or in `last_failure` of `onetool_status`. A later success does not clear the last failure.
 
-| Category | What to do |
-| --- | --- |
-| `unavailable` | Check the command or endpoint, then enable the server |
-| `authentication` | Check the credentials and the system keyring, then enable the server |
-| `timeout` | Check the target's state for calls that were sent; review the timeouts |
-| `cancelled` | Check the target's state; don't repeat the call |
-| `outcome_unknown` | Check the target's state; don't repeat the call |
-| `sandbox_limit` | Do less in one execution, or review the execution limits |
-| `config` | Validate the config and the exact tool and argument names |
+Each category and what to do about it is listed in [tools](../reference/tools.md), generated from the source.

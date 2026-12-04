@@ -144,15 +144,7 @@ saved = await results.write({"items": [{"name": "first", "count": 2}]}, source="
 return await results.query(saved["handle"], expression="items[0].count")
 ```
 
-| Action | Does |
-| --- | --- |
-| `read` | Lines by `offset` and `limit` (100, at most 500), or `tail` |
-| `grep` | Lines matching a regular expression, with up to 50 lines of `context` |
-| `slice` | Lines `"N:M"`, Markdown section `"#N"`, or the section whose heading contains some text |
-| `toc` | Markdown headings, or the keys, types and sizes of structured data |
-| `query` | A JMESPath expression over stored JSON or YAML |
-| `write`, `append` | Store a value, or add text to a stored one |
-| `list`, `inspect`, `delete`, `purge` | Manage stored results |
+Its actions (`read`, `grep`, `slice`, `toc`, `query`, `write`, `append`, `list`, `inspect`, `delete` and `purge`) are listed in [tools](../reference/tools.md).
 
 None of these reruns the original call. The files live under `runtime/results/` beside the config, one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 256 MiB, drops the oldest files first, and does not keep a single result over 16 MiB. Handles last until the process exits, and an orderly exit deletes the folder.
 
@@ -199,9 +191,9 @@ return await alpha.add(a=2, b=3)
 
 ## Names
 
-Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. An old name fails with the new one in the error. There are no fuzzy matches, aliases or abbreviations.
+Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. An old name fails with the new one in the error. There are no fuzzy matches, aliases or abbreviations unless [`fuzzy_rename`](servers.md#choose-which-tools-the-model-sees) is on.
 
-A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Server names cannot be `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
+A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Server names cannot be `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
 
 ## Time limits and unknown outcomes
 

@@ -46,11 +46,9 @@ State a fact once, on its owning page, and link to it elsewhere. Pages pull in f
 - A bold lead-in is fine when it names the item, ends with a period and is followed by new detail. Don't bold to emphasise.
 - Avoid puffery, hedges and filler: "seamless", "robust", "it is important to note", "could potentially".
 
-The `ps-unslop` skill in planning has the longer checklist. Apply its pattern list; its advice on opinions and first person suits essays more than reference docs.
-
 ## Numbers
 
-Every number must come from a test or a measurement someone can repeat. Speed, size, token and memory figures come from `just bench` (`scripts/bench.py`) and live in `docs/benchmarks.md` with the date, machine and versions. Other pages quote a figure and link there. A one-off live measurement, such as the README example, says it was a real run. Rerun the benchmark and update every quoted figure when a change could move it. Don't quote tool counts that will drift, except as a measurement.
+Every number must come from a test or a measurement someone can repeat. Speed, size, token and memory figures come from `just bench` (`scripts/bench.py`) and live in `docs/results/benchmarks.md` with the date, machine and versions. Other pages quote a figure and link there. A one-off live measurement, such as the README example, says it was a real run. Rerun the benchmark and update every quoted figure when a change could move it. Don't quote tool counts that will drift, except as a measurement.
 
 ## Examples are tested
 
@@ -64,7 +62,7 @@ Every number must come from a test or a measurement someone can repeat. Speed, s
 | `py` | Python against real servers, not run; run it by hand before publishing |
 | `jsonc`, `toml`, `sh`, `text` | Not run: client configs, commands and output |
 
-Link checks resolve local paths and heading anchors. The checker drops `_` from anchors where GitHub keeps it, so don't link to a heading that contains an underscore. `tests/test_guidance.py` checks that `docs/python.md` names every unsupported Python feature.
+Link checks resolve local paths and heading anchors. The checker drops `_` from anchors where GitHub keeps it, so don't link to a heading that contains an underscore. `tests/test_guidance.py` checks that `docs/learn/python.md` names every unsupported Python feature.
 
 Never use credentials, `example.com`, invented tools or stale commands. Check each command against `justfile`, `pyproject.toml` or the code.
 

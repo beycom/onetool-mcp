@@ -12,14 +12,7 @@ OneTool runs as a child of your MCP client, one process per client session. This
 
 It shows the overall state (`ok` or `degraded`), warnings, the last failure, each server's state and timeouts, which `${NAME}` variables are set (never their values), the sandbox limits and modules, the Python session's age, versions, paths and recent usage. Neither tool starts a server or opens a connection.
 
-| Server state | Meaning |
-| --- | --- |
-| `lazy` | Configured and enabled, not started yet. The first call starts it. Its tools may already be known from the [cache](#fast-start). |
-| `connecting` | Being started by an enable or restart. |
-| `ready` | Connected. |
-| `error` | The last connection or call failed; see `last_error` and `failure`. |
-| `needs_login` | A sign-in server with no stored login. Enable it to open the browser login. |
-| `disabled` | Off in the config or for this session. |
+A server is `lazy`, `connecting`, `ready`, `error`, `needs_login` or `disabled`; [tools](../reference/tools.md) says what each state means.
 
 Only `error` and `needs_login` make the gateway `degraded`.
 
@@ -31,14 +24,7 @@ Only `error` and `needs_login` make the gateway `degraded`.
 {"tool": "onetool_servers", "arguments": {"action": "list"}}
 ```
 
-| Action | Does |
-| --- | --- |
-| `list` | Every server with its state. Connects nothing. |
-| `status` | One server's state, tool count, last error, instructions and `renamed` map. Connects nothing. |
-| `enable` | Connect a server now and report its tool count. For a sign-in server, this starts the login. |
-| `disable` | Hide a server from search and calls, then close it. |
-| `restart` | Reread the server's entry from disk and reconnect it, or every enabled server with no name. The Python session is kept. |
-| `refresh` | Read a server's tool list again, or every server's with no name. |
+Its actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`; [tools](../reference/tools.md) says what each does.
 
 Disable and restart let that server's running calls finish for up to `execution.drain_seconds` (5 by default), then cancel the rest. A cancelled call's outcome is unknown; don't repeat it. Calls to other servers carry on. These changes last until the next reload or process restart; to make one permanent, set `enabled: false` in the config.
 
