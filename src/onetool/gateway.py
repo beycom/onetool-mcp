@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.experimental.transforms.code_mode import CodeMode
 from fastmcp.server.dependencies import get_context, get_http_headers
@@ -750,3 +750,15 @@ def serve_attached(config: LoadedConfig) -> None:
         return
     with logging_context(config) as (logger, _, _):
         attach_proxy(info, logger).run(transport="stdio", show_banner=False, log_level="CRITICAL")
+
+
+async def call_once(
+    config: LoadedConfig, tool: str, arguments: dict[str, Any]
+) -> mt.CallToolResult:
+    """One tool call to a private gateway in this process, for `onetool run` when no
+    shared gateway runs; it pays the full start-up."""
+    with built(config) as gateway:
+        event(gateway.logger, "gateway_private", transport="memory")
+        async with Client(gateway.server) as client:
+            result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments)
+            return result

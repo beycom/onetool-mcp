@@ -158,7 +158,7 @@ def test_every_command_has_one_function() -> None:
     help_text = build_parser().format_help()
     for name in COMMANDS:
         assert name in help_text
-        extra = ["status"] if name == "secrets" else []
+        extra = {"secrets": ["status"], "search": ["query"]}.get(name, [])
         assert build_parser().parse_args([name, *extra]).command == name
 
 

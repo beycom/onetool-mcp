@@ -27,8 +27,8 @@ from onetool.backend import answers
 from onetool.shared import DISCOVERY, LOCK, discover, held
 
 
-def log_file(path: Path) -> IO[str]:
-    return open(path, "w")
+def log_file(path: Path, mode: str = "w") -> IO[str]:
+    return open(path, mode)
 
 
 @asynccontextmanager
@@ -296,7 +296,7 @@ def test_discovery_is_stale_without_its_lock_and_checks_the_version(tmp_path: Pa
     assert discover(runtime) is None  # Nobody holds the lock: left from a crash.
     if sys.platform == "win32":
         pytest.skip("no file locks on Windows")
-    with open(runtime / LOCK, "a") as lock:
+    with log_file(runtime / LOCK, "a") as lock:
         assert held(lock)
         with pytest.raises(RuntimeError, match=rf"0\.0 and this is {__version__}"):
             discover(runtime)
@@ -517,3 +517,112 @@ async def test_the_project_folder_reference_is_each_clients_folder(tmp_path: Pat
             status = (await first.call_tool("onetool_status", {})).structured_content
             assert status["servers"]["files"]["instances"] == 2
     assert str(tmp_path / "one") not in (tmp_path / "shared.log").read_text()
+
+
+async def cli(
+    config: Path, *args: str, stdin: str | None = None, env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
+    """`onetool ARGS --config CONFIG` as a shell agent runs it: exit code, stdout, stderr."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "onetool",
+        *args,
+        "--config",
+        str(config),
+        cwd=config.parent,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, **(env or {})},
+    )
+    out, err = await process.communicate(stdin.encode() if stdin is not None else b"")
+    assert process.returncode is not None
+    return process.returncode, out.decode(), err.decode()
+
+
+async def test_cli_calls_the_shared_gateway(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    events = tmp_path / "events.jsonl"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio(events)}}))
+    async with shared_gateway(config):
+        # Session notices go to stderr with print output; stdout holds the value alone.
+        code, out, err = await cli(config, "run", "-c", "return 1 + 1")
+        assert (code, out, err) == (0, "2\n", "")
+        code, out, err = await cli(config, "run", "-c", 'print("note")\nreturn {"a": 1}')
+        assert (code, json.loads(out)) == (0, {"a": 1})
+        assert err.startswith("[Python session reset") and err.endswith("note\n")
+        code, out, _ = await cli(config, "run", stdin="return await alpha.add(a=1, b=2)")
+        assert (code, json.loads(out)) == (0, {"value": 3})
+
+        # A named session keeps names across calls; without one, each call starts fresh.
+        assert (await cli(config, "run", "--session", "s1", "-c", "x = 41"))[0] == 0
+        assert (await cli(config, "run", "-c", "return x + 1", env={"ONETOOL_SESSION": "s1"}))[
+            :2
+        ] == (0, "42\n")
+        assert (await cli(config, "run", "-c", "y = 1"))[0] == 0
+        code, out, err = await cli(config, "run", "-c", "return y")
+        assert (code, out) == (1, "") and "NameError" in err
+
+        code, out, _ = await cli(config, "run", "-c", 'return "y" * 100000')
+        receipt = json.loads(out)
+        assert code == 0 and Path(receipt["path"]).is_file()
+        reading = f"return (await results.read({receipt['handle']!r}))"
+        code, out, _ = await cli(config, "run", "-c", reading)
+        assert code == 0 and "yyyy" in out
+
+        code, out, _ = await cli(config, "search", "add")
+        assert code == 0 and json.loads(out)["tools"][0]["name"] == "alpha_add"
+        code, out, _ = await cli(config, "help")
+        assert code == 0 and "alpha" in json.loads(out)["servers"]
+
+        # Ctrl-C cancels the execution on the gateway and reports the outcome unknown.
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "onetool",
+            "run",
+            "--config",
+            str(config),
+            "-c",
+            "return await alpha.delay(seconds=30)",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        log = tmp_path / "shared.log"
+        await eventually(lambda: asyncio.sleep(0, "delay-start" in events.read_text()))
+        process.send_signal(signal.SIGINT)
+        out, err = await process.communicate()
+        assert (process.returncode, out) == (130, b"") and b"outcome is unknown" in err
+        await eventually(lambda: asyncio.sleep(0, "execution_cancelled" in log.read_text()))
+        await eventually(lambda: asyncio.sleep(0, "delay-cancelled" in events.read_text()))
+    assert "y" * 100 not in log.read_text() and "return" not in log.read_text()
+
+
+async def test_cli_exit_codes(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    # No shared gateway: the call runs once in this process, and says so.
+    code, out, err = await cli(config, "run", "-c", "return 1 + 1")
+    assert (code, out) == (0, "2\n") and "its own process" in err
+    assert (await cli(config, "run", "-c", "raise ValueError('boom')"))[0] == 1
+    assert (await cli(tmp_path / "missing.yaml", "run", "-c", "1"))[0] == 2
+    assert (await cli(config, "run", "-f", str(tmp_path / "missing.py")))[0] == 2
+    assert (await cli(config, "run", "--project", str(tmp_path / "none"), "-c", "1"))[0] == 2
+    assert (await cli(config, "search"))[0] == 2
+
+    # A discovery file whose gateway holds the lock but does not answer.
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+    info = {"url": f"http://127.0.0.1:{port}/mcp", "token": "t", "pid": 1, "version": __version__}
+    (runtime / DISCOVERY).write_text(json.dumps(info))
+    with log_file(runtime / LOCK, "a") as lock:
+        assert held(lock)
+        code, out, err = await cli(config, "run", "-c", "return 1")
+        assert (code, out) == (3, "") and "did not answer" in err
+        (runtime / DISCOVERY).write_text(json.dumps({**info, "version": "0.0.0"}))
+        code, _, err = await cli(config, "help")
+        assert code == 3 and "stop the shared gateway" in err

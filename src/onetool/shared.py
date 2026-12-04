@@ -22,21 +22,20 @@ from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-import uvicorn
-from fastmcp import FastMCP
+from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth import AccessToken, TokenVerifier
-from fastmcp.server.dependencies import get_context
-from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
-from mcp.server.session import ServerSession
-from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
-from mcp.types import Implementation, InitializeRequest, InitializeResult
+from mcp.shared.exceptions import MCPError
 
 from onetool import __version__
 from onetool.diagnostics import event
 
 if TYPE_CHECKING:
+    from fastmcp import FastMCP
+    from fastmcp.server.middleware import CallNext, MiddlewareContext
+    from fastmcp.server.providers.proxy import StatefulProxyClient
+    from mcp.server.session import ServerSession
+    from mcp.types import CallToolResult, Implementation, InitializeRequest, InitializeResult
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 try:
@@ -51,6 +50,9 @@ PROJECT_HEADER = "x-onetool-project"
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The statuses FastMCP's Host and Origin guard refuses with, and what each refuses.
 REFUSALS = {421: "host", 403: "origin"}
+# The `_meta` key marking `execute`'s print output and session notices, so a client such
+# as `onetool run` can tell them from the returned value.
+PRINTED = "onetool/printed"
 
 
 def held(lock: IO[str]) -> bool:
@@ -125,6 +127,8 @@ class SharedGateway:
         FastMCP's Host and Origin guard is the app's outermost layer, so no FastMCP
         middleware sees its refusals; this wrapper does, and logs them.
         """
+        import uvicorn  # Only the serving side needs it; `onetool run` stays light.
+
         logger = self.auth.logger
 
         async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
@@ -174,6 +178,32 @@ def discover(runtime: Path) -> dict[str, Any] | None:
     return info
 
 
+class Unreachable(Exception):
+    """The shared gateway named in the discovery file did not answer, or the connection
+    dropped; a call that may have started has an unknown outcome."""
+
+
+async def call(
+    info: dict[str, Any], tool: str, arguments: dict[str, Any], client_id: str, project: str
+) -> CallToolResult:
+    """One tool call to the shared gateway, over a session of its own."""
+    headers = {
+        "Authorization": f"Bearer {info['token']}",
+        "X-OneTool-Client": client_id,
+        "X-OneTool-Project": project,
+    }
+    client = Client(StreamableHttpTransport(info["url"], headers=headers))
+    try:
+        async with client:
+            return await client.call_tool_mcp(tool, arguments)
+    except MCPError:
+        raise
+    except Exception as exc:
+        raise Unreachable(
+            f"the shared gateway at {info['url']} did not answer ({type(exc).__name__})"
+        ) from exc
+
+
 def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
     """A stdio server relaying one client to the shared gateway over one HTTP session.
 
@@ -181,6 +211,12 @@ def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
     that client's name and version, and then serves every request, so the gateway's list-change
     notifications reach this client. Nothing is retried.
     """
+    # Only attach needs the proxy; `onetool run` imports this module and stays light.
+    from fastmcp.server.dependencies import get_context
+    from fastmcp.server.middleware import Middleware
+    from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
+    from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
+
     headers = {
         "Authorization": f"Bearer {info['token']}",
         "X-OneTool-Client": secrets.token_hex(8),

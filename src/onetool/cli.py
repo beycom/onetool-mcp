@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 from onetool import __version__
 from onetool.config import ConfigError, LoadedConfig, load_for_serve
+
+if TYPE_CHECKING:
+    from mcp.types import CallToolResult
 
 # Used when no path is given: the project's own OneTool folder in the working directory.
 DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
@@ -37,6 +41,28 @@ def build_parser() -> argparse.ArgumentParser:
             mode.add_argument(
                 "--attach", action="store_true", help="use the shared gateway when one runs"
             )
+    for name, help_text in [
+        ("run", "run Python as execute does, through the shared gateway"),
+        ("search", "find tools by task"),
+        ("help", "show servers, or one server or tool"),
+    ]:
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
+        command.add_argument("--secrets", type=Path)
+        command.add_argument(
+            "--project", type=Path, help="the project folder; default: the current folder"
+        )
+        if name == "run":
+            code = command.add_mutually_exclusive_group()
+            code.add_argument("-c", dest="code", help="the code; default: read from stdin")
+            code.add_argument("-f", dest="file", type=Path, help="a file holding the code")
+            command.add_argument(
+                "--session",
+                default=os.environ.get("ONETOOL_SESSION") or None,
+                help="a named Python session to keep names in; default: $ONETOOL_SESSION",
+            )
+        else:
+            command.add_argument("query", nargs=None if name == "search" else "?")
     init = commands.add_parser("init", help="create a starter config explicitly")
     init.add_argument(
         "--config", type=Path, default=DEFAULT_CONFIG, help=f"default: {DEFAULT_CONFIG}"
@@ -102,9 +128,12 @@ def init(args: argparse.Namespace) -> int:
 
 
 def config_path(args: argparse.Namespace) -> Path | None:
-    """The --config path, else the default if it exists; None, with a message, otherwise."""
+    """The --config path, else $ONETOOL_CONFIG, else the default if it exists; None, with
+    a message, otherwise."""
     if args.config is not None:
         return cast(Path, args.config)
+    if os.environ.get("ONETOOL_CONFIG"):
+        return Path(os.environ["ONETOOL_CONFIG"])
     if not DEFAULT_CONFIG.is_file():
         print(
             f"No --config given and no config at {DEFAULT_CONFIG.absolute()}; "
@@ -172,9 +201,122 @@ def serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def run(args: argparse.Namespace) -> int:
+    if args.code is not None:
+        code = args.code
+    elif args.file is not None:
+        try:
+            code = args.file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"cannot read {args.file}: {type(exc).__name__}", file=sys.stderr)
+            return 2
+    elif sys.stdin.isatty():
+        print("give the code with -c CODE, -f FILE or on stdin", file=sys.stderr)
+        return 2
+    else:
+        code = sys.stdin.read()
+    # Without a named session, each call clears the project's CLI session first; calls
+    # from one project queue on it.
+    arguments: dict[str, Any] = {"code": code}
+    if args.session:
+        arguments["session"] = args.session
+    else:
+        arguments["reset"] = True
+    return call(args, "execute", arguments)
+
+
+def search(args: argparse.Namespace) -> int:
+    return call(args, "search", {"query": args.query})
+
+
+def help_command(args: argparse.Namespace) -> int:
+    return call(args, "help", {"query": args.query} if args.query else {})
+
+
+def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
+    """One tool call: to the shared gateway when one runs, else once in this process.
+
+    Exit codes: 0 success, 1 a tool or Python error, 2 usage or config, 3 the shared
+    gateway cannot be reached. Nothing is retried.
+    """
+    import asyncio
+    import hashlib
+
+    from mcp.shared.exceptions import MCPError
+
+    from onetool import shared
+
+    config = load(args)
+    if config is None:
+        return 2
+    project = (args.project or Path.cwd()).resolve()
+    if not project.is_dir():
+        print(f"the project folder {project} does not exist", file=sys.stderr)
+        return 2
+    try:
+        info = shared.discover(config.runtime)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 3
+    try:
+        if info is not None:
+            # One client ID per project folder, so its `client`-shared servers stay warm.
+            client_id = "cli-" + hashlib.sha256(str(project).encode()).hexdigest()[:16]
+            result = asyncio.run(shared.call(info, tool, arguments, client_id, str(project)))
+        else:
+            print("No shared gateway runs; running this call in its own process", file=sys.stderr)
+            # The private gateway's project folder is the one it starts in.
+            os.chdir(project)
+            from onetool.gateway import call_once
+
+            result = asyncio.run(call_once(config, tool, arguments))
+    except KeyboardInterrupt:
+        print("Interrupted; the call's outcome is unknown", file=sys.stderr)
+        return 130
+    except shared.Unreachable as exc:
+        print(f"{exc}; if the call had started, its outcome is unknown", file=sys.stderr)
+        return 3
+    except MCPError as exc:
+        print(exc.error.message, file=sys.stderr)
+        return 1
+    except Exception as exc:
+        from onetool.diagnostics import Redactor
+
+        reason = Redactor(config.secret_values)(str(exc))[:500]
+        print(f"call failed: {type(exc).__name__}: {reason}", file=sys.stderr)
+        return 1
+    return report(result)
+
+
+def report(result: CallToolResult) -> int:
+    """The result on stdout as the MCP tool returns it; print output and errors on stderr.
+
+    `execute` marks the code's print output, and its session notices, as content of its own.
+    """
+    from onetool import shared
+
+    parts = []
+    for item in result.content:
+        if item.type != "text":
+            parts.append(item.model_dump_json(by_alias=True))
+        elif (item.meta or {}).get(shared.PRINTED):
+            sys.stderr.write(item.text)
+        else:
+            parts.append(item.text)
+    if result.is_error:
+        print("".join(parts), file=sys.stderr)
+        return 1
+    if parts:
+        print("".join(parts))
+    return 0
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "secrets": secrets,
     "init": init,
     "check-config": check_config,
     "serve": serve,
+    "run": run,
+    "search": search,
+    "help": help_command,
 }

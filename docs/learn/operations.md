@@ -105,6 +105,8 @@ onetool serve --shared --config /abs/path/.onetool/onetool.yaml
 
 Then give each MCP client `onetool serve --attach --config /abs/path/.onetool/onetool.yaml`. The attach process starts no server and runs no Python; it relays its client to the shared gateway over one HTTP connection, including tool-list changes. In our measurements it starts in about 0.5 s, uses about 105 MiB and adds about 1.5 ms per call. When no shared gateway runs, `--attach` serves privately, exactly as `serve` does, and logs `gateway_private`. Nothing starts a shared gateway for you.
 
+A shell can use the shared gateway too: `onetool run`, `onetool search` and `onetool help` make one call each, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
+
 The shared gateway writes `runtime/gateway.json` beside the config, readable only by you, with its address, a token made at each start, its process ID and version, and holds `runtime/gateway.lock` while it runs. A second `--shared` for the same config fails, and so does an attach to a gateway of another OneTool version: stop the old gateway and start it again.
 
 Each server's `share` setting decides how clients split it:

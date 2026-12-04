@@ -40,6 +40,7 @@ from onetool.names import dot_callable, split
 from onetool.preflight import call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
 from onetool.session import HOST_CALL_LIMIT, PythonSession, hold
+from onetool.shared import PRINTED
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -851,9 +852,9 @@ class OneToolSandbox:
         printed = state.printed()
         if not printed:
             return result
-        return result.model_copy(
-            update={"content": [TextContent(type="text", text=printed), *result.content]}
-        )
+        # Marked, so a client such as `onetool run` can tell print output from the value.
+        output = TextContent(type="text", text=printed, _meta={PRINTED: True})
+        return result.model_copy(update={"content": [output, *result.content]})
 
     @staticmethod
     def render(result: ToolResult, state: Presentation) -> ToolResult:

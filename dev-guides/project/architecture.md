@@ -4,7 +4,7 @@ OneTool is one `src/onetool` package and one runtime object per process. It comp
 
 ## Start-up
 
-`cli.py` parses arguments and loads strict config before it creates a runtime; `check-config`, `init`, help and version never import the gateway. `config.py` owns safe YAML, the schema, `${NAME}` interpolation, path resolution and the masks; `composition.py` adds bounded local includes and records which file each value came from. `secrets.py` owns the secrets file, its keyring identity and lazy decryption, and decides which values are masks (logs and errors) and which are also protected in results. `initialize.py` writes the starter config.
+`cli.py` parses arguments and loads strict config before it creates a runtime; `check-config`, `init`, help and version never import the gateway, and `run`, `search` and `help` import it only when no shared gateway runs. `config.py` owns safe YAML, the schema, `${NAME}` interpolation, path resolution and the masks; `composition.py` adds bounded local includes and records which file each value came from. `secrets.py` owns the secrets file, its keyring identity and lazy decryption, and decides which values are masks (logs and errors) and which are also protected in results. `initialize.py` writes the starter config.
 
 ## Servers and tool lists
 

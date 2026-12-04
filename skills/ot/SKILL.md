@@ -123,6 +123,18 @@ A server in state `needs_login` has no stored browser login. Search skips it and
 
 When a server's tools are missing, read its state and error before anything else; the failure's `category` and `next_action` say what is wrong. Fixing a command, URL or credential is the user's change to make: explain it and let them edit the config and reload. [reference.md](reference.md#server-controls) covers states, failure categories and limits.
 
+## From a shell
+
+When you have a shell but no OneTool MCP tools, as in a subagent, a script or `codex exec`, the same calls work as commands. Each prints the result as JSON on stdout, with `print` output and errors on stderr:
+
+```sh
+onetool search "add two numbers"
+onetool run -c 'return await alpha.add(a=2, b=3)'
+onetool run --session work -c 'rows = await alpha.list_rows()'   # names kept for the next --session work call
+```
+
+Without `--session`, every call starts with no names, and calls from one folder run one at a time; parallel callers each want their own `--session`. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a shared gateway that cannot be reached. Prefer the MCP tools when you have them. The commands use the user's running shared gateway; without one, each call starts OneTool and its servers, which takes seconds.
+
 ## Two rules
 
 - **Never repeat a call whose outcome is unknown.** After a timeout, cancellation or lost connection the call may have happened. Check the target's state or ask the user, even when the call looks read-only.
