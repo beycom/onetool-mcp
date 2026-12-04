@@ -317,6 +317,9 @@ def error_message(
     return message
 
 
+# Sessions without a worker kept only to report why they were reset.
+NOTICES = 256
+
 # How Monty shows a host call the code never awaited, as a value (pydantic/monty#172).
 FUTURE = re.compile(r"<coroutine external_future\(\d+\)>")
 
@@ -726,10 +729,16 @@ class OneToolSandbox:
         key = ("name", name) if name is not None else ("client", self.gateway.identity.caller_id())
         found = self.sessions.get(key)
         if found is None:
-            # Forget sessions that hold no worker and have nothing left to report.
-            for old_key, old in list(self.sessions.items()):
-                if not (old.active or old.notice or old.lock.locked()):
-                    del self.sessions[old_key]
+            # Forget sessions that hold no worker and have nothing left to report, and the
+            # oldest that still hold only a notice, past NOTICES: a name may never come back.
+            spent = [
+                key for key, old in self.sessions.items() if not (old.active or old.lock.locked())
+            ]
+            noted = [key for key in spent if self.sessions[key].notice]
+            for old_key in [key for key in spent if not self.sessions[key].notice] + noted[
+                : max(0, len(noted) - NOTICES)
+            ]:
+                del self.sessions[old_key]
             found = self.sessions[key] = PythonSession(self.gateway.logger, self.open_session, name)
         return found
 

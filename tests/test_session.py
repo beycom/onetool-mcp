@@ -297,3 +297,30 @@ async def test_max_sessions_replaces_the_least_recently_used_idle_session(
         await asyncio.gather(busy_own, busy_a)
         created = await named(client, "return 4", "c")
         assert created.content[0].text.startswith("[Python session c created.]")
+
+
+async def test_replaced_named_sessions_are_forgotten_past_a_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A named session replaced at max_sessions keeps only its notice, and only the newest
+    NOTICES of those are kept: a shell agent may use many names once each."""
+    from fastmcp import Client
+
+    from onetool import sandbox
+    from onetool.config import load_for_serve
+    from onetool.gateway import built
+
+    monkeypatch.setattr(sandbox, "NOTICES", 2)
+    config = tmp_path / "onetool.yaml"
+    data = {"version": 4, "servers": {}, "session": {"max_sessions": 1}}
+    config.write_text(yaml.safe_dump(data))
+    with built(load_for_serve(config)) as gateway:
+        async with Client(gateway.server, timeout=20) as client:
+            for index in range(6):
+                await named(client, "v = 1", f"s{index}")
+            noted = [name for name, s in gateway.sandbox.sessions.items() if s.notice]
+            # Each new session forgets all but the newest NOTICES first; s5 then replaced s4.
+            assert noted == [("name", "s2"), ("name", "s3"), ("name", "s4")]
+            # The newest replaced session still reports why.
+            replaced = await named(client, "return 1", "s4")
+            assert "[Python session s4 reset: it was replaced" in str(replaced.content)

@@ -272,26 +272,31 @@ def test_bounded_handle_index_and_tombstones(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-def test_each_client_has_its_own_budget_and_list(tmp_path: Path) -> None:
-    """A shared gateway's clients: one's new result never evicts another's."""
+def test_clients_share_the_limits_and_evict_their_own_first(tmp_path: Path) -> None:
+    """A shared gateway's clients share the process's limits. The caller's own oldest result
+    makes room first, then the oldest of any client, so one that left frees its share."""
 
     async def scenario() -> None:
         caller = ["a"]
         store = ResultFiles(
             logging.getLogger("store-test"), 2048, tmp_path, owner=lambda: caller[0]
         )
-        store.handle_limit = 1
+        store.handle_limit = 2
         try:
             mine = await store.action("write", value="a1")
             caller[0] = "b"
             theirs = await store.action("write", value="b1")
-            newer = await store.action("write", value="b2")
+            newer = await store.action("write", value="b2")  # Evicts b's own b1, not a1.
             assert mine["handle"] in store.entries and theirs["handle"] not in store.entries
             listed = await store.action("list")
             assert [item["handle"] for item in listed["results"]] == [newer["handle"]]
             assert (await store.action("read", mine["handle"]))["text"] == "a1"
+            caller[0] = "c"  # A client with nothing stored takes the oldest of any client.
+            third = await store.action("write", value="c1")
+            assert list(store.entries) == [newer["handle"], third["handle"]]
+            caller[0] = "b"
             assert await store.action("purge") == {"deleted": 1}
-            assert list(store.entries) == [mine["handle"]]
+            assert list(store.entries) == [third["handle"]]
         finally:
             store.close()
 

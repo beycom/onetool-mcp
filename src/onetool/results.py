@@ -187,15 +187,17 @@ class ResultFiles:
         try:
             if self.directory is None:
                 self.directory = self.open_directory()
-            # The budget is each client's: only the caller's own oldest results make room.
+            # The limits are the process's. The caller's own oldest results make room first,
+            # then the oldest of any client, so one that left frees its share in time.
             owner = self.owner()
             mine = [handle for handle, entry in self.entries.items() if entry.owner == owner]
-            used = sum(self.entries[handle].size for handle in mine)
-            while mine and (
-                used + len(raw) > self.directory_limit or len(mine) >= self.handle_limit
-            ):
-                oldest = mine.pop(0)
-                used -= self.entries[oldest].size
+            others = [handle for handle, entry in self.entries.items() if entry.owner != owner]
+            for oldest in mine + others:
+                if (
+                    self.total + len(raw) <= self.directory_limit
+                    and len(self.entries) < self.handle_limit
+                ):
+                    break
                 self._remove(oldest, "evicted")
                 event(self.logger, "result_evicted")
             fd, name = tempfile.mkstemp(suffix=".json", dir=self.directory)

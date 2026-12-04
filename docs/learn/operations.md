@@ -123,6 +123,6 @@ What changes in a shared gateway:
 
 - Servers, their logins and the tool-list cache are shared. A reload or a server control acts for every client.
 - Servers run with the shared gateway's environment and working folder, not the client's. Put per-project values in the config or the secrets file.
-- Each client lists and purges only its own stored results, and older ones make room only for its own new ones. A handle still reads from any client, so an agent can hand a result to another.
+- Each client lists and purges only its own stored results. The limits (256 MiB and 4,096 results) are the gateway's: a new result makes room by dropping the client's own oldest results first, then the oldest of any client, so a client that has gone frees its share in time. A handle still reads from any client, so an agent can hand a result to another.
 - Each client has its own Python session, and never waits for another client's. A [named session](python.md#named-sessions) is shared: any client passing its name reaches it, and `session.max_sessions` counts every client's sessions and every named one together.
 - Log and usage lines carry the client's ID and its project folder's name, and `onetool_status` lists the connected `clients`.
