@@ -17,6 +17,7 @@ dependencies = [
     "pyrage>=1.4,<1.5",
     "jmespath>=1.1,<2",
     "regex>=2026.11.18,<2027",
+    "uvicorn>=0.55,<1",
 ]
 
 [project.scripts]

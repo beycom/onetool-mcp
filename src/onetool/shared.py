@@ -18,20 +18,26 @@ import socket
 import tempfile
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
+import uvicorn
 from fastmcp import FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.dependencies import get_context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
 from mcp.server.session import ServerSession
 from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
+from mcp.types import Implementation, InitializeRequest, InitializeResult
 
 from onetool import __version__
 from onetool.diagnostics import event
+
+if TYPE_CHECKING:
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 try:
     import fcntl
@@ -43,6 +49,8 @@ LOCK = "gateway.lock"
 CLIENT_HEADER = "x-onetool-client"
 PROJECT_HEADER = "x-onetool-project"
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# The statuses FastMCP's Host and Origin guard refuses with, and what each refuses.
+REFUSALS = {421: "host", 403: "origin"}
 
 
 def held(lock: IO[str]) -> bool:
@@ -111,6 +119,33 @@ class SharedGateway:
             json.dump(info, stream)
         os.replace(name, runtime / DISCOVERY)
 
+    def serve(self, app: ASGIApp) -> None:
+        """Serve the app on the bound socket until a signal stops it.
+
+        FastMCP's Host and Origin guard is the app's outermost layer, so no FastMCP
+        middleware sees its refusals; this wrapper does, and logs them.
+        """
+        logger = self.auth.logger
+
+        async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
+            async def watch(message: Message) -> None:
+                if message["type"] == "http.response.start" and message["status"] in REFUSALS:
+                    event(
+                        logger,
+                        "request_refused",
+                        level=logging.WARNING,
+                        outcome="error",
+                        error_category=REFUSALS[message["status"]],
+                    )
+                await send(message)
+
+            await app(scope, receive, watch if scope["type"] == "http" else send)
+
+        config = uvicorn.Config(
+            guarded, lifespan="on", log_level="critical", ws="none", timeout_graceful_shutdown=2
+        )
+        asyncio.run(uvicorn.Server(config).serve(sockets=[self.socket]))
+
     def close(self) -> None:
         (self.runtime / DISCOVERY).unlink(missing_ok=True)
         self.socket.close()
@@ -142,20 +177,43 @@ def discover(runtime: Path) -> dict[str, Any] | None:
 def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
     """A stdio server relaying one client to the shared gateway over one HTTP session.
 
-    One connected backend client serves every request, so the gateway's list-change
-    notifications reach this client; nothing is retried.
+    The session opens on the client's first request that needs the gateway, declaring
+    that client's name and version, and then serves every request, so the gateway's list-change
+    notifications reach this client. Nothing is retried.
     """
     headers = {
         "Authorization": f"Bearer {info['token']}",
         "X-OneTool-Client": secrets.token_hex(8),
         "X-OneTool-Project": os.getcwd(),
     }
-    # `auto` negotiates 2026-07-28 with OneTool, the era whose `listen` stream carries
-    # list changes.
-    backend: StatefulProxyClient[StreamableHttpTransport] = StatefulProxyClient(
-        StreamableHttpTransport(info["url"], headers=headers), mode="auto"
-    )
+    backends: list[StatefulProxyClient[StreamableHttpTransport]] = []
     fronts: list[ServerSession] = []
+    # The stdio client's name and version, from its 2025-11-25 handshake: the proxy
+    # opens the gateway session while answering that handshake.
+    declared: list[Implementation] = []
+    opening = asyncio.Lock()
+    stack = AsyncExitStack()
+
+    async def current() -> StatefulProxyClient[StreamableHttpTransport]:
+        """The gateway session, opened on first use with the stdio client's name."""
+        async with opening:
+            if backends:
+                return backends[0]
+            params = get_context().session.client_params
+            client = declared[0] if declared else params.client_info if params else None
+            # `auto` negotiates 2026-07-28 with OneTool, the era whose `listen` stream
+            # carries list changes.
+            backend: StatefulProxyClient[StreamableHttpTransport] = StatefulProxyClient(
+                StreamableHttpTransport(info["url"], headers=headers),
+                mode="auto",
+                client_info=client,
+            )
+            await stack.enter_async_context(backend)
+            task = asyncio.create_task(relay(backend))
+            stack.callback(task.cancel)
+            backends.append(backend)
+            event(logger, "gateway_attached", transport="http")
+            return backend
 
     class Front(Middleware):
         """Remember the stdio client's session, so legacy-era clients hear list changes."""
@@ -168,7 +226,15 @@ def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
                 fronts[:] = [ctx.session]
             return await call_next(context)
 
-    async def relay() -> None:
+        async def on_initialize(
+            self,
+            context: MiddlewareContext[InitializeRequest],
+            call_next: CallNext[InitializeRequest, InitializeResult | None],
+        ) -> InitializeResult | None:
+            declared[:] = [context.message.params.client_info]
+            return await call_next(context)
+
+    async def relay(backend: StatefulProxyClient[StreamableHttpTransport]) -> None:
         async with backend.listen(
             tools_list_changed=True, prompts_list_changed=True, resources_list_changed=True
         ) as changes:
@@ -188,14 +254,11 @@ def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
 
     @asynccontextmanager
     async def lifespan(server: FastMCP[Any]) -> AsyncIterator[dict[str, Any]]:
-        async with backend:
-            event(logger, "gateway_attached", transport="http")
-            task = asyncio.create_task(relay())
-            try:
-                yield {}
-            finally:
-                task.cancel()
+        async with stack:
+            yield {}
 
-    proxy = FastMCPProxy(client_factory=lambda: backend, name="OneTool", lifespan=lifespan)
-    proxy.add_middleware(Front())
+    # Outside the proxy's own middleware, whose handshake already needs the gateway.
+    proxy = FastMCPProxy(
+        client_factory=current, name="OneTool", lifespan=lifespan, middleware=[Front()]
+    )
     return proxy

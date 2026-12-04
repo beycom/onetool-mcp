@@ -1353,6 +1353,7 @@ dependencies = [
     { name = "pyrage" },
     { name = "pyyaml" },
     { name = "regex" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -1386,6 +1387,7 @@ requires-dist = [
     { name = "pyrage", specifier = ">=1.4,<1.5" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
     { name = "regex", specifier = ">=2026.11.18,<2027" },
+    { name = "uvicorn", specifier = ">=0.55,<1" },
 ]
 
 [package.metadata.requires-dev]

@@ -32,7 +32,7 @@ Runtime ContextVars carry the execution deadline, the request ID for log correla
 
 ## Shared gateway
 
-`onetool serve --shared` runs the same `Gateway` over Streamable HTTP on `127.0.0.1`, with a socket bound before `shared.py` writes the discovery file, a per-start `TokenVerifier` and FastMCP's Host and Origin guard. `GatewayCalls` reads the `X-OneTool-Client` and `X-OneTool-Project` headers into `Identity`'s per-request caller, which log lines, usage lines, result owners and status read; over stdio the caller is unset and one client identity serves the process. `onetool serve --attach` is a `FastMCPProxy` over one persistent `StatefulProxyClient` whose `listen` stream relays list changes to its stdio client. Shared mode turns off the persistent Python session until sessions are per client.
+`onetool serve --shared` serves the same `Gateway`'s `http_app` through uvicorn on `127.0.0.1`, on a socket bound before `shared.py` writes the discovery file, with a per-start `TokenVerifier` and FastMCP's Host and Origin guard; an ASGI wrapper outside that guard logs its refusals. `GatewayCalls` reads the `X-OneTool-Client` and `X-OneTool-Project` headers into `Identity`'s per-request caller, which log lines, usage lines, result owners and status read; over stdio the caller is unset and one client identity serves the process. `onetool serve --attach` is a `FastMCPProxy` over one persistent `StatefulProxyClient`, opened on first use with the stdio client's name and version, whose `listen` stream relays list changes to that client. Shared mode turns off the persistent Python session until sessions are per client.
 
 ## Stand-ins for upstream gaps
 

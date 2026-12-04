@@ -712,21 +712,14 @@ def serve_shared(config: LoadedConfig) -> None:
         raise KeyboardInterrupt
 
     # uvicorn shuts down gracefully on SIGTERM, then raises it again; as an exception
-    # instead of the default exit, the gateway's own shutdown and this cleanup still run.
+    # instead of the default exit, this cleanup still runs.
     signal.signal(signal.SIGTERM, stop)
     with logging_context(config) as (logger, redact, identity):
         shared = SharedGateway(config.runtime, logger)
         try:
             gateway = Gateway(config, logger, redact, identity, shared)
             event(logger, "gateway_shared", transport="http")
-            gateway.server.run(
-                transport="http",
-                show_banner=False,
-                log_level="critical",
-                host="127.0.0.1",
-                sockets=[shared.socket],
-                host_origin_protection=True,
-            )
+            shared.serve(gateway.server.http_app(transport="http", host_origin_protection=True))
         finally:
             shared.close()
 

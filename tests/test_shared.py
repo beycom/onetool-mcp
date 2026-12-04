@@ -89,7 +89,13 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
             attach(config, tmp_path / "two", "two.log"),
         )
         async with (
-            Client(one, timeout=20, mode=MODE, message_handler=Handler()) as first,
+            Client(
+                one,
+                timeout=20,
+                mode=MODE,
+                message_handler=Handler(),
+                client_info=mt.Implementation(name="front-one", version="1.2"),
+            ) as first,
             Client(two, timeout=20, mode=MODE) as second,
         ):
             tools = {tool.name: tool for tool in await first.list_tools()}
@@ -169,7 +175,12 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
 
     assert not (tmp_path / "runtime" / DISCOVERY).exists()
     log = (tmp_path / "shared.log").read_text()
-    assert "request_refused" in log and "client_id=" in log and "project=one" in log
+    refused = [line for line in log.splitlines() if "request_refused" in line]
+    assert {"error_category=authentication", "error_category=origin", "error_category=host"} <= {
+        part.strip() for line in refused for part in line.split("|")
+    }
+    # The attached agent is named as itself, not as the attach process's own client.
+    assert any("client=front-one" in line and "project=one" in line for line in log.splitlines())
     assert info["token"] not in log and str(tmp_path / "one") not in log
 
 
