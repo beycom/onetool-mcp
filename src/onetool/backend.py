@@ -205,12 +205,17 @@ class MetadataClient(StatefulProxyClient[Any]):
     observe: Callable[[Any], None]
     # Runs before each connect: starts a server OneTool owns, if it is not running.
     before: Callable[[], Awaitable[None]] | None = None
+    # The session last observed. Only a new handshake is news: entering a connection
+    # that is already open, perhaps one a request just timed out on, says nothing new.
+    observed: Any = None
 
     async def __aenter__(self) -> Any:
         if self.before is not None:
             await self.before()
         client = await super().__aenter__()  # type: ignore[no-untyped-call]  # Public upstream hook lacks annotations.
-        self.observe(client)
+        if client.session is not self.observed:
+            self.observed = client.session
+            self.observe(client)
         return client
 
 

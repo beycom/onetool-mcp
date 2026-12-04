@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 from mcp.shared.exceptions import MCPError
-from test_gateway import connected, eventually, execute, stdio
+from test_gateway import MODE, connected, eventually, execute, stdio
 
 SECRET = "cache-secret-value-0123"
 
@@ -146,6 +146,27 @@ async def test_a_prompt_request_is_bounded_by_the_server_timeout(tmp_path: Path)
             await asyncio.wait_for(client.get_prompt("alpha_slow"), 10)
         assert await state(client) == "error"
     assert "catalog_unavailable" in log(tmp_path)
+
+
+async def test_reentering_an_open_connection_keeps_a_failure(tmp_path: Path) -> None:
+    """A request that enters the server's open connection after a failure (here, a second
+    prompt listing that waited on the same connect) does not mark the server ready again;
+    only a new handshake or a successful catalog read or call does."""
+    from fastmcp import Client
+
+    from onetool.config import load_for_serve
+    from onetool.gateway import built
+
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    with built(load_for_serve(config)) as gateway:
+        async with Client(gateway.server, timeout=20, mode=MODE) as client:
+            await execute(client, "return await alpha.add(a=1, b=2)")
+            backend = gateway.backends["alpha"]
+            assert backend.state == "ready" and backend.connected
+            backend.failure(TimeoutError())
+            await client.list_prompts()
+            assert backend.state == "error"
 
 
 async def test_a_changed_definition_discards_the_cache(tmp_path: Path) -> None:
