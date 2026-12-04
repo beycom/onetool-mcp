@@ -582,3 +582,40 @@ async def test_failure_category_comes_from_the_owning_server(tmp_path: Path) -> 
         await client.call_tool("onetool_servers", {"action": "disable", "name": "fix_b"})
         assert await category(python) == "unavailable"
         assert await category(preflight) == "unavailable"
+
+
+async def test_status_help_and_controls(tmp_path: Path) -> None:
+    servers = {"alpha": stdio(proxy=["add"], allow_tools=["add", "echo"]), "idle": stdio()}
+    data = {"servers": servers, "session": {"max_memory_bytes": 50_000_000}}
+    async with local(tmp_path, data) as (client, config, _):
+        listed = {tool.name for tool in await client.list_tools()}
+        assert "alpha_add" in listed, "a proxy list implies proxy mode"
+        status = (await client.call_tool("onetool_status", {})).data
+        assert status["state"] == "ok", "an unused server is not a problem"
+        assert status["servers"]["idle"]["state"] == "lazy"
+        assert status["sandbox"]["limits"]["max_memory"] == 50_000_000
+        assert status["servers"]["alpha"]["allowed"].startswith("2 of ")
+        assert "instructions" not in status["servers"]["alpha"]
+        helped = (await client.call_tool("help", {"query": "alpha"})).data
+        assert helped["instructions"] == "Fixture native usage instructions"
+        nameless = await client.call_tool(
+            "onetool_servers", {"action": "enable"}, raise_on_error=False
+        )
+        assert nameless.is_error and 'enable needs a server name, such as name="alpha"' in str(
+            nameless.content
+        )
+        saved = (await execute(client, 'return await results.write({"items": [1]})')).data
+        bad = await client.call_tool(
+            "onetool_results",
+            {"action": "query", "handle": saved["handle"], "expression": "items[["},
+            raise_on_error=False,
+        )
+        assert bad.is_error and "write JMESPath, such as" in str(bad.content)
+        slice_bad = await execute(
+            client, f'return await results.slice("{saved["handle"]}", 1, 2)', raise_on_error=False
+        )
+        assert "results.slice takes handle, select" in str(slice_bad.content)
+        data["servers"] = {"alpha": servers["alpha"], "new": stdio()}
+        config.write_text(yaml.safe_dump({"version": 4, **data}))
+        reload = (await client.call_tool("onetool_reload", {})).data
+        assert reload["servers"] == {"added": ["new"], "removed": ["idle"]}

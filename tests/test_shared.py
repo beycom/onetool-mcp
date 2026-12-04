@@ -23,7 +23,7 @@ from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from mcp import types as mt
-from test_gateway import FIXTURE, MODE, connected, eventually, execute, gone, stdio
+from test_gateway import FIXTURE, MODE, connected, eventually, execute, free_port, gone, stdio
 
 import onetool.backend
 from onetool import __version__
@@ -475,12 +475,6 @@ def started(port: int, events: Path, **overrides: Any) -> dict[str, Any]:
         "args": [str(FIXTURE), "--transport", "http", "--port", str(port), "--events", str(events)],
         **overrides,
     }
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def pids(events: Path, name: str = "start") -> list[int]:

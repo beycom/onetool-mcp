@@ -3,13 +3,13 @@
 import json
 from pathlib import Path
 
-from test_gateway import connected, execute, stdio
+from test_gateway import execute, local, stdio
 
 from onetool.sandbox import MODULES, PROBED, UNSUPPORTED
 
 
 async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
     assert set(tools) >= {"search", "execute", "help", "check", "onetool_status"}
     assert "get_schema" not in tools
@@ -24,7 +24,7 @@ async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
 
 
 async def test_client_hints_switch_off(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {}, "client_hints": False}) as (client, _, _):
+    async with local(tmp_path, {"servers": {}, "client_hints": False}) as (client, _, _):
         tools = await client.list_tools()
     assert not any("anthropic/alwaysLoad" in (tool.meta or {}) for tool in tools)
 
@@ -32,7 +32,7 @@ async def test_client_hints_switch_off(tmp_path: Path) -> None:
 async def test_successful_calls_are_logged_at_info(tmp_path: Path) -> None:
     log = tmp_path / "gateway.log"
     data = {"servers": {"alpha": stdio()}, "logging": {"file": str(log), "format": "json"}}
-    async with connected(tmp_path, data) as (client, _, _):
+    async with local(tmp_path, data) as (client, _, _):
         await execute(
             client,
             'a = await alpha.add(a=1, b=2)\nreturn await alpha.echo(value="seeded-argument-value")',
@@ -48,13 +48,13 @@ async def test_successful_calls_are_logged_at_info(tmp_path: Path) -> None:
     quiet = tmp_path / "quiet"
     quiet_log = tmp_path / "quiet.log"
     data = {"servers": {"alpha": stdio()}, "logging": {"file": str(quiet_log), "level": "WARNING"}}
-    async with connected(quiet, data) as (client, _, _):
+    async with local(quiet, data) as (client, _, _):
         await execute(client, "return await alpha.add(a=1, b=2)")
     assert "tool_completed" not in quiet_log.read_text()
 
 
 async def test_help_shows_what_python_receives(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         await execute(client, "return await alpha.add(a=1, b=2)")  # Connect the lazy server.
         square = (await client.call_tool("help", {"query": "alpha_square"})).data
         echo = (await client.call_tool("help", {"query": "alpha_echo"})).data
@@ -68,7 +68,7 @@ async def test_help_shows_what_python_receives(tmp_path: Path) -> None:
 
 async def test_subset_matches_monty_status_and_docs(tmp_path: Path) -> None:
     docs = (Path(__file__).parents[1] / "docs/learn/python.md").read_text()
-    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
         for feature, entry in UNSUPPORTED.items():
             result = await execute(client, entry.snippet, raise_on_error=False)
             assert result.is_error, f"{feature} now works; update UNSUPPORTED and docs"
@@ -114,7 +114,7 @@ ERRORS = {
 
 async def test_errors_name_the_fix(tmp_path: Path) -> None:
     data = {"servers": {"alpha": stdio()}, "execution": {"max_tool_calls": 2, "timeout_seconds": 2}}
-    async with connected(tmp_path, data) as (client, _, _):
+    async with local(tmp_path, data) as (client, _, _):
         # Start the server outside the 2-second execution deadline the cases share.
         await client.call_tool("search", {"query": "add"})
         for case, (code, fix) in ERRORS.items():
@@ -147,7 +147,7 @@ CALL_FORMS = {
 
 async def test_call_form_mistakes_state_the_right_form(tmp_path: Path) -> None:
     servers = {"github": stdio(), "context7": stdio(), "planetscale": stdio()}
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
         for code, fix in CALL_FORMS.items():
             result = await execute(client, code, raise_on_error=False)
             text = str(result.content)

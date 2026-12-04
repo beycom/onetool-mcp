@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from mcp import types as mt
-from test_gateway import connected, execute, stdio
+from test_gateway import execute, local, stdio
 
 
 async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path: Path) -> None:
@@ -29,7 +29,7 @@ async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path
             "beta": stdio(),
         },
     }
-    async with connected(tmp_path, data) as (client, _, _):
+    async with local(tmp_path, data) as (client, _, _):
         assert "Owner gateway guidance" in client.instructions and "## alpha" in client.instructions
         assert "## beta" not in client.instructions
         assert "- alpha: Arithmetic\n- beta" in client.instructions
@@ -53,7 +53,7 @@ async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path
 async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
     disabled_events = tmp_path / "disabled.jsonl"
     lazy_events = tmp_path / "lazy.jsonl"
-    async with connected(
+    async with local(
         tmp_path,
         {
             "servers": {
@@ -86,7 +86,7 @@ async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
 
 async def test_help_and_namespaces_share_dot_callability(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    async with connected(tmp_path, {"servers": {"alpha": stdio(events), "len": stdio()}}) as (
+    async with local(tmp_path, {"servers": {"alpha": stdio(events), "len": stdio()}}) as (
         client,
         _,
         _,

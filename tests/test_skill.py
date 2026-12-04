@@ -1,11 +1,11 @@
-"""The public ot skill: valid frontmatter, a current reference, and steps that run as written."""
+"""The public ot skill: valid frontmatter, a current reference and eval cases in step.
 
-import json
+test_docs runs its steps as written."""
+
 import re
 from pathlib import Path
 
 import yaml
-from test_gateway import connected, stdio
 
 SKILL = Path(__file__).parent.parent / "skills/ot/SKILL.md"
 
@@ -37,37 +37,6 @@ def test_reference_is_generated_from_the_code() -> None:
     script = SKILL.parents[2] / "scripts/skill_reference.py"
     checked = subprocess.run([sys.executable, str(script), "--check"], capture_output=True)
     assert checked.returncode == 0, checked.stderr.decode()
-
-
-async def test_operational_workflow_and_diagnosis_from_status_alone(tmp_path: Path) -> None:
-    steps = [json.loads(code) for code in re.findall(r"```json\n(.*?)```", SKILL.read_text(), re.S)]
-    actions = [
-        step["arguments"].get("action") for step in steps if step["tool"] == "onetool_servers"
-    ]
-    assert actions == ["disable", "enable", "restart"]
-    servers = {
-        "alpha": stdio(),
-        "beta": stdio(),
-        "broken": {"transport": "stdio", "command": "/does-not-exist-onetool-skill"},
-    }
-    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
-        await client.call_tool("execute", {"code": "return await beta.add(a=1, b=1)"})
-        states = []
-        for step in steps:
-            result = await client.call_tool(step["tool"], step["arguments"])
-            assert not result.is_error, step
-            if step["tool"] == "onetool_servers":
-                states.append(result.data["state"])
-        assert states[0] == "disabled" and states[1:] == ["ready", "ready"]
-        await client.call_tool("execute", {"code": "return 1"})
-        broken = await client.call_tool(
-            "execute", {"code": "return await broken.anything()"}, raise_on_error=False
-        )
-        assert broken.is_error
-        status = (await client.call_tool("onetool_status", {})).data
-    server = status["servers"]["broken"]
-    assert server["state"] == "error" and server["failure"]["category"] == "unavailable"
-    assert "enable" in server["failure"]["next_action"]
 
 
 def test_eval_cases_and_their_checks_stay_in_step(tmp_path: Path) -> None:

@@ -4,7 +4,7 @@ All code is in `src/onetool`. Follow the nearest owning module rather than addin
 
 | File | Owns | Main tests |
 | --- | --- | --- |
-| `config.py`, `composition.py` | Safe YAML, strict models, `${NAME}` references, paths, includes and provenance | `test_config.py`, `test_includes.py`, `test_polish.py` |
+| `config.py`, `composition.py` | Safe YAML, strict models, `${NAME}` references, paths, includes and provenance | `test_config.py`, `test_includes.py` |
 | `cli.py`, `__main__.py` | argparse, default paths and exit codes | `test_cli.py`, `test_setup.py` |
 | `secrets.py`, `initialize.py` | The secrets file, keyring identity, masks and the starter config | `test_secrets.py`, `test_redaction.py`, `test_cli.py` |
 | `gateway.py` | The runtime wiring, CodeMode, request middleware, deadlines and the admin tools | `test_gateway.py`, `test_prompts.py` |

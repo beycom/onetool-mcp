@@ -1,11 +1,13 @@
 """V11–V13: boundary validation without starting any upstream machinery."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from test_gateway import stdio
 
 from onetool.config import ConfigError, HttpServer, StdioServer, load_config
 
@@ -401,3 +403,33 @@ def test_the_project_folder_reference_resolves_per_instance(
     assert one.args == ["--root", "/work/one"] and one.cwd == "/work/one/sub"
     with pytest.raises(ConfigError, match="project folder"):
         loaded.resolve_server("files")
+
+
+@pytest.mark.parametrize(
+    "server,hint",
+    [
+        ({"transport": "stdio", "command": "x", "allow_tool": []}, "did you mean allow_tools?"),
+        ({"transport": "stdio", "command": "x", "naming": "lower"}, "use 'clean' or 'as_is'"),
+        ({"command": "x"}, "write transport: stdio or transport: http"),
+    ],
+)
+def test_config_errors_say_what_to_write(tmp_path: Path, server: dict, hint: str) -> None:
+    config = write(tmp_path, {"version": 4, "servers": {"a": server}})
+    with pytest.raises(ConfigError, match=re.escape(hint)):
+        load_config(config)
+
+
+def test_shared_and_stats_keys_get_a_hint(tmp_path: Path) -> None:
+    for data, hint in (
+        ({"shared": {"idle_timeout": 5}}, "did you mean idle_timeout_seconds?"),
+        ({"stats": {"retention": 5}}, "did you mean retention_days?"),
+    ):
+        with pytest.raises(ConfigError, match=re.escape(hint)):
+            load_config(write(tmp_path, {"version": 4, **data}))
+
+
+def test_code_false_needs_a_listing(tmp_path: Path) -> None:
+    server = {**stdio(), "tools": {"add": {"code": False}}}
+    with pytest.raises(ConfigError, match="code: false needs the server in proxy mode"):
+        load_config(write(tmp_path, {"version": 4, "servers": {"a": server}}))
+    load_config(write(tmp_path, {"version": 4, "servers": {"a": {**server, "proxy": ["add"]}}}))

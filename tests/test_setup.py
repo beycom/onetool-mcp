@@ -9,7 +9,6 @@ import base64
 import hashlib
 import json
 import os
-import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +23,7 @@ from fastmcp import Client
 from fastmcp.client.auth import OAuth
 from key_value.aio.stores.keyring import KeyringStore
 from mcp.shared.auth import AuthorizationCodeResult
-from test_gateway import FIXTURE, connected, execute, stdio
+from test_gateway import FIXTURE, connected, execute, http_fixture, stdio
 from test_names import vendor
 
 from onetool.secrets import FILE_ID, encrypt
@@ -114,28 +113,7 @@ def test_secrets_unset_and_quiet_piped_set(tmp_path: Path) -> None:
 
 
 async def test_basic_auth_sends_the_header_and_masks_it(tmp_path: Path) -> None:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(FIXTURE),
-        "--transport",
-        "http",
-        "--port",
-        str(port),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        for _ in range(100):
-            try:
-                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
-                writer.close()
-                await writer.wait_closed()
-                break
-            except (OSError, TimeoutError):
-                await asyncio.sleep(0.05)
+    async with http_fixture("--transport", "http") as port:
         auth = {"type": "basic", "username": "me@site.test", "password": "${TOKEN}"}
         servers = {
             "remote": {"transport": "http", "url": f"http://127.0.0.1:{port}/mcp", "auth": auth}
@@ -158,9 +136,6 @@ async def test_basic_auth_sends_the_header_and_masks_it(tmp_path: Path) -> None:
             text = failed.content[0].text
             assert failed.is_error and '(a="[redacted]"' in text
             assert expected not in text and token not in text
-    finally:
-        process.terminate()
-        await asyncio.wait_for(process.wait(), 5)
 
 
 async def test_values_from_top_level_env_are_never_masked(tmp_path: Path) -> None:
@@ -268,36 +243,22 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
     """Two gateways share one stored login and the server rotates refresh tokens. The
     second takes the tokens the first stored instead of sending a spent refresh token; a
     refresh the server rejects with nothing newer stored still asks for a login."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
     events, expiry = tmp_path / "grants.jsonl", 1
-    server = await asyncio.create_subprocess_exec(
-        *(sys.executable, str(FIXTURE.parent / "oauth_server.py"), "--port", str(port)),
-        *("--expiry", str(expiry), "--events", str(events)),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    url = f"http://127.0.0.1:{port}/mcp"
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(FIXTURE.parent),
-        "PYTHON_KEYRING_BACKEND": "keyring_backend.FileKeyring",
-        "ONETOOL_TEST_KEYRING_FILE": str(tmp_path / "keyring.json"),
-    }
+    script = FIXTURE.parent / "oauth_server.py"
+    fixture = http_fixture("--expiry", str(expiry), "--events", str(events), script=script)
+    async with fixture as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        env = {
+            **os.environ,
+            "PYTHONPATH": str(FIXTURE.parent),
+            "PYTHON_KEYRING_BACKEND": "keyring_backend.FileKeyring",
+            "ONETOOL_TEST_KEYRING_FILE": str(tmp_path / "keyring.json"),
+        }
 
-    def grants() -> list[str]:
-        lines = events.read_text().splitlines() if events.exists() else []
-        return [json.loads(line)["refresh"] for line in lines]
+        def grants() -> list[str]:
+            lines = events.read_text().splitlines() if events.exists() else []
+            return [json.loads(line)["refresh"] for line in lines]
 
-    try:
-        for _ in range(100):
-            try:
-                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
-                writer.close()
-                break
-            except (OSError, TimeoutError):
-                await asyncio.sleep(0.05)
         # The login a browser would have stored, in the file every process reads.
         sys.path.insert(0, str(FIXTURE.parent))
         from keyring_backend import FileKeyring  # type: ignore[import-not-found]
@@ -334,6 +295,22 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
             refused = await execute(second, ping, raise_on_error=False)
             assert refused.is_error and "needs a browser login" in str(refused.content)
             assert grants()[-1] == "rejected"
-    finally:
-        server.terminate()
-        await server.wait()
+
+
+def test_check_config_prints_the_hint(tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"a": {"command": "x"}}}))
+    result = onetool("check-config", "--config", str(config), cwd=tmp_path)
+    assert result.returncode == 2
+    assert "write transport: stdio or transport: http" in result.stderr
+
+
+def test_check_config_warns_about_settings_without_effect(tmp_path: Path) -> None:
+    servers = {"quiet": {**stdio(), "listing": "full"}, "said": stdio(description="Arithmetic")}
+    config = tmp_path / "c.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": servers}))
+    result = onetool("check-config", "--config", str(config), cwd=tmp_path)
+    assert result.returncode == 0
+    assert "Warning: servers.quiet: no description" in result.stderr
+    assert "Warning: servers.quiet.listing: has no effect outside proxy mode" in result.stderr
+    assert "servers.said" not in result.stderr.split("Warning:", 1)[-1]

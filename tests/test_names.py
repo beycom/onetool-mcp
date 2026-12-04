@@ -289,3 +289,24 @@ def test_split_takes_the_longest_server_that_prefixes_the_name() -> None:
     assert split("a_", {"a"}) == ("a", "")
     assert split("a_1bad", {"a"}) == ("a", "1bad")
     assert unprefixed("a_b_add", "a_b") == "add"
+
+
+async def test_a_new_prefix_breaking_tool_is_logged(tmp_path: Path) -> None:
+    """A tool without the shared prefix renames the others, and says so."""
+    data = {
+        "servers": {"acme": vendor()},
+        "logging": {"file": "runtime/logs/onetool.log", "format": "json"},
+    }
+    async with local(tmp_path, data) as (client, _, _):
+        assert (await execute(client, "return await acme.search()")).data["tool"] == "acme_search"
+        await execute(client, "return await acme.add_unprefixed()")
+
+        async def renamed() -> bool:
+            result = await execute(client, "return await acme.acme_search()", raise_on_error=False)
+            return not result.is_error and result.data["tool"] == "acme_search"
+
+        await eventually(renamed)
+    log = tmp_path / "runtime" / "logs" / "onetool.log"
+    changes = [json.loads(line) for line in log.read_text().splitlines() if "names_changed" in line]
+    assert changes and changes[0]["severity"] == "WARNING"
+    assert "search->acme_search" in changes[0]["tool"]

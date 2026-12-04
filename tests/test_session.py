@@ -85,29 +85,20 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
 
 
 async def test_concurrent_executions_queue_and_share_names(tmp_path: Path) -> None:
-    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+    events = tmp_path / "events.jsonl"
+    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
         await execute(client, "return await alpha.add(a=1, b=1)")  # Connect first.
         first = asyncio.create_task(
             execute(client, "shared = 7\nreturn await alpha.delay(seconds=0.5)")
         )
-        await asyncio.sleep(0.2)  # The first execution holds the session while it waits.
+
+        async def waiting() -> bool:  # The first execution holds the session meanwhile.
+            return "delay-start" in events.read_text()
+
+        await eventually(waiting)
         second = await execute(client, 'return {"v": shared * 6}')
         await first
         assert second.data == {"v": 42}
-
-
-async def test_idle_expiry_and_host_call_cap(tmp_path: Path) -> None:
-    session = {"idle_timeout_seconds": 0.2, "max_host_calls": 3}
-    data = {"servers": {"alpha": stdio()}, "session": session}
-    async with connected(tmp_path, data) as (client, _, _):
-        await execute(client, "v = 1")
-        await asyncio.sleep(0.3)  # Idle expiry is the contract: wait just past it.
-        idle = await execute(client, "return 5")
-        assert "idle for more than 0.2 seconds" in str(idle.content)
-        capped = await execute(
-            client, "for i in range(5):\n    await alpha.add(a=i, b=1)", raise_on_error=False
-        )
-        assert capped.is_error
 
 
 async def test_disabled_session_keeps_each_execution_fresh(tmp_path: Path) -> None:

@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import socket
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -65,8 +67,46 @@ async def local(
     config = directory / "config with spaces.yaml"
     config.write_text(yaml.safe_dump({"version": 4, **data}))
     with built(load_for_serve(config)) as gateway:
-        async with Client(gateway.server, timeout=20) as client:
+        async with Client(gateway.server, timeout=20, mode=MODE) as client:
             yield client, config, None
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@asynccontextmanager
+async def http_fixture(*args: str, script: Path = FIXTURE) -> AsyncIterator[int]:
+    """A fixture server over HTTP on a free loopback port, listening before this yields
+    its port; stopped on exit."""
+    port = free_port()
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(script),
+        "--port",
+        str(port),
+        *args,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(100):
+            try:
+                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
+                writer.close()
+                await writer.wait_closed()
+                break
+            except (OSError, TimeoutError):
+                assert process.returncode is None, "the HTTP fixture exited"
+                await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the HTTP fixture did not start")
+        yield port
+    finally:
+        process.terminate()
+        await asyncio.wait_for(process.wait(), 5)
 
 
 def gone(pid: int) -> bool:
@@ -219,39 +259,18 @@ async def test_availability(tmp_path: Path) -> None:
         )
         assert failure.is_error and "down" in str(failure.content)
         status = (await client.call_tool("onetool_status", {})).data
-        assert status["servers"]["down"]["state"] == "error"
+        down = status["servers"]["down"]
+        # Status alone diagnoses it: what failed, and the action that recovers it.
+        assert down["state"] == "error" and down["failure"]["category"] == "unavailable"
+        assert "enable" in down["failure"]["next_action"]
         assert status["servers"]["alpha"]["state"] == "ready"
 
 
 async def test_loopback_http_upstream(tmp_path: Path) -> None:
-    import socket
-    import subprocess
-
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(FIXTURE),
-        "--transport",
-        "http",
-        "--port",
-        str(port),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        for _ in range(100):
-            try:
-                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
-                writer.close()
-                await writer.wait_closed()
-                break
-            except (OSError, TimeoutError):
-                assert process.returncode is None
-                await asyncio.sleep(0.05)
-        else:
-            raise AssertionError("HTTP fixture did not start")
+    """Headers from variables, masked in the log, and one upstream session across
+    requests on either protocol era (FastMCP stand-in)."""
+    events = tmp_path / "remote.jsonl"
+    async with http_fixture("--transport", "http", "--events", str(events)) as port:
         servers = {
             "remote": {
                 "transport": "http",
@@ -262,16 +281,16 @@ async def test_loopback_http_upstream(tmp_path: Path) -> None:
         async with connected(
             tmp_path, {"servers": servers}, env={"HTTP_TOKEN": "owned-header-secret"}
         ) as (client, _, stderr):
-            assert (
-                await execute(client, 'return await call_tool("remote_add", {"a":4,"b":5})')
-            ).data == {"value": 9}
+            for _ in range(3):
+                assert (await execute(client, "return await remote.add(a=4, b=5)")).data == {
+                    "value": 9
+                }
             assert (await execute(client, 'return await call_tool("remote_header", {})')).data == {
                 "result": "owned-header-secret"
             }
         assert "owned-header-secret" not in stderr.read_text()
-    finally:
-        process.terminate()
-        await asyncio.wait_for(process.wait(), 5)
+    handshakes = [line for line in events.read_text().splitlines() if "handshake" in line]
+    assert len(handshakes) == 1
 
 
 async def test_each_server_is_listed_once_and_kept(tmp_path: Path) -> None:
@@ -350,47 +369,6 @@ async def test_upstream_notifications_reach_the_client_on_every_request(tmp_path
                 await eventually(delivered)
     finally:
         await transport.close()
-
-
-async def test_http_upstream_keeps_one_session_across_requests(tmp_path: Path) -> None:
-    """One upstream handshake per backend, on either protocol era (FastMCP stand-in)."""
-    import socket
-    import subprocess
-
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    events = tmp_path / "remote.jsonl"
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(FIXTURE),
-        "--transport",
-        "http",
-        "--port",
-        str(port),
-        "--events",
-        str(events),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        for _ in range(100):
-            try:
-                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
-                writer.close()
-                await writer.wait_closed()
-                break
-            except (OSError, TimeoutError):
-                await asyncio.sleep(0.05)
-        servers = {"remote": {"transport": "http", "url": f"http://127.0.0.1:{port}/mcp"}}
-        async with connected(tmp_path, {"servers": servers}) as (client, _, _):
-            for _ in range(4):
-                await execute(client, "return await remote.add(a=1, b=1)")
-        handshakes = [line for line in events.read_text().splitlines() if "handshake" in line]
-        assert len(handshakes) == 1
-    finally:
-        process.terminate()
-        await asyncio.wait_for(process.wait(), 5)
 
 
 async def test_execute_lists_only_the_servers_its_code_names(tmp_path: Path) -> None:
