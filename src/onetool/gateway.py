@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import signal
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
@@ -33,9 +34,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
 from onetool import __version__
-from onetool.backend import (
-    Backend,
-)
+from onetool.backend import ON_CLOSE_SECONDS, Backend
 from onetool.catalog import Catalog
 from onetool.config import LoadedConfig
 from onetool.diagnostics import (
@@ -396,6 +395,8 @@ class Gateway:
         self.config = config
         self.shared = shared  # Serving many clients over HTTP, not one over stdio
         self.folder = os.getcwd()  # The folder OneTool started in: a private gateway's project
+        # A private gateway's ${ONETOOL_CLIENT}: one ID for its one client, made at start.
+        self.client_id = secrets.token_hex(8)
         self.logger = logger
         self.protection = Protection(self, redact)
         self.identity = identity  # The client, for log lines and usage records
@@ -629,7 +630,8 @@ class Gateway:
                 expiry.cancel()
             self.operations.accepting = False
             try:
-                async with asyncio.timeout(5):
+                # Room for an instance's `on_close` command after its connection closes.
+                async with asyncio.timeout(5 + ON_CLOSE_SECONDS):
                     await self.close_backends()
             finally:
                 await self.sandbox.close()

@@ -728,3 +728,64 @@ async def test_cli_exit_codes(tmp_path: Path) -> None:
         (runtime / DISCOVERY).write_text(json.dumps({**info, "version": "0.0.0"}))
         code, _, err = await cli(config, "help")
         assert code == 3 and "stop the shared gateway" in err
+
+
+async def test_each_private_gateway_starts_its_server_on_its_own_port(tmp_path: Path) -> None:
+    """${ONETOOL_PORT}: two private gateways with one server definition never collide."""
+    server = {
+        "transport": "http",
+        "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp",
+        "command": sys.executable,
+        "args": [str(FIXTURE), "--transport", "http", "--port", "${ONETOOL_PORT}"],
+    }
+    data = {"servers": {"remote": server}}
+    code = "return await remote.counter()"
+    async with (
+        connected(tmp_path / "one", data) as (first, _, _),
+        connected(tmp_path / "two", data) as (second, _, _),
+    ):
+        one, two = (await execute(first, code)).data, (await execute(second, code)).data
+    assert one["pid"] != two["pid"] and one["count"] == two["count"] == 1
+
+
+def closing(out: Path, **overrides: Any) -> dict[str, Any]:
+    """A fixture server holding the client ID in its env, whose `on_close` appends that
+    ID's digest to `out`, so a test compares it with the running server's own."""
+    record = (
+        "import hashlib, os; open(os.environ['OUT'], 'a').write("
+        "hashlib.sha256(os.environ['SESSION'].encode()).hexdigest() + '\\n')"
+    )
+    return stdio(
+        env={"SESSION": "${ONETOOL_CLIENT}", "OUT": str(out)},
+        share="client",
+        on_close=["-c", record],
+        **overrides,
+    )
+
+
+async def test_on_close_runs_with_the_instances_client_id(tmp_path: Path) -> None:
+    """On restart and on gateway exit, in the instance's environment, which holds the
+    private gateway's one client ID; logged by outcome only."""
+    out = tmp_path / "closed.txt"
+    digest = "return await agent.env_digests(keys=['SESSION'])"
+    async with connected(tmp_path, {"servers": {"agent": closing(out)}}) as (client, _, stderr):
+        first = (await execute(client, digest)).data["SESSION"]
+        await client.call_tool("onetool_servers", {"action": "restart", "name": "agent"})
+        assert out.read_text().split() == [first]
+        second = (await execute(client, digest)).data["SESSION"]
+    assert first == second, "one client ID for the private gateway's life"
+    assert out.read_text().split() == [first, first]
+    log = stderr.read_text()
+    assert log.count("server_on_close") == 2 and "outcome=success" in log
+
+
+async def test_a_hung_on_close_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_gateway import local
+
+    monkeypatch.setattr(onetool.backend, "ON_CLOSE_SECONDS", 0.5)
+    server = stdio(on_close=["-c", "import time; time.sleep(30)"])
+    async with local(tmp_path, {"servers": {"agent": server}}) as (client, _, _):
+        await execute(client, "return await agent.counter()")
+        started = time.monotonic()
+        await client.call_tool("onetool_servers", {"action": "restart", "name": "agent"})
+        assert time.monotonic() - started < 5

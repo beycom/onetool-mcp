@@ -127,6 +127,30 @@ def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> N
             "auth": {"type": "oauth"},
             "headers": {"aUtHoRiZaTiOn": "secret-value"},
         },
+        # ${ONETOOL_CLIENT}: only a share: client stdio server's env, args or cwd.
+        {"transport": "stdio", "command": "x", "env": {"S": "${ONETOOL_CLIENT}"}},
+        {
+            "transport": "stdio",
+            "command": "x",
+            "share": "client",
+            "description": "${ONETOOL_CLIENT}",
+        },
+        {
+            "transport": "http",
+            "url": "http://127.0.0.1:1/mcp",
+            "command": "server",
+            "args": ["${ONETOOL_CLIENT}"],
+            "share": "client",
+        },
+        # ${ONETOOL_PORT}: only a started HTTP server's url and args.
+        {"transport": "stdio", "command": "x", "args": ["${ONETOOL_PORT}"]},
+        {"transport": "http", "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp"},
+        {
+            "transport": "http",
+            "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp",
+            "command": "server",
+            "env": {"PORT": "${ONETOOL_PORT}"},
+        },
     ],
 )
 def test_strict_server(tmp_path: Path, server: dict) -> None:
@@ -378,34 +402,64 @@ def test_curation_is_strict_and_local(tmp_path: Path, curation: dict) -> None:
         load_config(path)
 
 
-def test_onetool_owns_the_project_folder_name(tmp_path: Path) -> None:
-    path = write(tmp_path, {"version": 4, "env": {"ONETOOL_PROJECT": "/x"}, "servers": {}})
-    with pytest.raises(ConfigError, match="env.ONETOOL_PROJECT"):
+@pytest.mark.parametrize("name", ["ONETOOL_PROJECT", "ONETOOL_CLIENT", "ONETOOL_PORT"])
+def test_onetool_owns_its_instance_names(tmp_path: Path, name: str) -> None:
+    path = write(tmp_path, {"version": 4, "env": {name: "x"}, "servers": {}})
+    with pytest.raises(ConfigError, match=f"env.{name}"):
         load_config(path)
     secrets = tmp_path / "secrets.yaml"
-    secrets.write_text("ONETOOL_PROJECT: /x\n")
+    secrets.write_text(f"{name}: x\n")
     path = write(tmp_path, {"version": 4, "servers": {}})
-    with pytest.raises(ConfigError, match="secrets.yaml ONETOOL_PROJECT"):
+    with pytest.raises(ConfigError, match=f"secrets.yaml {name}"):
         load_config(path, secrets_path=secrets)
 
 
-def test_the_project_folder_reference_resolves_per_instance(
+def test_onetool_names_resolve_per_instance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ONETOOL_PROJECT", "/ignored")
-    server = {
+    files = {
         "transport": "stdio",
         "command": "python",
         "args": ["--root", "${ONETOOL_PROJECT}"],
         "cwd": "${ONETOOL_PROJECT}/sub",
-        "share": "project",
     }
-    loaded = load_config(write(tmp_path, {"version": 4, "servers": {"files": server}}))
-    assert "ONETOOL_PROJECT" not in loaded.env_names
+    browser = {
+        "transport": "stdio",
+        "command": "browser",
+        "args": ["--profile", "${ONETOOL_CLIENT}"],
+        "env": {"SESSION": "${ONETOOL_CLIENT}"},
+        "share": "client",
+        "on_close": ["close"],
+    }
+    started = {
+        "transport": "http",
+        "url": "http://localhost:${ONETOOL_PORT}/mcp",
+        "command": "server",
+        "args": ["--port", "${ONETOOL_PORT}"],
+    }
+    servers = {"files": files, "browser": browser, "started": started, "plain": stdio()}
+    loaded = load_config(write(tmp_path, {"version": 4, "servers": servers}))
+    # No share: gateway, unless the server names the project folder.
+    shares = {name: server.share for name, server in loaded.model.servers.items()}
+    assert shares == {
+        "files": "project",
+        "browser": "client",
+        "started": "gateway",
+        "plain": "gateway",
+    }
+    assert not {"ONETOOL_PROJECT", "ONETOOL_CLIENT", "ONETOOL_PORT"} & loaded.env_names
     one = loaded.resolve_server("files", "/work/one")
     assert one.args == ["--root", "/work/one"] and one.cwd == "/work/one/sub"
     with pytest.raises(ConfigError, match="project folder"):
         loaded.resolve_server("files")
+    agent = loaded.resolve_server("browser", client="c0ffee")
+    assert isinstance(agent, StdioServer)
+    assert agent.args == ["--profile", "c0ffee"] and agent.env["SESSION"] == "c0ffee"
+    assert agent.on_close == ["close"]
+    port = loaded.resolve_server("started", port=43210)
+    assert isinstance(port, HttpServer)
+    assert port.url == "http://localhost:43210/mcp" and port.args == ["--port", "43210"]
 
 
 @pytest.mark.parametrize(

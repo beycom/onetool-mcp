@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import difflib
 import ipaddress
+import json
 import os
 import re
 from collections.abc import Callable
@@ -57,9 +58,21 @@ Listing = Literal["compact", "full", "name"]
 # How a shared gateway splits a server: one instance for everyone, per project folder, or
 # per client. Over stdio, with one client, every scope is one instance.
 Share = Literal["gateway", "project", "client"]
-# The built-in reference to the client's project folder, resolved per server instance.
+# OneTool's own references, filled per server instance: the client's project folder, the
+# client's ID, and a free port for a started HTTP server.
 PROJECT = "ONETOOL_PROJECT"
-PROJECT_REFERENCE = re.compile(r"\$\{" + PROJECT + r"(?::-[^}]*)?\}")
+CLIENT = "ONETOOL_CLIENT"
+PORT = "ONETOOL_PORT"
+OWN_VARIABLES = (PROJECT, CLIENT, PORT)
+
+
+def own_reference(name: str) -> re.Pattern[str]:
+    return re.compile(r"\$\{" + name + r"(?::-[^}]*)?\}")
+
+
+PROJECT_REFERENCE = own_reference(PROJECT)
+CLIENT_REFERENCE = own_reference(CLIENT)
+PORT_REFERENCE = own_reference(PORT)
 
 
 class ToolCuration(StrictModel):
@@ -88,6 +101,16 @@ class Server(StrictModel):
     mode: Mode | None = None
     proxy: list[str] | None = None
     listing: Listing = "compact"
+    share: Share = "gateway"
+
+    @model_validator(mode="before")
+    @classmethod
+    def project_share(cls, data: Any) -> Any:
+        """A server naming ${ONETOOL_PROJECT} gets one instance per project by default."""
+        if isinstance(data, dict) and "share" not in data:
+            if PROJECT_REFERENCE.search(json.dumps(data, default=str)):
+                return {**data, "share": "project"}
+        return data
 
     def effective_mode(self, default: Mode) -> Mode:
         """Its own mode; a `proxy` list implies proxy mode; else the top-level `default`."""
@@ -136,7 +159,8 @@ class StdioServer(Server):
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
     inherit_env: InheritEnv = False
-    share: Share = "client"
+    # Arguments for the server's own command, run when OneTool closes an instance normally.
+    on_close: list[str] | None = None
 
     @field_validator("command")
     @classmethod
@@ -155,13 +179,13 @@ class HttpServer(Server):
     url: str
     headers: dict[str, str] = Field(default_factory=dict)
     auth: Annotated[OAuthConfig | BasicAuth, Field(discriminator="type")] | None = None
-    share: Share = "gateway"
     # A local server OneTool starts on first use and stops with itself, then reaches at `url`.
     command: str | None = None
     args: list[str] = Field(default_factory=list)
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
     inherit_env: InheritEnv = False
+    on_close: list[str] | None = None
 
     @field_validator("command")
     @classmethod
@@ -176,7 +200,7 @@ class HttpServer(Server):
 
     @model_validator(mode="after")
     def started_locally(self) -> Self:
-        launch = {"args", "cwd", "env", "inherit_env"} & self.model_fields_set
+        launch = {"args", "cwd", "env", "inherit_env", "on_close"} & self.model_fields_set
         if self.command is None and launch:
             raise ValueError(f"{', '.join(sorted(launch))} needs command")
         host = urlsplit(self.url).hostname or ""
@@ -205,11 +229,14 @@ class SessionConfig(StrictModel):
 
 
 class SharedConfig(StrictModel):
-    """A shared gateway: which project folders clients may name, and how long a project or
-    client instance of a server may sit idle before it is closed."""
+    """A shared gateway: whether `serve` uses one, which project folders clients may name,
+    how long a project or client instance of a server may sit idle before it is closed, and
+    how long the gateway runs after its last client leaves."""
 
+    enabled: bool = True
     project_roots: list[str] | None = None
     idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
+    idle_exit_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 600
 
 
 class StatsConfig(StrictModel):
@@ -445,18 +472,26 @@ class LoadedConfig:
             for name in sorted(self.env_names)
         }
 
-    def resolve_server(self, name: str, project: str | None = None) -> StdioServer | HttpServer:
-        """One instance's definition, with ${ONETOOL_PROJECT} as `project`."""
+    def resolve_server(
+        self,
+        name: str,
+        project: str | None = None,
+        client: str | None = None,
+        port: int | None = None,
+    ) -> StdioServer | HttpServer:
+        """One instance's definition, with OneTool's own names filled in: the project
+        folder, the client ID and the started server's port."""
         if name in self.server_errors:
             raise ConfigError(self.server_errors[name])
         template = self.templates.get(name, self.model.servers[name])
         if self.variables is None:
             return template
-        self.variables.project = project
+        own = {PROJECT: project, CLIENT: client, PORT: None if port is None else str(port)}
+        self.variables.own = {key: value for key, value in own.items() if value is not None}
         try:
             return resolve_values(template, self.variables, runtime=True)
         finally:
-            self.variables.project = None
+            self.variables.own = {}
 
 
 def read_document(path: Path, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -526,10 +561,11 @@ def resolve_values(
                 env[key] = substitute(template)
                 mask(template, env[key])
             args = [substitute(v) for v in server.args]
+            on_close = None if server.on_close is None else [substitute(v) for v in server.on_close]
             cwd = server.cwd
-            if cwd is not None and PROJECT_REFERENCE.search(cwd):
+            if cwd is not None and (PROJECT_REFERENCE.search(cwd) or CLIENT_REFERENCE.search(cwd)):
                 cwd = substitute(cwd)
-            launch = {"args": args, "env": env, "cwd": cwd}
+            launch = {"args": args, "env": env, "cwd": cwd, "on_close": on_close}
             # Values passed through by name are masked like secret values.
             if isinstance(server.inherit_env, list):
                 variables.masks.update(
@@ -571,8 +607,25 @@ def resolve_values(
     return server.model_copy(update={"url": url, "headers": headers, **launch})
 
 
-def project_scoped(server: StdioServer | HttpServer) -> None:
-    """${ONETOOL_PROJECT} only where each instance has one project folder."""
+def own_scoped(server: StdioServer | HttpServer) -> None:
+    """OneTool's own references only where each instance has one value for them."""
+    if CLIENT_REFERENCE.search(server.model_dump_json()):
+        outside = server.model_copy(update={"env": {}, "args": [], "cwd": None})
+        if isinstance(server, HttpServer) or CLIENT_REFERENCE.search(outside.model_dump_json()):
+            raise ConfigError(f"${{{CLIENT}}} goes only in a stdio server's env, args or cwd")
+        if server.share != "client":
+            raise ConfigError(
+                f"${{{CLIENT}}} needs share: client; with share: {server.share} one instance "
+                "serves several clients"
+            )
+    if PORT_REFERENCE.search(server.model_dump_json()):
+        outside = server.model_copy(update={"url": "", "args": []})
+        if (
+            isinstance(server, StdioServer)
+            or server.command is None
+            or PORT_REFERENCE.search(outside.model_dump_json())
+        ):
+            raise ConfigError(f"${{{PORT}}} goes only in a started HTTP server's url and args")
     if not PROJECT_REFERENCE.search(server.model_dump_json()):
         return
     if isinstance(server, HttpServer):
@@ -605,16 +658,17 @@ def load_config(
         raise _schema_error(exc, composed.location) from None
 
     variables = Variables(secrets_path.absolute() if secrets_path else None, model.env)
-    if PROJECT in model.env:
-        raise ConfigError(
-            f"{composed.location(('env', PROJECT))} env.{PROJECT}: OneTool sets {PROJECT} to the "
-            "client's project folder; remove it"
-        )
-    if PROJECT in variables.values:
-        raise ConfigError(
-            f"{secrets_path} {PROJECT}: OneTool sets {PROJECT} to the client's project folder; "
-            "remove it from the secrets file"
-        )
+    for own in OWN_VARIABLES:
+        if own in model.env:
+            raise ConfigError(
+                f"{composed.location(('env', own))} env.{own}: OneTool sets {own} for each "
+                "server instance; remove it"
+            )
+        if own in variables.values:
+            raise ConfigError(
+                f"{secrets_path} {own}: OneTool sets {own} for each server instance; "
+                "remove it from the secrets file"
+            )
     resolved: dict[str, StdioServer | HttpServer] = {}
     templates: dict[str, StdioServer | HttpServer] = {}
     errors: dict[str, str] = {}
@@ -632,7 +686,7 @@ def load_config(
             server = server.model_copy(update={"command": command, "cwd": cwd})
         templates[name] = server
         try:
-            project_scoped(server)
+            own_scoped(server)
             resolved[name] = resolve_values(server, variables, runtime=False)
         except ConfigError as exc:
             detail = f"{composed.location(('servers', name))} servers.{name}: {exc}"

@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import signal
+import socket
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager, suppress
@@ -190,6 +191,44 @@ def child_env(config: StdioServer | HttpServer) -> dict[str, str]:
     return {**passed, **config.env}
 
 
+class Closer(NamedTuple):
+    """How to run a server's `on_close` for one instance: its command, arguments,
+    environment beyond the SDK defaults, and working folder."""
+
+    argv: list[str]
+    env: dict[str, str]
+    cwd: str | None
+
+
+# Seconds an `on_close` command may run before it is killed.
+ON_CLOSE_SECONDS = 10
+
+
+async def run_on_close(closer: Closer) -> str:
+    """Run one `on_close` command, without a shell; its outcome only, never its output."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *closer.argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            cwd=closer.cwd,
+            env={**get_default_environment(), **closer.env},
+            start_new_session=True,  # Its own group, so a timeout ends all of it
+        )
+    except OSError:
+        return "failure"
+    try:
+        async with asyncio.timeout(ON_CLOSE_SECONDS):
+            code = await process.wait()
+    except TimeoutError:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        await process.wait()
+        return "timeout"
+    return "success" if code == 0 else "failure"
+
+
 # Seconds an explicit enable, restart or refresh may spend on a browser login.
 LOGIN_SECONDS = 300
 
@@ -319,6 +358,16 @@ class StartedServer:
         self.backend = backend
         self.process: asyncio.subprocess.Process | None = None
         self.lock = asyncio.Lock()
+        self.chosen: int | None = None
+
+    def port(self) -> int:
+        """${ONETOOL_PORT}: a free loopback port, chosen once, so every instance's url and
+        the process's args agree, and two gateways with one config never collide."""
+        if self.chosen is None:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                self.chosen = int(probe.getsockname()[1])
+        return self.chosen
 
     async def ensure(self, config: HttpServer) -> None:
         assert config.command is not None
@@ -515,6 +564,9 @@ class Backend:
         self.used: dict[str | None, float] = {}
         # Each `client` instance's own working folder, removed when the instance closes.
         self.folders: dict[str | None, Path] = {}
+        # Each instance's `on_close` command, run when it closes normally.
+        self.closers: dict[str | None, Closer] = {}
+        self.on_close_outcome: str | None = None  # The last one's: success, failure, timeout
         # Prompts, resources and templates last read from the server, by cache key.
         self.listings: dict[str, list[dict[str, Any]]] = {}
         proxy = BackendServer(
@@ -558,8 +610,13 @@ class Backend:
             # ${ONETOOL_PROJECT}: the caller's project folder on a shared gateway, else the
             # folder OneTool started in.
             caller = self.gateway.identity.caller.get()
-            project = caller.project if caller is not None else self.gateway.folder
-            config = self.loaded_config.resolve_server(self.name, project)
+            started = isinstance(self.config, HttpServer) and self.config.command is not None
+            config = self.loaded_config.resolve_server(
+                self.name,
+                project=caller.project if caller is not None else self.gateway.folder,
+                client=caller.id if caller is not None else self.gateway.client_id,
+                port=self.started.port() if started else None,
+            )
             self.config = config
             self.gateway.protection.refresh()
             if isinstance(config, StdioServer):
@@ -585,8 +642,14 @@ class Backend:
                     "cwd": cwd,
                     "env": env,
                 }
+                if config.on_close is not None:
+                    self.closers[key] = Closer([config.command, *config.on_close], env, cwd)
             else:
                 target = {"transport": "http", "url": config.url, "headers": config.headers}
+                if config.command is not None and config.on_close is not None:
+                    self.closers[key] = Closer(
+                        [config.command, *config.on_close], child_env(config), config.cwd
+                    )
                 if isinstance(config.auth, BasicAuth):
                     target["headers"] = {**config.headers, "Authorization": config.auth.header()}
                 elif config.auth:
@@ -942,6 +1005,7 @@ class Backend:
         client = self.clients.pop(key, None)
         self.used.pop(key, None)
         folder = self.folders.pop(key, None)
+        closer = self.closers.pop(key, None)
         with anyio.CancelScope(shield=True):
             if client is not None:
                 try:
@@ -955,6 +1019,16 @@ class Backend:
                         server=self.name,
                         error_category=type(exc).__name__,
                     )
+            if closer is not None:
+                # After the connection, before the folder goes, in the instance's
+                # environment; the outcome alone is logged, never arguments or values.
+                self.on_close_outcome = await run_on_close(closer)
+                event(
+                    self.gateway.logger,
+                    "server_on_close",
+                    server=self.name,
+                    outcome=self.on_close_outcome,
+                )
             if folder is not None:
                 # The client's subfolder of the configured cwd, never the cwd itself.
                 await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
@@ -967,7 +1041,9 @@ class Backend:
         with anyio.CancelScope(shield=True):
             await asyncio.gather(*checks, return_exceptions=True)
         # At once: shutdown's cap must not run out on a few hung instances.
-        await asyncio.gather(*(self.close_instance(key) for key in {*self.clients, *self.folders}))
+        await asyncio.gather(
+            *(self.close_instance(key) for key in {*self.clients, *self.folders, *self.closers})
+        )
         with anyio.CancelScope(shield=True):
             await self.started.stop()
         self.state = "lazy" if self.config.enabled else "disabled"

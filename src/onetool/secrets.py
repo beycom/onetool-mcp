@@ -13,12 +13,17 @@ from typing import Any
 
 import yaml
 
-from onetool.config import PROJECT, ConfigError, read_document
+from onetool.config import CLIENT, OWN_VARIABLES, PORT, PROJECT, ConfigError, read_document
 
 SERVICE = "onetool-mcp"
 IDENTITY = "secrets-identity"
 FILE_ID = "_onetool_identity"
 PREFIX = "age1enc:"
+MISSING_OWN = {
+    PROJECT: f"${{{PROJECT}}} needs the client's project folder, and this client sent none",
+    CLIENT: f"${{{CLIENT}}} needs a client ID",
+    PORT: f"${{{PORT}}} needs a started HTTP server",
+}
 REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 MASK_MIN = 8  # Shorter values would redact ordinary text, numbers and JSON syntax.
 
@@ -137,8 +142,9 @@ class Variables:
         self.decrypted: dict[str, str] = {}
         # While a server resolves: unset names, collected so one check reports them all.
         self.missing: set[str] | None = None
-        # While one instance of a server resolves: the folder ${ONETOOL_PROJECT} names.
-        self.project: str | None = None
+        # While one instance of a server resolves: the values of OneTool's own names, the
+        # project folder, the client ID and the started server's port.
+        self.own: dict[str, str] = {}
 
     def shared_only(self, template: str) -> bool:
         """The template has references, and each one comes from the config's own env."""
@@ -163,16 +169,14 @@ class Variables:
     def text(self, value: str, *, runtime: bool = False, stack: tuple[str, ...] = ()) -> str:
         def replace(match: re.Match[str]) -> str:
             name, default = match.group(1), match.group(2)
-            if name == PROJECT:
-                # OneTool's own: never the environment's, and per instance, so it stays
-                # literal until an instance starts.
-                if self.project is not None:
-                    return self.project
+            if name in OWN_VARIABLES:
+                # OneTool's own, filled per instance, so each stays literal until an
+                # instance starts.
+                if name in self.own:
+                    return self.own[name]
                 if not runtime:
                     return match.group(0)
-                raise ConfigError(
-                    f"${{{PROJECT}}} needs the client's project folder, and this client sent none"
-                )
+                raise ConfigError(MISSING_OWN[name])
             self.names.add(name)
             if name in stack or len(stack) >= 32:
                 raise ConfigError(f"Variable reference cycle: {name}")
