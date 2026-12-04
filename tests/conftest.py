@@ -68,13 +68,15 @@ def no_shared_gateway_left(tmp_path_factory: pytest.TempPathFactory) -> Iterator
     """A `--shared` gateway a test started, by hand or by auto-start, is stopped by the end
     of the run; one still running fails the run, and is stopped."""
     yield
-    base = str(tmp_path_factory.getbasetemp())
+    # With its separator: worker gw1's folder name is a prefix of gw11's.
+    base = f"{tmp_path_factory.getbasetemp()}/"
     listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
-    left = [
-        int(line.split(None, 1)[0])
+    # Each gateway's config folder names the test that started it.
+    left = {
+        int(line.split(None, 1)[0]): Path(line.split("--config ", 1)[1].split()[0]).parent.name
         for line in listed.stdout.splitlines()
         if "serve --shared" in line and base in line
-    ]
+    }
     for pid in left:
         os.kill(pid, signal.SIGTERM)
     assert not left, f"shared gateways left running after the tests: {left}"

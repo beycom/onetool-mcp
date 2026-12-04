@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from typing import IO, Any
 
@@ -38,7 +38,12 @@ from test_gateway import (
 import onetool.backend
 from onetool import __version__
 from onetool.backend import answers
-from onetool.shared import DISCOVERY, LOCK, SharedGateway, discover, held
+from onetool.shared import DISCOVERY, LOCK, START_SECONDS, SharedGateway, discover, held
+
+# These tests start gateway subprocesses, which miss their start waits when they compete with
+# each other on every worker; `--dist loadgroup` runs them one after another on one worker
+# while the rest of the suite stays parallel.
+pytestmark = pytest.mark.xdist_group("gateways")
 
 
 def log_file(path: Path, mode: str = "w") -> IO[str]:
@@ -71,23 +76,32 @@ async def shared_gateway(
             return False
 
     try:
-        await eventually(written)
+        await eventually(written, START_SECONDS)  # As long as a client waits
         yield process, json.loads(discovery.read_text())
     finally:
         if process.returncode is None:
             process.terminate()
             await process.wait()
         log.close()
+        stop_gateway(config.parent)  # One an attach process started after this one ended
 
 
 def stop_gateway(folder: Path) -> None:
-    """Stop the gateway a test's client started in the background, if it still runs."""
+    """Stop the gateways a test's clients started in the background, if any still runs:
+    the one in the discovery file, and any still starting, which has written none yet."""
     info = discover(folder / "runtime")
-    if info is not None:
-        os.kill(info["pid"], signal.SIGTERM)
-        deadline = time.monotonic() + 20
-        while not gone(info["pid"]) and time.monotonic() < deadline:
-            time.sleep(0.05)
+    listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
+    pids = {
+        int(line.split(None, 1)[0])
+        for line in listed.stdout.splitlines()
+        if "serve --shared" in line and f"{folder}/" in line
+    } | ({info["pid"]} if info is not None else set())
+    for pid in pids:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 20
+    while not all(gone(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.05)
 
 
 def attach(config: Path, project: Path, log: str) -> StdioTransport:
@@ -97,6 +111,9 @@ def attach(config: Path, project: Path, log: str) -> StdioTransport:
         ["-m", "onetool", "serve", "--config", str(config)],
         cwd=str(project),
         log_file=config.parent / log,
+        # Ends with its client: one kept alive would outlive the test's gateway and start
+        # its own in the background.
+        keep_alive=False,
     )
 
 

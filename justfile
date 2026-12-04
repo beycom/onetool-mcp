@@ -16,14 +16,14 @@ lint:
 typecheck:
     uv run mypy src scripts
 
-# All tests, in parallel. Pass pytest arguments to pick files or tests. Work stealing keeps
-# a few slow tests from stretching the run.
+# All tests, in parallel. Pass pytest arguments to pick files or tests. The tests that start
+# gateway subprocesses share one xdist_group, so they run one after another on one worker.
 test *args:
-    uv run pytest -n auto --dist worksteal {{ args }}
+    uv run pytest -n auto --dist loadgroup {{ args }}
 
 # Only the tests that start no gateway or MCP client: config, secrets, CLI and docs checks
 test-quick *args:
-    uv run pytest -n auto --dist worksteal -m "not mcp" {{ args }}
+    uv run pytest -n auto --dist loadgroup -m "not mcp" {{ args }}
 
 # Run the real-client tests on the 2025-11-25 handshake era as well as the default
 test-eras *args:
