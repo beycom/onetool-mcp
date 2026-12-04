@@ -624,12 +624,14 @@ class Gateway:
                 event(self.logger, "gateway_stopped")
 
     async def expire_instances(self) -> None:
-        """Close the project and client instances of servers no client has used lately."""
+        """Close the project and client instances of servers, and the Python sessions, no
+        client has used lately."""
         while True:
             idle = self.config.model.shared.idle_timeout_seconds
             await asyncio.sleep(min(60, idle / 2))
             for backend in list(self.backends.values()):
                 await backend.expire(idle)
+            await self.sandbox.expire(self.config.model.session.idle_timeout_seconds)
 
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))

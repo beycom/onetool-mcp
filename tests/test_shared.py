@@ -314,6 +314,7 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
             {
                 "version": 4,
                 "shared": {"idle_timeout_seconds": 2, "project_roots": [str(tmp_path)]},
+                "session": {"idle_timeout_seconds": 2},
                 "servers": {
                     "g": stdio(share="gateway"),
                     "p": stdio(relative, share="project"),
@@ -341,6 +342,10 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
             status = (await first.call_tool("onetool_status", {})).structured_content
             return int(status["servers"][name].get("instances", 0))
 
+        async def session_active() -> bool:
+            status = (await first.call_tool("onetool_status", {})).structured_content
+            return bool(status["sandbox"]["session"]["active"])
+
         assert await instances("c") == 2 and await instances("g") == 1
         # A control acts on every instance of its server; restart reconnects only the
         # caller's, so the other client's starts afresh on its next call.
@@ -348,15 +353,19 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         assert await instances("c") == 1
         again = json.loads(
             (await second.call_tool("execute", {"code": "return await c.counter()"}))
-            .content[0]
+            .content[-1]
             .text
         )
         assert again["count"] == 1 and again["pid"] != client[1]
 
-        # Project and client instances nobody uses close after shared.idle_timeout_seconds:
+        # Project and client instances nobody uses close after shared.idle_timeout_seconds,
+        # and Python sessions after session.idle_timeout_seconds, without another execution:
         # a client that goes away is never announced.
+        assert await session_active()
+
         async def expired() -> bool:
-            return await instances("p") == 0 and await instances("c") == 0
+            idle = await instances("p") == 0 and await instances("c") == 0
+            return idle and not await session_active()
 
         await eventually(expired)
         assert await instances("g") == 1

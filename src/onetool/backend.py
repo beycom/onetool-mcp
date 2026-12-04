@@ -399,7 +399,8 @@ class Backend:
         self.state: State = "lazy" if config.enabled else "disabled"
         self.session_enabled: bool | None = None
         self.accepting = True
-        self.active: set[asyncio.Task[Any]] = set()
+        # Running calls, each with the instance it runs on.
+        self.active: dict[asyncio.Task[Any], str | None] = {}
         self.draining: set[asyncio.Task[Any]] = set()
         self.tool_count: int | None = None
         self.last_error: str | None = None
@@ -808,12 +809,13 @@ class Backend:
     async def expire(self, idle: float) -> None:
         """Close project and client instances unused for `idle` seconds. A client that
         went away cannot say so (a killed attach process is invisible), so idling out is
-        how its instances end. Nothing closes while the server has a call running."""
+        how its instances end. No instance closes while a call runs on it."""
         now = time.monotonic()
+        busy = set(self.active.values())
         stale = [
             key
             for key in self.clients
-            if key is not None and now - self.used.get(key, now) > idle and not self.active
+            if key is not None and key not in busy and now - self.used.get(key, now) > idle
         ]
         for key in stale:
             await self.close_instance(key)
@@ -993,7 +995,7 @@ class BackendCalls(Middleware):
             raise ToolError(f"{backend.name}: server is disabled or changing; not dispatched")
         task = asyncio.current_task()
         assert task is not None
-        backend.active.add(task)
+        key = backend.active[task] = backend.instance()
         try:
             async with asyncio.timeout(self.timeout()):
                 result = await call_next(context)
@@ -1055,5 +1057,7 @@ class BackendCalls(Middleware):
             outcome = Outcome("tool_interrupted", name, "interrupted", f"interrupted ({name})")
             raise self.settle(outcome, context, start, fields) from None
         finally:
-            backend.active.discard(task)
+            backend.active.pop(task, None)
             backend.draining.discard(task)
+            if key in backend.used:
+                backend.used[key] = time.monotonic()  # Idle time counts from the call's end.

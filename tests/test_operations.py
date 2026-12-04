@@ -507,7 +507,7 @@ def test_backend_owns_its_state_transitions(tmp_path: Path) -> None:
                 pass
             assert not alpha.allow_login, "the window closes even on failure"
             running = asyncio.create_task(asyncio.sleep(30))
-            alpha.active.add(running)
+            alpha.active[running] = None
             await alpha.disable(0.01)
             assert running.cancelled() and running in alpha.draining
             assert (alpha.state, alpha.enabled, alpha.accepting) == ("disabled", False, True)

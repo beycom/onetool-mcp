@@ -742,6 +742,17 @@ class OneToolSandbox:
             found = self.sessions[key] = PythonSession(self.gateway.logger, self.open_session, name)
         return found
 
+    async def expire(self, idle: float) -> None:
+        """Discard sessions unused for `idle` seconds. Idle time is otherwise checked on a
+        session's next use, which never comes for a client that left; its worker would hold
+        its memory until replaced at session.max_sessions."""
+        for session in list(self.sessions.values()):
+            if session.lock.locked() or session.used is None:
+                continue
+            async with session.lock:
+                if session.active and time.monotonic() - session.used > idle:
+                    await session.discard(f"it was idle for more than {idle:g} seconds")
+
     async def open_session(
         self, session: PythonSession
     ) -> tuple[AsyncMontySession, Callable[[], Awaitable[None]]]:
