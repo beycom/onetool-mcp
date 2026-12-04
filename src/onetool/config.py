@@ -129,9 +129,13 @@ class StdioServer(Server):
     @field_validator("command")
     @classmethod
     def command_not_blank(cls, value: str) -> str:
-        if not value.strip() or "${" in value or "\x00" in value:
-            raise ValueError("command must be a literal executable name or path")
-        return value
+        return literal_command(value)
+
+
+def literal_command(value: str) -> str:
+    if not value.strip() or "${" in value or "\x00" in value:
+        raise ValueError("command must be a literal executable name or path")
+    return value
 
 
 class HttpServer(Server):
@@ -140,11 +144,32 @@ class HttpServer(Server):
     headers: dict[str, str] = Field(default_factory=dict)
     auth: Annotated[OAuthConfig | BasicAuth, Field(discriminator="type")] | None = None
     share: Share = "gateway"
+    # A local server OneTool starts on first use and stops with itself, then reaches at `url`.
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    cwd: str | None = None
+    env: dict[str, str] = Field(default_factory=dict)
+    inherit_env: bool = False
+
+    @field_validator("command")
+    @classmethod
+    def command_not_blank(cls, value: str | None) -> str | None:
+        return None if value is None else literal_command(value)
 
     @model_validator(mode="after")
     def auth_conflict(self) -> Self:
         if self.auth and any(key.lower() == "authorization" for key in self.headers):
             raise ValueError(f"Authorization header conflicts with {self.auth.type} auth")
+        return self
+
+    @model_validator(mode="after")
+    def started_locally(self) -> Self:
+        launch = {"args", "cwd", "env", "inherit_env"} & self.model_fields_set
+        if self.command is None and launch:
+            raise ValueError(f"{', '.join(sorted(launch))} needs command")
+        host = urlsplit(self.url).hostname or ""
+        if self.command is not None and host not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("a server OneTool starts must have a localhost url")
         return self
 
 
@@ -533,8 +558,9 @@ def load_config(
     errors: dict[str, str] = {}
     for name, server in model.servers.items():
         directory = composed.origin(("servers", name)).parent
-        if isinstance(server, StdioServer):
+        if isinstance(server, StdioServer) or server.command is not None:
             command, cwd = server.command, server.cwd
+            assert command is not None
             if "/" in command or "\\" in command:
                 where = composed.location(("servers", name, "command"))
                 command = _path(command, directory, f"{where} servers.{name}.command")

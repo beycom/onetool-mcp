@@ -38,6 +38,26 @@ servers:
 
 The URL must be HTTPS; plain HTTP is allowed only to a loopback address, for development. OneTool sends only the headers you configure. It never forwards your client's own credentials upstream.
 
+## A local HTTP server OneTool starts
+
+Give an HTTP entry a `command`, and OneTool starts that server itself on first use, then reaches it at `url`:
+
+```yaml
+version: 4
+servers:
+  playwright:
+    transport: http
+    url: http://localhost:18931/mcp
+    description: Browser automation, one session per client
+    command: playwright-mcp
+    args: ["--port", "18931", "--headless", "--isolated"]
+    share: client
+```
+
+OneTool does not choose ports: the port appears in both `url`, which must be `localhost`, and `args`. If something already answers on the port before the start, OneTool refuses and starts nothing, so it only ever talks to a process it started. It waits up to `timeout_seconds` for the port to accept connections. The server stops with the gateway, even when the gateway is killed. If the server exits, calls in flight report an unknown outcome and the next call starts it again.
+
+On a [shared gateway](operations.md#one-gateway-for-every-client), one process serves every client, and `share: client` gives each client its own MCP session. Playwright MCP, for one, keeps each session's tabs, pages and cookies apart in one browser. Files the server writes, such as screenshots, still go to its one output folder. Started servers need macOS or Linux.
+
 ## Credentials
 
 Keep tokens out of the config. Write `${NAME}` where the value goes, in an argument, an `env` value, a header or the URL, then store the value in the secrets file beside the config:

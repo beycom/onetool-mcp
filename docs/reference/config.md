@@ -61,6 +61,8 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `url` | required | HTTPS, or HTTP to a loopback address. No user, password or fragment. |
 | `headers` | `{}` | Header values |
 | `auth` | none | `{type: oauth, scopes: [...]}`, or `{type: basic, username, password}`; not beside an `Authorization` header |
+| `command` | none | Start this [local server](../learn/servers.md#a-local-http-server-onetool-starts) on first use and stop it with OneTool; `url` must then be `localhost` |
+| `args`, `cwd`, `env`, `inherit_env` | as for stdio | How `command` starts; only with `command` |
 
 Patterns in `proxy`, `allow_tools` and `tools` match the cleaned name or the server's own. A `proxy` pattern never shows a tool `allow_tools` hides. A pattern that matches nothing is a status warning.
 

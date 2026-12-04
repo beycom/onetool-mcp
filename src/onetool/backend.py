@@ -7,11 +7,14 @@ import difflib
 import logging
 import math
 import os
+import signal
 import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from urllib.parse import urlsplit
 
 import anyio
 from fastmcp import FastMCP
@@ -34,6 +37,7 @@ from fastmcp.server.transforms import Namespace
 from fastmcp.tools import Tool, ToolResult
 from key_value.aio.stores.keyring import KeyringStore
 from mcp import types as mt
+from mcp.client.stdio import get_default_environment
 from mcp.shared.exceptions import MCPError
 
 from onetool.cache import LISTINGS, ToolCache, fingerprint, return_shape
@@ -190,11 +194,102 @@ class MetadataClient(StatefulProxyClient[Any]):
     """Observe public metadata while connected; P21 proves context lifetime."""
 
     observe: Callable[[Any], None]
+    # Runs before each connect: starts a server OneTool owns, if it is not running.
+    before: Callable[[], Awaitable[None]] | None = None
 
     async def __aenter__(self) -> Any:
+        if self.before is not None:
+            await self.before()
         client = await super().__aenter__()  # type: ignore[no-untyped-call]  # Public upstream hook lacks annotations.
         self.observe(client)
         return client
+
+
+# The guard owns a started server. It waits on its stdin, which only the gateway holds:
+# when the gateway exits, even by SIGKILL, the pipe closes and the guard stops the server.
+GUARD = (
+    'trap \'kill "$child" 2>/dev/null; wait "$child"\' EXIT; '
+    '"$@" </dev/null & child=$!; cat >/dev/null; exit'
+)
+
+
+async def answers(host: str, port: int) -> bool:
+    """Something accepts a TCP connection at this address."""
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 0.5)
+    except (OSError, TimeoutError):
+        return False
+    writer.close()
+    with suppress(OSError):
+        await writer.wait_closed()
+    return True
+
+
+class StartedServer:
+    """A local HTTP server OneTool starts on first connect and stops with the backend.
+
+    Stand-in for an upstream FastMCP gap: no transport starts a local process and reaches
+    it over HTTP. Upstream issue draft: planning [gateway]-shared-gateway evidence. One
+    process serves every instance of the server; each instance is its own MCP session.
+    """
+
+    def __init__(self, backend: Backend):
+        self.backend = backend
+        self.process: asyncio.subprocess.Process | None = None
+        self.lock = asyncio.Lock()
+
+    async def ensure(self, config: HttpServer) -> None:
+        assert config.command is not None
+        url = urlsplit(config.url)
+        host, port = url.hostname or "localhost", url.port or 80
+        async with self.lock:
+            logger, name = self.backend.gateway.logger, self.backend.name
+            if self.process is not None:
+                # The guard outlives a server that crashed, so the port tells.
+                if self.process.returncode is None and await answers(host, port):
+                    return
+                event(logger, "server_process_exited", level=logging.WARNING, server=name)
+                await self.stop()
+            # OneTool talks only to a process it started, never to whatever holds the port.
+            if await answers(host, port):
+                raise ToolError(
+                    f"{name}: port {port} already answers, before OneTool started the server; "
+                    "stop what listens there or change the port"
+                )
+            env = {**os.environ, **config.env} if config.inherit_env else config.env
+            self.process = process = await asyncio.create_subprocess_exec(
+                "/bin/sh",
+                *("-c", GUARD, "guard", config.command, *config.args),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                cwd=config.cwd,
+                env={**get_default_environment(), **env},
+                start_new_session=True,  # Its own group, so a stuck stop can end it all
+            )
+            event(logger, "server_process_started", server=name)
+            deadline = time.monotonic() + config.timeout_seconds
+            while not await answers(host, port):
+                if process.returncode is not None or time.monotonic() > deadline:
+                    await self.stop()
+                    raise ToolError(f"{name}: the started server did not listen at its url")
+                await asyncio.sleep(0.1)
+
+    async def stop(self) -> None:
+        """Close the guard's stdin, so it stops the server; end the group if it hangs."""
+        process, self.process = self.process, None
+        if process is None or process.returncode is not None:
+            return
+        assert process.stdin is not None
+        process.stdin.close()
+        try:
+            async with asyncio.timeout(3):
+                await process.wait()
+        except TimeoutError:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            await process.wait()
+        event(self.backend.gateway.logger, "server_process_stopped", server=self.backend.name)
 
 
 class BackendServer(FastMCP[Any]):
@@ -323,6 +418,7 @@ class Backend:
         # One connection per instance: keyed None for the gateway's own, else by the caller's
         # project folder or client ID, as the server's `share` says. Over stdio, one.
         self.clients: dict[str | None, StatefulProxyClient[Any]] = {}
+        self.started = StartedServer(self)
         self.used: dict[str | None, float] = {}
         # Prompts, resources and templates last read from the server, by cache key.
         self.listings: dict[str, list[dict[str, Any]]] = {}
@@ -408,6 +504,8 @@ class Backend:
                 transport.log_file = Path(os.devnull)
             client = MetadataClient(transport, timeout=config.timeout_seconds, mode="auto")
             client.observe = self.observe_metadata
+            if isinstance(config, HttpServer) and config.command is not None:
+                client.before = partial(self.started.ensure, config)
             self.clients[key] = client
         # Stand-in for an upstream FastMCP gap: new_stateful() keys sessions by the front
         # connection, which changes per request on 2026-07-28 connections, so an HTTP
@@ -735,6 +833,8 @@ class Backend:
             await asyncio.gather(*checks, return_exceptions=True)
         for key in list(self.clients):
             await self.close_instance(key)
+        with anyio.CancelScope(shield=True):
+            await self.started.stop()
         self.state = "lazy" if self.config.enabled else "disabled"
         self.tool_count = None
         self.last_error = None

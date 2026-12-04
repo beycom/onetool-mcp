@@ -50,7 +50,7 @@ def test_includes_merge_and_winning_source_paths(tmp_path: Path) -> None:
     loaded = load_config(root)
     assert loaded.model.env == {"A": "base", "B": "second", "C": "root"}
     assert isinstance(loaded.model.servers["alpha"], HttpServer)
-    assert not hasattr(loaded.model.servers["alpha"], "env")
+    assert loaded.model.servers["alpha"].env == {}  # Nothing of the replaced stdio entry
     beta = loaded.model.servers["beta"]
     assert beta.command == str(nested.parent / "bin/python") and beta.cwd == str(
         nested.parent / "work"

@@ -95,6 +95,10 @@ def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> N
         {"transport": "http", "url": "https://remote.invalid/mcp#fragment"},
         {"transport": "http", "url": "http://127.0.0.1:bad/mcp"},
         {"transport": "http", "url": "http://127.0.0.1/mcp", "auth": {"type": "bearer"}},
+        {"transport": "http", "url": "http://127.0.0.1/mcp", "args": ["--port", "1"]},
+        {"transport": "http", "url": "https://remote.invalid/mcp", "command": "server"},
+        {"transport": "http", "url": "http://127.0.0.1/mcp", "command": "${COMMAND}"},
+        {"transport": "stdio", "command": "python", "share": "everyone"},
         {
             "transport": "http",
             "url": "http://127.0.0.1/mcp",

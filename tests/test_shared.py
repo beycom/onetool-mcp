@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import signal
+import socket
 import sys
 import time
 from collections.abc import AsyncIterator
@@ -16,10 +18,12 @@ import yaml
 from fastmcp import Client
 from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
+from fastmcp.exceptions import ToolError
 from mcp import types as mt
-from test_gateway import MODE, eventually, stdio
+from test_gateway import FIXTURE, MODE, connected, eventually, execute, gone, stdio
 
 from onetool import __version__
+from onetool.backend import answers
 from onetool.shared import DISCOVERY, LOCK, discover, held
 
 
@@ -373,3 +377,92 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
             )
             assert "project_roots" in response.text
     assert "server_instance_closed" in (tmp_path / "shared.log").read_text()
+
+
+def started(port: int, events: Path, **overrides: Any) -> dict[str, Any]:
+    """An HTTP fixture server that OneTool starts itself."""
+    return {
+        "transport": "http",
+        "url": f"http://127.0.0.1:{port}/mcp",
+        "command": sys.executable,
+        "args": [str(FIXTURE), "--transport", "http", "--port", str(port), "--events", str(events)],
+        **overrides,
+    }
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def pids(events: Path, name: str = "start") -> list[int]:
+    lines = events.read_text().splitlines() if events.exists() else []
+    return [json.loads(line)["pid"] for line in lines if json.loads(line)["event"] == name]
+
+
+async def test_a_started_http_server_runs_on_first_use_and_stops_with_the_gateway(
+    tmp_path: Path,
+) -> None:
+    port, events = free_port(), tmp_path / "remote.jsonl"
+    async with connected(tmp_path, {"servers": {"remote": started(port, events)}}) as (
+        client,
+        _,
+        _,
+    ):
+        assert not events.exists()  # Lazy: nothing started before the first call.
+        first = (await execute(client, "return await remote.counter()")).data
+        assert first["pid"] == pids(events)[0]
+
+        # Killed mid-call: the call's outcome is unknown, and the next call starts it again.
+        call = asyncio.create_task(execute(client, "return await remote.delay(seconds=30)"))
+
+        async def delaying() -> bool:
+            return bool(pids(events, "delay-start"))
+
+        await eventually(delaying)
+        os.kill(first["pid"], signal.SIGKILL)
+        with pytest.raises(ToolError, match="outcome|Do not replay"):
+            await call
+        again = (await execute(client, "return await remote.counter()")).data
+        assert again["count"] == 1 and again["pid"] != first["pid"]
+    assert gone(again["pid"]) and not await answers("127.0.0.1", port)
+
+
+async def test_a_started_http_server_refuses_a_port_already_in_use(tmp_path: Path) -> None:
+    port, events = free_port(), tmp_path / "remote.jsonl"
+    squatter = await asyncio.start_server(lambda reader, writer: writer.close(), "127.0.0.1", port)
+    async with (
+        squatter,
+        connected(tmp_path, {"servers": {"remote": started(port, events)}}) as (client, _, _),
+    ):
+        with pytest.raises(ToolError, match="already answers"):
+            await execute(client, "return await remote.counter()")
+    assert not events.exists()
+
+
+async def test_one_started_server_serves_each_client_its_own_session(tmp_path: Path) -> None:
+    """`share: client` on a started HTTP server: one process, one MCP session per client,
+    and a gateway killed with SIGKILL leaves no server behind."""
+    port, events = free_port(), tmp_path / "remote.jsonl"
+    config = tmp_path / "onetool.yaml"
+    config.write_text(
+        yaml.safe_dump({"version": 4, "servers": {"remote": started(port, events, share="client")}})
+    )
+    code = "return await remote.counter()"
+    async with shared_gateway(config) as (process, _):
+        async with (
+            Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as first,
+            Client(attach(config, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as second,
+        ):
+            one = json.loads((await first.call_tool("execute", {"code": code})).content[0].text)
+            two = json.loads((await second.call_tool("execute", {"code": code})).content[0].text)
+            assert one["pid"] == two["pid"] and [one["count"], two["count"]] == [1, 2]
+            assert len(pids(events, "handshake")) == 2
+            process.kill()
+            await process.wait()
+
+        async def stopped() -> bool:
+            return gone(one["pid"])
+
+        await eventually(stopped)
