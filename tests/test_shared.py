@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -99,8 +100,7 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
             Client(two, timeout=20, mode=MODE) as second,
         ):
             tools = {tool.name: tool for tool in await first.list_tools()}
-            # No persistent Python session in a shared gateway until sessions are per client.
-            assert "session" not in tools["execute"].input_schema["properties"]
+            assert "session" in tools["execute"].input_schema["properties"]
             for client in (first, second):
                 result = await client.call_tool(
                     "execute", {"code": "return await alpha.add(a=1, b=2)"}
@@ -115,6 +115,11 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
             assert theirs.structured_content["results"] == []
             purged = await second.call_tool("onetool_results", {"action": "purge"})
             assert purged.structured_content == {"deleted": 0}
+            # A handle reads from any client: the creator handed it over.
+            read = await second.call_tool("onetool_results", {"action": "read", "handle": handle})
+            assert read.structured_content["handle"] == handle and not read.is_error
+
+            await sessions(first, second)
 
             status = (await second.call_tool("onetool_status", {})).structured_content
             assert {client["project"] for client in status["clients"]} == {"one", "two"}
@@ -146,12 +151,13 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
             assert relayed == expected and "alpha_add" in {tool["name"] for tool in relayed}
             failed = await first.call_tool("alpha_fail", {}, raise_on_error=False)
             assert failed.is_error and "fixture deliberate error" in failed.content[0].text
+            starts = events.read_text().count("delay-start")
             call = asyncio.create_task(first.call_tool("alpha_delay", {"seconds": 30}))
 
-            async def recorded(name: str) -> bool:
-                return name in events.read_text()
+            async def recorded(name: str, count: int = 1) -> bool:
+                return events.read_text().count(name) >= count
 
-            await eventually(lambda: recorded("delay-start"))
+            await eventually(lambda: recorded("delay-start", starts + 1))
             call.cancel()
             await eventually(lambda: recorded("delay-cancelled"))
 
@@ -200,6 +206,33 @@ async def test_a_killed_gateway_leaves_a_stale_file_the_next_start_replaces(
         assert second["token"] != first["token"]
         assert await client.call_tool("onetool_status", {})
     assert "gateway_attached" in (tmp_path / "attach.log").read_text()
+
+
+async def sessions(first: Client[Any], second: Client[Any]) -> None:
+    """Each client has its own Python session; a named session is shared by name."""
+
+    async def run(client: Client[Any], code: str, **arguments: Any) -> Any:
+        result = await client.call_tool(
+            "execute", {"code": code, **arguments}, raise_on_error=False
+        )
+        return result.structured_content, result.content[0].text if result.content else ""
+
+    await run(first, "x = 1")
+    assert (await run(first, "return x"))[1] == "1"
+    _, missing = await run(second, "return x")
+    assert "NameError" in missing
+
+    created = await run(first, "orders = [1, 2]", session="w1")
+    assert "[Python session w1 created.]" in created[1]
+    assert (await run(second, "return orders", session="w1"))[1] == "[1,2]"
+
+    # A long run in one client's session does not hold up another client's.
+    slow = asyncio.create_task(run(first, "await alpha.delay(seconds=3)\nreturn 1"))
+    await asyncio.sleep(0.3)
+    started = time.monotonic()
+    assert (await run(second, "return 2"))[1] == "2"
+    assert time.monotonic() - started < 2
+    assert (await slow)[1] == "1"
 
 
 async def refusals(info: dict[str, Any], project: Path) -> None:

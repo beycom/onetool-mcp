@@ -91,7 +91,7 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `session.idle_timeout_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
 | `session.max_memory_bytes` | `100000000` | 1,000,000 to 4,000,000,000 |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
-| `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), about 5 MiB each; the least recently used idle one is replaced |
+| `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), counting every client's, about 5 MiB each; the least recently used idle one is replaced |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `ONETOOL_LOG_LEVEL` overrides it |
 | `logging.file` | none | A log file path relative to the config folder or starting `~/`; `none` turns off a file an included config set |
 | `logging.format` | `text` | `text` or `json` |

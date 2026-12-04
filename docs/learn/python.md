@@ -111,7 +111,7 @@ Pass `"session": "<name>"` to `execute` to run in a named session instead of you
 {"tool": "execute", "arguments": {"code": "return total", "session": "worker-orders"}}
 ```
 
-A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once. Each session has its own lock: a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
+On a [shared gateway](operations.md#one-gateway-for-every-client), each client has its own session and a named session is shared by every client, so two agents can hand work over the same way. A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once. Each session has its own lock: a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
 
 At most `session.max_sessions` sessions (16 by default) are live at once, each holding a Python worker of about 5 MiB. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs.
 

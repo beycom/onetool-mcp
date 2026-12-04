@@ -151,7 +151,7 @@ class ClientHints(Transform):
         return self.decorate(tool) if tool is not None else None
 
     def decorate(self, tool: Tool) -> Tool:
-        if tool.name == "execute" and self.gateway.session_enabled():
+        if tool.name == "execute" and self.gateway.config.model.session.enabled:
             tool = self.with_session(tool)
         meta = client_hints(self.gateway.config, tool.name)
         update: dict[str, Any] = {}
@@ -495,10 +495,6 @@ class Gateway:
         if tool is None:
             return error
         return f"{error}\nArguments of {name}: {json.dumps(tool.parameters, separators=(',', ':'))}"
-
-    def session_enabled(self) -> bool:
-        """A shared gateway keeps no persistent Python session until sessions are per client."""
-        return self.config.model.session.enabled and self.shared is None
 
     def caller(self, context: MiddlewareContext[Any]) -> Caller | None:
         """A shared gateway's caller, from the request's client and project headers."""

@@ -102,7 +102,8 @@ class ResultFiles:
         owner: Callable[[], str | None] = lambda: None,
     ):
         self.folder = folder
-        # The calling client; in a shared gateway, list and purge see only its own results.
+        # The calling client; in a shared gateway, list, purge and the budget act on its own
+        # results, while a handle reads from any client.
         self.owner = owner
         self.lock: IO[str] | None = None
         self.protect = protect or (lambda value: value)
@@ -186,11 +187,16 @@ class ResultFiles:
         try:
             if self.directory is None:
                 self.directory = self.open_directory()
-            while self.entries and (
-                self.total + len(raw) > self.directory_limit
-                or len(self.entries) >= self.handle_limit
+            # The budget is each client's: only the caller's own oldest results make room.
+            owner = self.owner()
+            mine = [handle for handle, entry in self.entries.items() if entry.owner == owner]
+            used = sum(self.entries[handle].size for handle in mine)
+            while mine and (
+                used + len(raw) > self.directory_limit or len(mine) >= self.handle_limit
             ):
-                self._remove(next(iter(self.entries)), "evicted")
+                oldest = mine.pop(0)
+                used -= self.entries[oldest].size
+                self._remove(oldest, "evicted")
                 event(self.logger, "result_evicted")
             fd, name = tempfile.mkstemp(suffix=".json", dir=self.directory)
             path = Path(name)

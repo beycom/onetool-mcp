@@ -622,9 +622,10 @@ class OneToolSandbox:
         )
         self.pool: AsyncMonty | None = None
         self.pool_close: Callable[[], Awaitable[None]] | None = None
-        # The caller's own session is keyed None; named sessions by name. A session is live
-        # while it holds a pool worker; at most session.max_sessions are.
-        self.sessions: dict[str | None, PythonSession] = {}
+        # Each client's own session is keyed ("client", its ID), None over stdio; a named
+        # session ("name", name), reached by every client. A session is live while it holds
+        # a pool worker; at most session.max_sessions are.
+        self.sessions: dict[tuple[str, str | None], PythonSession] = {}
         self.selected: ContextVar[str | None] = ContextVar("session_name", default=None)
         self.opening = asyncio.Lock()
 
@@ -657,16 +658,15 @@ class OneToolSandbox:
         return self.pool
 
     def session(self, name: str | None) -> PythonSession:
-        """The caller's own session, or the named one, created on first use."""
-        found = self.sessions.get(name)
+        """The calling client's own session, or the named one, created on first use."""
+        key = ("name", name) if name is not None else ("client", self.gateway.identity.caller_id())
+        found = self.sessions.get(key)
         if found is None:
             # Forget sessions that hold no worker and have nothing left to report.
-            for key, old in list(self.sessions.items()):
-                if key is not None and not (old.active or old.notice or old.lock.locked()):
-                    del self.sessions[key]
-            found = self.sessions[name] = PythonSession(
-                self.gateway.logger, self.open_session, name
-            )
+            for old_key, old in list(self.sessions.items()):
+                if not (old.active or old.notice or old.lock.locked()):
+                    del self.sessions[old_key]
+            found = self.sessions[key] = PythonSession(self.gateway.logger, self.open_session, name)
         return found
 
     async def open_session(
@@ -694,12 +694,12 @@ class OneToolSandbox:
 
     def session_status(self) -> dict[str, Any]:
         """The caller's session, and each named session by name."""
-        enabled = self.gateway.session_enabled()
+        enabled = self.gateway.config.model.session.enabled
         found = self.session(None).status(enabled)
         named = {
             name: session.status(enabled)
-            for name, session in self.sessions.items()
-            if name is not None
+            for (kind, name), session in self.sessions.items()
+            if kind == "name" and name is not None
         }
         if named:
             found["named"] = named
@@ -779,7 +779,7 @@ class OneToolSandbox:
         }
 
         async def feed() -> Any:
-            if not gateway.session_enabled():
+            if not gateway.config.model.session.enabled:
                 pool = await self.open()
                 async with pool.checkout(
                     limits=self.limits(persistent=False), script_name="submitted.py"
