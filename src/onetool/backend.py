@@ -829,11 +829,25 @@ class Backend:
         if self.state != "ready":
             self.state = "connecting"
         self.forget_tools()
-        with self.signing_in():
-            try:
+
+        async def read() -> None:
+            with self.signing_in():
                 await self.catalog()
-            except Exception:
-                return False
+
+        # A reload or restart may discard this backend during a minutes-long sign-in;
+        # close() then cancels the read, and with it the connection.
+        task = asyncio.create_task(read())
+        self.checks.add(task)
+        task.add_done_callback(self.checks.discard)
+        try:
+            await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not task.cancelled() or (current is not None and current.cancelling()):
+                raise
+            return False
+        except Exception:
+            return False
         return True
 
     async def expire(self, idle: float) -> None:

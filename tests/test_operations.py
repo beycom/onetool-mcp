@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import yaml
-from test_gateway import connected, execute, gone, local, stdio
+from test_gateway import connected, eventually, execute, gone, local, stdio
 
 
 async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
@@ -462,6 +462,38 @@ async def test_concurrent_controls_leave_consistent_state_and_no_processes(tmp_p
         assert "alpha_" not in str((await client.call_tool("search", {"query": "add"})).content)
     for pid in {json.loads(line)["pid"] for line in events.read_text().splitlines()}:
         assert gone(pid)
+
+
+async def test_a_pending_sign_in_does_not_hold_up_a_reload(tmp_path: Path) -> None:
+    """Connecting may wait minutes for a browser sign-in; reload goes on meanwhile and
+    closes the backend it replaced, process included. A server that never answers
+    initialize stands in for the sign-in."""
+    marker = str(tmp_path)
+    hang = {
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": ["-c", "import time; time.sleep(60)", marker],
+        "enabled": False,
+    }
+
+    async def running() -> bool:
+        ps = await asyncio.create_subprocess_exec(
+            "ps", "-axo", "command=", stdout=asyncio.subprocess.PIPE
+        )
+        return marker in (await ps.communicate())[0].decode()
+
+    async def stopped() -> bool:
+        return not await running()
+
+    async with local(tmp_path, {"servers": {"slow": hang}}) as (client, _, _):
+        control = {"action": "enable", "name": "slow"}
+        enabling = asyncio.create_task(
+            client.call_tool("onetool_servers", control, raise_on_error=False)
+        )
+        await eventually(running)
+        await asyncio.wait_for(client.call_tool("onetool_reload", {}), 5)
+        await eventually(stopped)
+        assert (await asyncio.wait_for(enabling, 5)).structured_content["state"] != "ready"
 
 
 async def test_a_server_that_never_started_closes_quietly(tmp_path: Path) -> None:

@@ -184,11 +184,12 @@ class Operations:
         return {"server": name, **self.gateway.reports.server_status(name), **details}
 
     # Server controls are serialized with whole-composition reload; other servers' calls go on.
+    # Connecting, which may wait minutes for a browser sign-in, runs outside the lock: a
+    # reload, restart or disable meanwhile closes the backend, which cancels the connect.
 
     async def enable(self, name: str) -> dict[str, Any]:
-        async with self.lock:
-            ok = await self.gateway.backends[name].enable()
-            return self.report(name, {} if ok else {"error_category": "unavailable"})
+        ok = await self.gateway.backends[name].enable()
+        return self.report(name, {} if ok else {"error_category": "unavailable"})
 
     async def disable(self, name: str) -> dict[str, Any]:
         async with self.lock:
@@ -225,9 +226,9 @@ class Operations:
                     "Interrupted outcomes are unknown; do not replay."
                 ),
             }
-            if not await backend.enable():
-                details["error_category"] = "unavailable"
-            return self.report(name, details)
+        if not await backend.enable():
+            details["error_category"] = "unavailable"
+        return self.report(name, details)
 
     async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
         """Read one enabled server's tools again; connects it if needed. A named refresh may
