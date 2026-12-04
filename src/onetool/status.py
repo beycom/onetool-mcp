@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import sys
+import time
 from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, cast
@@ -178,15 +179,43 @@ class Status:
                 else None,
             },
         }
+        data["role"] = "private" if self.gateway.shared is None else "shared"
         if self.gateway.shared is not None:
-            data["clients"] = [
-                {
-                    "id": caller.id,
-                    "client": caller.name,
-                    "project": caller.project_name,
-                    "since": datetime.fromtimestamp(caller.since, UTC).isoformat(),
-                    "last_request": datetime.fromtimestamp(caller.last, UTC).isoformat(),
-                }
-                for caller in reversed(self.gateway.identity.callers.values())
-            ]
+            data["gateway"] = self.shared_status()
         return cast(dict[str, Any], self.gateway.protection.protect_value(data))
+
+    def shared_status(self) -> dict[str, Any]:
+        """The shared gateway: where it runs, and the clients connected to it now. A client
+        that connects by URL or through `onetool run` is listed only while a request of
+        its is open."""
+        shared = self.gateway.shared
+        assert shared is not None
+        presence = shared.presence
+        callers = self.gateway.identity.callers
+        connected = presence.clients
+        idle_at = presence.idle_exit_at
+        return {
+            "pid": os.getpid(),
+            "url": shared.url,
+            "version": __version__,
+            "started": stamp(shared.started),
+            "auto_started": shared.auto_started,
+            "clients": [
+                {
+                    "id": client,
+                    "client": caller.name if caller else None,
+                    "project": caller.project_name if caller else None,
+                    "since": stamp(caller.since) if caller else None,
+                    "last_request": stamp(caller.last) if caller else None,
+                }
+                for client in connected
+                for caller in [callers.get(client)]
+            ],
+            "idle_exit_in_seconds": None
+            if idle_at is None
+            else max(0, round(idle_at - time.time())),
+        }
+
+
+def stamp(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).isoformat()

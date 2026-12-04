@@ -192,7 +192,7 @@ def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(
         calls.append(args)
         await asyncio.sleep(60)
 
-    monkeypatch.setattr(shared, "discover", lambda runtime: {"url": "http://127.0.0.1:1/mcp"})
+    monkeypatch.setattr(shared, "ensure", lambda config: {"url": "http://127.0.0.1:1/mcp"})
     monkeypatch.setattr(shared, "call", silent)
     monkeypatch.setattr(cli, "CALL_MARGIN", 0.1)
     monkeypatch.setattr(sys, "argv", ["onetool", "run", "--config", str(config), "-c", "1"])

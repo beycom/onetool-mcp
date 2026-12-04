@@ -22,6 +22,13 @@ FIXTURE = Path(__file__).parent / "fixtures/fixture_server.py"
 MODE: Any = os.environ.get("ONETOOL_TEST_MODE", "auto")
 
 
+def config_yaml(data: dict[str, Any], *, shared: bool = False) -> str:
+    """A test config with sharing pinned: off unless the test shares, so no test starts a
+    background gateway it did not ask for. A `shared.enabled` in `data` wins."""
+    pinned = {"enabled": shared, **data.get("shared", {})}
+    return yaml.safe_dump({"version": 4, **data, "shared": pinned})
+
+
 def stdio(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
     args = [str(FIXTURE.resolve())]
     if events:
@@ -35,7 +42,7 @@ async def connected(
 ) -> AsyncIterator[tuple[Client[Any], Path, Path]]:
     directory.mkdir(exist_ok=True)
     config = directory / "config with spaces.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, **data}))
+    config.write_text(config_yaml(data))
     stderr = directory / "stderr.log"
     transport = StdioTransport(
         sys.executable,
@@ -65,7 +72,7 @@ async def local(
 
     directory.mkdir(exist_ok=True)
     config = directory / "config with spaces.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, **data}))
+    config.write_text(config_yaml(data))
     with built(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             yield client, config, None
@@ -357,7 +364,7 @@ async def test_upstream_notifications_reach_the_client_on_every_request(tmp_path
         seen["log"] += 1
 
     config = tmp_path / "config.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    config.write_text(config_yaml({"servers": {"alpha": stdio()}}))
     transport = StdioTransport(
         sys.executable,
         ["-m", "onetool", "serve", "--config", str(config)],

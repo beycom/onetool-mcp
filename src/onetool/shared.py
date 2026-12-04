@@ -1,8 +1,11 @@
-"""The shared gateway: its discovery file and lock, its bearer token, and the attach proxy.
+"""The shared gateway: its discovery file and lock, its bearer token, starting it in the
+background, who is connected, and the attach proxy.
 
 `onetool serve --shared` writes `runtime/gateway.json` (owner-only) and holds
 `runtime/gateway.lock` while it runs; a discovery file whose lock is free is stale.
-`onetool serve --attach` reads it and relays one stdio client to that gateway.
+With sharing on, `onetool serve` starts that gateway when none runs, reads the file and
+relays one stdio client to it; the gateway exits once no client has been connected for
+`shared.idle_exit_seconds`.
 """
 
 from __future__ import annotations
@@ -14,10 +17,13 @@ import logging
 import os
 import re
 import secrets
+import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
@@ -39,6 +45,8 @@ if TYPE_CHECKING:
     from mcp.types import CallToolResult, InitializeRequest, InitializeResult
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+    from onetool.config import LoadedConfig
+
 try:
     import fcntl
 except ImportError:  # Windows: no lock, so a discovery file is never proved stale.
@@ -48,6 +56,14 @@ DISCOVERY = "gateway.json"
 LOCK = "gateway.lock"
 CLIENT_HEADER = "x-onetool-client"
 PROJECT_HEADER = "x-onetool-project"
+# Sent by an attach process: its connection is the client's presence, so its close means
+# the client left. URL clients and `onetool run` calls go by idle expiry instead.
+ATTACH_HEADER = "x-onetool-attach"
+# How long an attach client may have no open request before it counts as gone, so a
+# reconnect keeps its instances.
+DEPARTURE_GRACE = 2.0
+# How long a starting client waits for the gateway it started to write its discovery file.
+START_SECONDS = 10.0
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The statuses FastMCP's Host and Origin guard refuses with, and what each refuses.
 REFUSALS = {421: "host", 403: "origin"}
@@ -96,9 +112,12 @@ class SharedToken(TokenVerifier):
 class SharedGateway:
     """The serving side: the held lock, the listening socket and the discovery file."""
 
-    def __init__(self, runtime: Path, logger: logging.Logger):
+    def __init__(self, runtime: Path, logger: logging.Logger, *, auto_started: bool = False):
         self.runtime = runtime
         self.auth = SharedToken(logger)
+        self.auto_started = auto_started
+        self.started = time.time()
+        self.presence = Presence(logger)
         runtime.mkdir(parents=True, exist_ok=True)
         self.lock = open(runtime / LOCK, "a")
         # An attach checking for a stale discovery file holds the lock for an instant.
@@ -124,24 +143,37 @@ class SharedGateway:
             "token": self.auth.token,
             "pid": os.getpid(),
             "version": __version__,
-            "started": time.time(),
+            "started": self.started,
+            "auto_started": auto_started,
         }
         fd, name = tempfile.mkstemp(dir=runtime, prefix=".gateway-", suffix=".json")
         with os.fdopen(fd, "w") as stream:
             json.dump(info, stream)
         os.replace(name, runtime / DISCOVERY)
 
-    def serve(self, app: ASGIApp) -> None:
-        """Serve the app on the bound socket until a signal stops it.
+    def serve(
+        self,
+        app: ASGIApp,
+        idle_exit_seconds: float,
+        departed: Callable[[str], Awaitable[None]],
+    ) -> None:
+        """Serve the app on the bound socket until a signal stops it, or until no request
+        has been open for `idle_exit_seconds`.
 
         FastMCP's Host and Origin guard is the app's outermost layer, so no FastMCP
-        middleware sees its refusals; this wrapper does, and logs them.
+        middleware sees its refusals; this wrapper does, and logs them. It also sees every
+        request open and close, which is how the gateway knows who is connected.
         """
         import uvicorn  # Only the serving side needs it; `onetool run` stays light.
 
         logger = self.auth.logger
+        presence = self.presence
 
         async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http":
+                await app(scope, receive, send)
+                return
+
             async def watch(message: Message) -> None:
                 if message["type"] == "http.response.start" and message["status"] in REFUSALS:
                     event(
@@ -153,12 +185,31 @@ class SharedGateway:
                     )
                 await send(message)
 
-            await app(scope, receive, watch if scope["type"] == "http" else send)
+            # Public ASGI only: the request's headers, and the app call returning when the
+            # request ends, including when the client's connection drops.
+            sent = dict(scope["headers"])
+            client = sent.get(CLIENT_HEADER.encode(), b"").decode("latin-1")
+            attached = ATTACH_HEADER.encode() in sent and CLIENT_ID.fullmatch(client)
+            presence.opened(client if attached else None)
+            try:
+                await app(scope, receive, watch)
+            finally:
+                presence.closed(client if attached else None)
 
         config = uvicorn.Config(
             guarded, lifespan="on", log_level="critical", ws="none", timeout_graceful_shutdown=2
         )
-        asyncio.run(uvicorn.Server(config).serve(sockets=[self.socket]))
+        server = uvicorn.Server(config)
+
+        def exit_idle() -> None:
+            event(logger, "gateway_idle_exit")
+            server.should_exit = True
+
+        async def run() -> None:
+            presence.start(idle_exit_seconds, exit_idle, departed)
+            await server.serve(sockets=[self.socket])
+
+        asyncio.run(run())
 
     def close(self) -> None:
         (self.runtime / DISCOVERY).unlink(missing_ok=True)
@@ -166,8 +217,82 @@ class SharedGateway:
         self.lock.close()
 
 
+class Presence:
+    """Who is connected to the shared gateway, from its open requests.
+
+    An attach process holds one request open while it is attached (the 2026-07-28 `listen`
+    stream, or the 2025-11-25 GET stream), so when its count stays at zero for
+    DEPARTURE_GRACE the client has gone, by exit or by kill. With no request open at all,
+    the gateway exits after `idle_exit_seconds`; any request cancels that.
+    """
+
+    def __init__(self, logger: logging.Logger):
+        self.logger = logger
+        self.open = 0
+        self.attached: dict[str, int] = {}  # Open requests per attach client
+        self.leaving: dict[str, asyncio.Task[None]] = {}
+        self.idle: asyncio.Task[None] | None = None
+        self.idle_exit_at: float | None = None  # Wall-clock time of the idle exit
+        self.idle_exit_seconds = 0.0
+        self.exit: Callable[[], None] = lambda: None
+        self.departed: Callable[[str], Awaitable[None]] | None = None
+
+    def start(
+        self,
+        idle_exit_seconds: float,
+        exit: Callable[[], None],
+        departed: Callable[[str], Awaitable[None]],
+    ) -> None:
+        """Start counting, inside the serving loop; the idle timer runs from the start."""
+        self.idle_exit_seconds, self.exit, self.departed = idle_exit_seconds, exit, departed
+        self.wait_idle()
+
+    @property
+    def clients(self) -> list[str]:
+        """Attach clients connected now, or within the departure grace."""
+        return sorted({*self.attached, *self.leaving})
+
+    def opened(self, client: str | None) -> None:
+        self.open += 1
+        if self.idle is not None:
+            self.idle.cancel()
+            self.idle = self.idle_exit_at = None
+        if client is not None:
+            self.attached[client] = self.attached.get(client, 0) + 1
+            if (leaving := self.leaving.pop(client, None)) is not None:
+                leaving.cancel()  # Back within the grace: nothing closes.
+
+    def closed(self, client: str | None) -> None:
+        self.open -= 1
+        if client is not None:
+            self.attached[client] -= 1
+            if not self.attached[client]:
+                del self.attached[client]
+                self.leaving[client] = asyncio.create_task(self.depart(client))
+        if not self.open:
+            self.wait_idle()
+
+    def wait_idle(self) -> None:
+        if self.departed is None:
+            return  # Not serving yet.
+        self.idle_exit_at = time.time() + self.idle_exit_seconds
+        self.idle = asyncio.create_task(self.exit_when_idle())
+
+    async def exit_when_idle(self) -> None:
+        await asyncio.sleep(self.idle_exit_seconds)
+        self.exit()
+
+    async def depart(self, client: str) -> None:
+        await asyncio.sleep(DEPARTURE_GRACE)
+        self.leaving.pop(client, None)
+        event(self.logger, "client_departed")
+        assert self.departed is not None
+        await self.departed(client)
+
+
 def discover(runtime: Path) -> dict[str, Any] | None:
-    """The running shared gateway's discovery record, or None when none runs."""
+    """The running shared gateway's discovery record, of any version, or None when none
+    runs."""
     path = runtime / DISCOVERY
     if not path.is_file() or fcntl is None:
         return None
@@ -178,23 +303,116 @@ def discover(runtime: Path) -> dict[str, Any] | None:
         info = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(info, dict):
-        return None
-    if info.get("version") != __version__:
-        raise RuntimeError(
-            f"the shared gateway runs OneTool {info.get('version')} and this is {__version__}; "
-            "stop the shared gateway and start it again"
-        )
-    return info
+    return info if isinstance(info, dict) else None
 
 
-def headers(info: dict[str, Any], client_id: str, project: str) -> dict[str, str]:
-    """What a client sends the shared gateway: its token, and who and where it is."""
-    return {
+def running(runtime: Path) -> bool:
+    """A shared gateway holds this config's lock, whether or not its file is written yet."""
+    if fcntl is None:
+        return False
+    with open(runtime / LOCK, "a") as lock:
+        return not held(lock)
+
+
+class Unavailable(Exception):
+    """No shared gateway of this version can be used; the caller serves privately.
+    `category` says why: start, version or unsupported."""
+
+    def __init__(self, category: str, message: str, gateway_version: str | None = None):
+        super().__init__(message)
+        self.category = category
+        self.gateway_version = gateway_version
+
+
+def launch(config: LoadedConfig) -> subprocess.Popen[bytes]:
+    """Start `onetool serve --shared` for this config in the background, detached from
+    this process: its own session, no terminal, logging only to its configured file."""
+    # The packaged executable is OneTool itself; from source, run the module.
+    command = (
+        [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "onetool"]
+    )
+    command += ["serve", "--shared", "--auto-started", "--config", str(config.path)]
+    if config.secrets_path is not None:
+        command += ["--secrets", str(config.secrets_path)]
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=config.path.parent,  # Not the starter's folder, which may be removed first
+        start_new_session=True,
+    )
+
+
+def ensure(config: LoadedConfig) -> dict[str, Any]:
+    """The running shared gateway of this OneTool version, started when none runs.
+
+    Several clients starting at once each launch one; the lock keeps the first and the
+    rest exit, so every client attaches to the same gateway. An older gateway with no
+    client connected is stopped and replaced; with clients, Unavailable("version").
+    """
+    if fcntl is None:
+        raise Unavailable("unsupported", "a shared gateway needs file locks")
+    runtime = config.runtime
+    runtime.mkdir(parents=True, exist_ok=True)
+    info = discover(runtime)
+    if info is not None and info.get("version") != __version__:
+        replace_idle(runtime, info)
+        info = None
+    if info is not None:
+        return info
+    process = launch(config)
+    deadline = time.monotonic() + START_SECONDS
+    exited: float | None = None
+    while time.monotonic() < deadline:
+        if (info := discover(runtime)) is not None:
+            return info
+        if exited is None and process.poll() is not None:
+            exited = time.monotonic()
+        # Ours exited: it failed, unless it lost a race to a gateway that writes its file
+        # right after taking the lock.
+        if exited is not None and (not running(runtime) or time.monotonic() - exited > 1):
+            break
+        time.sleep(0.05)
+    raise Unavailable("start", "the shared gateway did not start")
+
+
+def replace_idle(runtime: Path, info: dict[str, Any]) -> None:
+    """Stop an older gateway that reports no connected client, and wait for it to go."""
+    old = info.get("version")
+    busy = Unavailable(
+        "version",
+        f"the shared gateway runs OneTool {old} and this is {__version__}, and it has "
+        "clients connected; serving privately until it exits",
+        str(old),
+    )
+    try:
+        status = asyncio.run(call(info, "onetool_status", {}, "replace", ""))
+        clients = (status.structured_content or {})["gateway"]["clients"]
+    except Exception:
+        raise busy from None  # It cannot say it is idle, so it is treated as busy.
+    if clients:
+        raise busy
+    with suppress(ProcessLookupError):
+        os.kill(int(info["pid"]), signal.SIGTERM)  # Its lock is held, so the pid is its own
+    deadline = time.monotonic() + START_SECONDS
+    while running(runtime):
+        if time.monotonic() > deadline:
+            raise busy
+        time.sleep(0.05)
+
+
+def headers(
+    info: dict[str, Any], client_id: str, project: str, *, attach: bool = False
+) -> dict[str, str]:
+    """What a client sends the shared gateway: its token, who and where it is, and whether
+    its connection is its presence."""
+    sent = {
         "Authorization": f"Bearer {info['token']}",
         CLIENT_HEADER: client_id,
         PROJECT_HEADER: project,
     }
+    return {**sent, ATTACH_HEADER: "1"} if attach else sent
 
 
 class Unreachable(Exception):
@@ -223,13 +441,16 @@ async def call(
         ) from exc
 
 
-def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
+def attach_proxy(
+    config: LoadedConfig, info: dict[str, Any], logger: logging.Logger
+) -> FastMCP[Any]:
     """A stdio server relaying one client to the shared gateway over one HTTP session.
 
     The session opens on the client's first request that needs the gateway, declaring
-    that client's name and version, and then serves every request, so the gateway's list-change
-    notifications reach this client. Nothing is retried: when the gateway goes away, the
-    request that meets it fails, and the next finds the restarted gateway and opens anew.
+    that client's name and version, and then serves every request, so the gateway's
+    list-change notifications reach this client; its open `listen` stream tells the
+    gateway this client is still here. Nothing is retried: when the gateway goes away, the
+    request that meets it fails, and the next finds or starts a gateway and opens anew.
     """
     # Only attach needs the proxy; `onetool run` imports this module and stays light.
     from fastmcp.server.dependencies import get_context
@@ -264,11 +485,12 @@ def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) ->
                 event(logger, "gateway_detached", level=logging.WARNING, transport="http")
             # A restarted gateway has a new url and token, so look it up again.
             if not found:
-                again = discover(runtime)
-                if again is None:
+                try:
+                    again = await asyncio.to_thread(ensure, config)
+                except Unavailable as exc:
                     raise RuntimeError(
-                        "the shared gateway stopped; start it again or restart this client"
-                    )
+                        f"the shared gateway stopped and {exc}; restart this client"
+                    ) from None
                 found.append(again)
             info = found[0]
             params = get_context().session.client_params
@@ -276,7 +498,9 @@ def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) ->
             # `auto` negotiates 2026-07-28 with OneTool, the era whose `listen` stream
             # carries list changes.
             backend: StatefulProxyClient[StreamableHttpTransport] = StatefulProxyClient(
-                StreamableHttpTransport(info["url"], headers=headers(info, client_id, project)),
+                StreamableHttpTransport(
+                    info["url"], headers=headers(info, client_id, project, attach=True)
+                ),
                 mode="auto",
                 client_info=client,
             )

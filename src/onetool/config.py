@@ -185,7 +185,6 @@ class HttpServer(Server):
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
     inherit_env: InheritEnv = False
-    on_close: list[str] | None = None
 
     @field_validator("command")
     @classmethod
@@ -200,7 +199,7 @@ class HttpServer(Server):
 
     @model_validator(mode="after")
     def started_locally(self) -> Self:
-        launch = {"args", "cwd", "env", "inherit_env", "on_close"} & self.model_fields_set
+        launch = {"args", "cwd", "env", "inherit_env"} & self.model_fields_set
         if self.command is None and launch:
             raise ValueError(f"{', '.join(sorted(launch))} needs command")
         host = urlsplit(self.url).hostname or ""
@@ -561,11 +560,12 @@ def resolve_values(
                 env[key] = substitute(template)
                 mask(template, env[key])
             args = [substitute(v) for v in server.args]
-            on_close = None if server.on_close is None else [substitute(v) for v in server.on_close]
             cwd = server.cwd
             if cwd is not None and (PROJECT_REFERENCE.search(cwd) or CLIENT_REFERENCE.search(cwd)):
                 cwd = substitute(cwd)
-            launch = {"args": args, "env": env, "cwd": cwd, "on_close": on_close}
+            launch = {"args": args, "env": env, "cwd": cwd}
+            if isinstance(server, StdioServer) and server.on_close is not None:
+                launch["on_close"] = [substitute(v) for v in server.on_close]
             # Values passed through by name are masked like secret values.
             if isinstance(server.inherit_env, list):
                 variables.masks.update(

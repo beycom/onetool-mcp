@@ -70,6 +70,8 @@ FIELDS = (
     "duration",
     "outcome",
     "error_category",
+    "version",
+    "gateway_version",
 )
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 

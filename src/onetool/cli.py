@@ -36,13 +36,14 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
         command.add_argument("--secrets", type=Path)
         if name == "serve":
-            mode = command.add_mutually_exclusive_group()
-            mode.add_argument(
-                "--shared", action="store_true", help="serve every client over local HTTP"
+            command.add_argument(
+                "--shared",
+                action="store_true",
+                help="run the shared gateway, serving every client over local HTTP; "
+                "plain serve starts it when sharing is on",
             )
-            mode.add_argument(
-                "--attach", action="store_true", help="use the shared gateway when one runs"
-            )
+            # Marks a gateway `serve` started in the background, for status.
+            command.add_argument("--auto-started", action="store_true", help=argparse.SUPPRESS)
     for name, help_text in [
         ("run", "run Python as execute does, through the shared gateway"),
         ("search", "find tools by task"),
@@ -187,8 +188,8 @@ def serve(args: argparse.Namespace) -> int:
         from onetool import gateway
 
         if args.shared:
-            gateway.serve_shared(config)
-        elif args.attach:
+            gateway.serve_shared(config, auto_started=args.auto_started)
+        elif config.model.shared.enabled:
             gateway.serve_attached(config)
         else:
             gateway.serve(config)
@@ -236,7 +237,8 @@ def help_command(args: argparse.Namespace) -> int:
 
 
 def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
-    """One tool call: to the shared gateway when one runs, else once in this process.
+    """One tool call: with sharing on, to the shared gateway, started when none runs;
+    else, or when it cannot start, once in this process.
 
     Exit codes: 0 success, 1 a tool or Python error, 2 usage or config, 3 the shared
     gateway cannot be reached. Nothing is retried.
@@ -255,11 +257,12 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
     if not project.is_dir():
         print(f"the project folder {project} does not exist", file=sys.stderr)
         return 2
-    try:
-        info = shared.discover(config.runtime)
-    except RuntimeError as exc:
-        print(str(exc), file=sys.stderr)
-        return 3
+    info = None
+    if config.model.shared.enabled:
+        try:
+            info = shared.ensure(config)
+        except shared.Unavailable as exc:
+            print(f"{exc}; running this call in its own process", file=sys.stderr)
     try:
         if info is not None:
             # One client ID per project folder, so its `client`-shared servers stay warm.
@@ -273,7 +276,6 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
                     f"the shared gateway did not answer within {timeout:g} seconds"
                 ) from None
         else:
-            print("No shared gateway runs; running this call in its own process", file=sys.stderr)
             # The private gateway's project folder is the one it starts in.
             os.chdir(project)
             from onetool.gateway import call_once

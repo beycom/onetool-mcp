@@ -90,6 +90,8 @@ async def test_documented_fixture_config_runs(tmp_path: Path) -> None:
         text = (ROOT / "examples" / example).read_text()
         (tmp_path / example).write_text(text.replace("cwd: ..", f"cwd: {ROOT}"))
     config = tmp_path / "composed.yaml"
+    # Pinned private, as every test config is: no background gateway.
+    config.write_text(config.read_text() + "shared:\n  enabled: false\n")
     env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
     transport = StdioTransport(
         sys.executable, ["-m", "onetool", "serve", "--config", str(config)], env=env

@@ -23,7 +23,15 @@ from fastmcp import Client
 from fastmcp.client.auth import OAuth
 from key_value.aio.stores.keyring import KeyringStore
 from mcp.shared.auth import AuthorizationCodeResult
-from test_gateway import FIXTURE, connected, execute, http_fixture, plain_secrets, stdio
+from test_gateway import (
+    FIXTURE,
+    config_yaml,
+    connected,
+    execute,
+    http_fixture,
+    plain_secrets,
+    stdio,
+)
 from test_names import vendor
 
 from onetool.secrets import FILE_ID, encrypt
@@ -84,7 +92,7 @@ def test_default_paths_are_the_project_onetool_folder(tmp_path: Path) -> None:
     folder = tmp_path / ".onetool"
     folder.mkdir()
     (folder / "onetool.yaml").write_text(
-        yaml.safe_dump({"version": 4, "servers": {"alpha": {**stdio(), "env": {"K": "${KEY}"}}}})
+        config_yaml({"servers": {"alpha": {**stdio(), "env": {"K": "${KEY}"}}}})
     )
     (folder / "secrets.yaml").write_text(yaml.safe_dump({"KEY": "plain-file-value"}))
     found = onetool("check-config", cwd=tmp_path)
@@ -154,7 +162,7 @@ async def test_values_from_top_level_env_are_never_masked(tmp_path: Path) -> Non
         },
     }
     config = tmp_path / "config.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, **data}))
+    config.write_text(config_yaml({**data}))
     from fastmcp import Client
     from fastmcp.client.transports import StdioTransport
     from test_gateway import MODE
@@ -339,7 +347,7 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
 
 def test_check_config_prints_the_hint(tmp_path: Path) -> None:
     config = tmp_path / "c.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, "servers": {"a": {"command": "x"}}}))
+    config.write_text(config_yaml({"servers": {"a": {"command": "x"}}}))
     result = onetool("check-config", "--config", str(config), cwd=tmp_path)
     assert result.returncode == 2
     assert "write transport: stdio or transport: http" in result.stderr
@@ -348,7 +356,7 @@ def test_check_config_prints_the_hint(tmp_path: Path) -> None:
 def test_check_config_warns_about_settings_without_effect(tmp_path: Path) -> None:
     servers = {"quiet": {**stdio(), "listing": "full"}, "said": stdio(description="Arithmetic")}
     config = tmp_path / "c.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, "servers": servers}))
+    config.write_text(config_yaml({"servers": servers}))
     result = onetool("check-config", "--config", str(config), cwd=tmp_path)
     assert result.returncode == 0
     assert "Warning: servers.quiet: no description" in result.stderr

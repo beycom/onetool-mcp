@@ -646,10 +646,6 @@ class Backend:
                     self.closers[key] = Closer([config.command, *config.on_close], env, cwd)
             else:
                 target = {"transport": "http", "url": config.url, "headers": config.headers}
-                if config.command is not None and config.on_close is not None:
-                    self.closers[key] = Closer(
-                        [config.command, *config.on_close], child_env(config), config.cwd
-                    )
                 if isinstance(config.auth, BasicAuth):
                     target["headers"] = {**config.headers, "Authorization": config.auth.header()}
                 elif config.auth:
@@ -981,9 +977,9 @@ class Backend:
         return True
 
     async def expire(self, idle: float) -> None:
-        """Close project and client instances unused for `idle` seconds. A client that
-        went away cannot say so (a killed attach process is invisible), so idling out is
-        how its instances end. No instance closes while a call runs on it."""
+        """Close project and client instances unused for `idle` seconds: how the instances
+        of URL and `onetool run` clients end, as only an attach client's departure is seen.
+        No instance closes while a call runs on it."""
         now = time.monotonic()
         busy = set(self.active.values())
         stale = [
@@ -994,6 +990,13 @@ class Backend:
         for key in stale:
             await self.close_instance(key)
             event(self.gateway.logger, "server_instance_closed", server=self.name, kind="idle")
+
+    async def depart(self, client_id: str) -> None:
+        """Close the instance of a client that left, if this server gives each client
+        its own."""
+        if self.config.share == "client" and client_id in {*self.clients, *self.closers}:
+            await self.close_instance(client_id)
+            event(self.gateway.logger, "server_instance_closed", server=self.name, kind="departed")
 
     async def close_client(self) -> None:
         """Close the calling client's instance."""

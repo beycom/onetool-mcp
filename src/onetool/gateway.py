@@ -67,8 +67,9 @@ from onetool.shared import (
     CLIENT_ID,
     PROJECT_HEADER,
     SharedGateway,
+    Unavailable,
     attach_proxy,
-    discover,
+    ensure,
 )
 from onetool.status import Status
 from onetool.usage import Usage
@@ -651,6 +652,11 @@ class Gateway:
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))
 
+    async def client_left(self, client_id: str) -> None:
+        """An attach client's connection closed: its `share: client` instances close now,
+        running `on_close`. Its Python session stays until session idle expiry."""
+        await asyncio.gather(*(backend.depart(client_id) for backend in self.backends.values()))
+
     async def status(
         self,
         check: Annotated[
@@ -734,40 +740,69 @@ def built(config: LoadedConfig, stderr_level: int = logging.NOTSET) -> Iterator[
         yield Gateway(config, logger, redact, identity)
 
 
-def serve(config: LoadedConfig) -> None:
-    with built(config) as gateway:
-        gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
-
-
-def serve_shared(config: LoadedConfig) -> None:
-    """Serve every client over Streamable HTTP on 127.0.0.1, behind a per-start token."""
+def stop_on_sigterm() -> None:
+    """Turn SIGTERM into KeyboardInterrupt, so a "please stop" runs the same shutdown as
+    Ctrl-C: servers close and `on_close` runs."""
 
     def stop(signum: int, frame: Any) -> None:
         raise KeyboardInterrupt
 
+    signal.signal(signal.SIGTERM, stop)
+
+
+def serve(config: LoadedConfig, notice: Unavailable | None = None) -> None:
+    """A private gateway for one stdio client; `notice` says why it is not shared."""
+    stop_on_sigterm()
+    with built(config) as gateway:
+        if notice is not None:
+            event(
+                gateway.logger,
+                "gateway_private",
+                level=logging.WARNING,
+                transport="stdio",
+                error_category=notice.category,
+                version=__version__,
+                gateway_version=notice.gateway_version,
+            )
+        gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
+
+
+def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
+    """Serve every client over Streamable HTTP on 127.0.0.1, behind a per-start token,
+    until stopped or idle for `shared.idle_exit_seconds`."""
     # uvicorn shuts down gracefully on SIGTERM, then raises it again; as an exception
     # instead of the default exit, this cleanup still runs.
-    signal.signal(signal.SIGTERM, stop)
+    stop_on_sigterm()
     with logging_context(config) as (logger, redact, identity):
-        shared = SharedGateway(config.runtime, logger)
+        shared = SharedGateway(config.runtime, logger, auto_started=auto_started)
         try:
             gateway = Gateway(config, logger, redact, identity, shared)
-            event(logger, "gateway_shared", transport="http")
-            shared.serve(gateway.server.http_app(transport="http", host_origin_protection=True))
+            event(
+                logger,
+                "gateway_shared",
+                transport="http",
+                kind="auto_started" if auto_started else "started",
+            )
+            shared.serve(
+                gateway.server.http_app(transport="http", host_origin_protection=True),
+                config.model.shared.idle_exit_seconds,
+                gateway.client_left,
+            )
         finally:
             shared.close()
 
 
 def serve_attached(config: LoadedConfig) -> None:
-    """Relay this stdio client to the running shared gateway, or serve it privately."""
-    info = discover(config.runtime)
-    if info is None:
-        with built(config) as gateway:
-            event(gateway.logger, "gateway_private", transport="stdio")
-            gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
+    """Relay this stdio client to the shared gateway, starting one when none runs; serve
+    it privately, with one notice, when that fails."""
+    try:
+        info = ensure(config)
+    except Unavailable as exc:
+        serve(config, exc)
         return
+    stop_on_sigterm()
     with logging_context(config) as (logger, _, _):
-        attach_proxy(config.runtime, info, logger).run(
+        attach_proxy(config, info, logger).run(
             transport="stdio", show_banner=False, log_level="CRITICAL"
         )
 

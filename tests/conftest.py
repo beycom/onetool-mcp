@@ -1,9 +1,13 @@
-"""Test selection, and a guard against tests writing runtime files into the checkout.
+"""Test selection, a guard against tests writing runtime files into the checkout, and one
+against a shared gateway outliving the run.
 
 Async tests drive a real gateway through an MCP client and are marked mcp.
 """
 
 import inspect
+import os
+import signal
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,7 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Names through which a test opens a gateway or MCP client. An async test that uses none of
 # them is a plain test: it belongs in the quick tier, written as a sync test.
-GATEWAY_HELPERS = ("connected(", "local(", "Client(", "StdioTransport(", "run(", "listing(", "cli(")
+GATEWAY_HELPERS = (
+    "connected(",
+    "local(",
+    "shared_gateway(",
+    "Client(",
+    "StdioTransport(",
+    "run(",
+    "listing(",
+    "cli(",
+)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -48,3 +61,20 @@ def no_runtime_files_in_the_checkout() -> Iterator[None]:
     yield
     created = runtime_folders() - before
     assert not created, f"a test wrote runtime files into the checkout: {sorted(created)}"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_shared_gateway_left(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """A `--shared` gateway a test started, by hand or by auto-start, is stopped by the end
+    of the run; one still running fails the run, and is stopped."""
+    yield
+    base = str(tmp_path_factory.getbasetemp())
+    listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
+    left = [
+        int(line.split(None, 1)[0])
+        for line in listed.stdout.splitlines()
+        if "serve --shared" in line and base in line
+    ]
+    for pid in left:
+        os.kill(pid, signal.SIGTERM)
+    assert not left, f"shared gateways left running after the tests: {left}"

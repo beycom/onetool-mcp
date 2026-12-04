@@ -11,7 +11,7 @@ import keyring
 import pytest
 import yaml
 from fixtures.keyring_backend import MemoryKeyring
-from test_gateway import MODE, execute, stdio
+from test_gateway import MODE, config_yaml, execute, stdio
 
 from onetool.secrets import (
     FILE_ID,
@@ -212,7 +212,7 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
         "logging": {"file": str(log)},
     }
     config = tmp_path / "config.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, **data}))
+    config.write_text(config_yaml({**data}))
     env = {
         **os.environ,
         "PYTHONPATH": str(Path(__file__).parent / "fixtures"),
@@ -303,9 +303,8 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
     path.write_text(yaml.safe_dump(values))
     config = tmp_path / "config.yaml"
     config.write_text(
-        yaml.safe_dump(
+        config_yaml(
             {
-                "version": 4,
                 "servers": {
                     "alpha": stdio(),
                     "bad": stdio(
@@ -423,9 +422,8 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
     beta = stdio(env={"TOKEN": "${MISSING}"} if restarted == "fails to resolve" else {})
     config = tmp_path / "config.yaml"
     config.write_text(
-        yaml.safe_dump(
+        config_yaml(
             {
-                "version": 4,
                 "servers": {"alpha": stdio(env={"TOKEN": "${ENC}"}), "beta": beta},
                 "logging": {"file": str(log), "format": "json"},
             }

@@ -142,6 +142,13 @@ def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> N
             "args": ["${ONETOOL_CLIENT}"],
             "share": "client",
         },
+        # on_close: an instance of a started HTTP server is a session, not a process.
+        {
+            "transport": "http",
+            "url": "http://127.0.0.1:1/mcp",
+            "command": "server",
+            "on_close": ["stop"],
+        },
         # ${ONETOOL_PORT}: only a started HTTP server's url and args.
         {"transport": "stdio", "command": "x", "args": ["${ONETOOL_PORT}"]},
         {"transport": "http", "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp"},
