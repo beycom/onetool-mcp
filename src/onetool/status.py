@@ -9,14 +9,20 @@ import sys
 import time
 from datetime import UTC, datetime
 from importlib.metadata import version
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
+
+from fastmcp.client.transports import StreamableHttpTransport
 
 from onetool import __version__
+from onetool.config import HttpServer
 from onetool.discovery import compact
 from onetool.names import matches, unprefixed
 from onetool.sandbox import UNSUPPORTED
 
 if TYPE_CHECKING:
+    from onetool.backend import Backend
     from onetool.gateway import Gateway
 
 
@@ -84,8 +90,9 @@ class Status:
                     {
                         "transport": backend.config.transport,
                         "share": backend.config.share,
-                        # Open connections: one per project or client using the server.
-                        "instances": sum(c.is_connected() for c in backend.clients.values()),
+                        # One per project or client using the server, on a shared gateway.
+                        "instances": self.instances(backend),
+                        "last_on_close": backend.on_close_outcome,
                         "configured_enabled": backend.config.enabled,
                         "session_enabled": backend.enabled,
                         "state": backend.state,
@@ -106,6 +113,45 @@ class Status:
                 )
             ),
         )
+
+    def instances(self, backend: Backend) -> list[dict[str, Any]]:
+        """Each open instance: whose it is, what runs it, and when it closes if idle. Only
+        a project folder's base name is shown, and only the start of an MCP session ID.
+
+        A stdio server's process ID is not shown: FastMCP's stdio transport keeps it
+        private."""
+        shared = self.gateway.shared is not None
+        idle = self.gateway.config.model.shared.idle_timeout_seconds
+        now, clock = time.time(), time.monotonic()
+        started = backend.started.process
+        listed = []
+        for key, client in backend.clients.items():
+            if not client.is_connected():
+                continue
+            used = backend.used.get(key, clock)
+            owner = Path(key).name if key and backend.config.share == "project" else key
+            transport = client.transport
+            session = (
+                transport.get_session_id()
+                if isinstance(transport, StreamableHttpTransport)
+                else None
+            )
+            listed.append(
+                {
+                    "owner": owner,
+                    "pid": started.pid if started is not None else None,
+                    "port": urlsplit(backend.config.url).port
+                    if isinstance(backend.config, HttpServer) and started is not None
+                    else None,
+                    "session": session[:8] if session else None,
+                    "started": stamp(backend.opened[key]) if key in backend.opened else None,
+                    "last_used": stamp(now - (clock - used)),
+                    "idle_close_in_seconds": max(0, round(idle - (clock - used)))
+                    if shared and key is not None
+                    else None,
+                }
+            )
+        return listed
 
     def status_snapshot(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
         warnings = [
@@ -179,9 +225,12 @@ class Status:
                 else None,
             },
         }
-        data["role"] = "private" if self.gateway.shared is None else "shared"
+        # What is connected and what runs comes first; limits and settings follow.
+        running: dict[str, Any] = {"role": "private" if self.gateway.shared is None else "shared"}
         if self.gateway.shared is not None:
-            data["gateway"] = self.shared_status()
+            running["gateway"] = self.shared_status()
+        first = ("state", "warnings", "last_failure", "servers")
+        data = {**running, **{key: data[key] for key in first}, **data}
         return cast(dict[str, Any], self.gateway.protection.protect_value(data))
 
     def shared_status(self) -> dict[str, Any]:

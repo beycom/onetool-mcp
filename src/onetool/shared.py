@@ -42,7 +42,12 @@ if TYPE_CHECKING:
     from fastmcp.server.middleware import CallNext, MiddlewareContext
     from fastmcp.server.providers.proxy import StatefulProxyClient
     from mcp.server.session import ServerSession
-    from mcp.types import CallToolResult, InitializeRequest, InitializeResult
+    from mcp.types import (
+        CallToolRequestParams,
+        CallToolResult,
+        InitializeRequest,
+        InitializeResult,
+    )
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
     from onetool.config import LoadedConfig
@@ -349,7 +354,8 @@ def ensure(config: LoadedConfig) -> dict[str, Any]:
 
     Several clients starting at once each launch one; the lock keeps the first and the
     rest exit, so every client attaches to the same gateway. An older gateway with no
-    client connected is stopped and replaced; with clients, Unavailable("version").
+    client connected is stopped and replaced; one with clients, or a newer one, raises
+    Unavailable("version"), so two versions never take turns replacing each other.
     """
     if fcntl is None:
         raise Unavailable("unsupported", "a shared gateway needs file locks")
@@ -357,7 +363,7 @@ def ensure(config: LoadedConfig) -> dict[str, Any]:
     runtime.mkdir(parents=True, exist_ok=True)
     info = discover(runtime)
     if info is not None and info.get("version") != __version__:
-        replace_idle(runtime, info)
+        replace_older(runtime, info)
         info = None
     if info is not None:
         return info
@@ -377,9 +383,26 @@ def ensure(config: LoadedConfig) -> dict[str, Any]:
     raise Unavailable("start", "the shared gateway did not start")
 
 
-def replace_idle(runtime: Path, info: dict[str, Any]) -> None:
+def older(version: Any) -> bool:
+    """`version` is an older OneTool than this one; an unreadable one is not."""
+    from packaging.version import InvalidVersion, Version
+
+    try:
+        return Version(str(version)) < Version(__version__)
+    except InvalidVersion:
+        return False
+
+
+def replace_older(runtime: Path, info: dict[str, Any]) -> None:
     """Stop an older gateway that reports no connected client, and wait for it to go."""
     old = info.get("version")
+    if not older(old):
+        raise Unavailable(
+            "version",
+            f"the shared gateway runs OneTool {old} and this is {__version__}; "
+            "serving privately while it runs",
+            str(old),
+        )
     busy = Unavailable(
         "version",
         f"the shared gateway runs OneTool {old} and this is {__version__}, and it has "
@@ -388,13 +411,15 @@ def replace_idle(runtime: Path, info: dict[str, Any]) -> None:
     )
     try:
         status = asyncio.run(call(info, "onetool_status", {}, "replace", ""))
-        clients = (status.structured_content or {})["gateway"]["clients"]
+        gateway = (status.structured_content or {})["gateway"]
+        clients, pid = gateway["clients"], int(gateway["pid"])
     except Exception:
         raise busy from None  # It cannot say it is idle, so it is treated as busy.
     if clients:
         raise busy
+    # The pid the live gateway gave over its token; the file's may be a crashed one's.
     with suppress(ProcessLookupError):
-        os.kill(int(info["pid"]), signal.SIGTERM)  # Its lock is held, so the pid is its own
+        os.kill(pid, signal.SIGTERM)
     deadline = time.monotonic() + START_SECONDS
     while running(runtime):
         if time.monotonic() > deadline:
@@ -456,6 +481,7 @@ def attach_proxy(
     from fastmcp.server.dependencies import get_context
     from fastmcp.server.middleware import Middleware
     from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
+    from fastmcp.tools import ToolResult
     from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
 
     client_id, project = secrets.token_hex(8), os.getcwd()
@@ -527,6 +553,18 @@ def attach_proxy(
             if ctx is not None and ctx.session not in fronts:
                 fronts[:] = [ctx.session]
             return await call_next(context)
+
+        async def on_call_tool(
+            self, context: MiddlewareContext[CallToolRequestParams], call_next: CallNext[Any, Any]
+        ) -> Any:
+            """The gateway's status, as seen from this attach process."""
+            result = await call_next(context)
+            data = getattr(result, "structured_content", None)
+            if context.message.name != "onetool_status" or not isinstance(data, dict):
+                return result
+            here = {"pid": os.getpid(), "client_id": client_id}
+            rest = {key: value for key, value in data.items() if key != "role"}
+            return ToolResult(structured_content={"role": "attached", "attach": here, **rest})
 
         async def on_initialize(
             self,

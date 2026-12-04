@@ -31,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in [
         ("serve", "serve MCP over stdio"),
         ("check-config", "validate config locally"),
+        ("status", "show what is connected and running"),
     ]:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
@@ -204,6 +205,53 @@ def serve(args: argparse.Namespace) -> int:
     return 0
 
 
+# The part of onetool_status that answers "what is connected and what is running".
+RUNNING = ("role", "gateway", "state", "warnings", "last_failure")
+SERVER_RUNNING = ("share", "state", "instances", "last_on_close", "last_error")
+
+
+def status(args: argparse.Namespace) -> int:
+    """What is connected and running: through the shared gateway when one runs, else the
+    configured servers. Never starts a gateway."""
+    import asyncio
+    import json
+
+    from onetool import shared
+
+    config = load(args)
+    if config is None:
+        return 2
+    info = shared.discover(config.runtime)
+    if info is None:
+        note = (
+            "no shared gateway runs; the next client starts one"
+            if config.model.shared.enabled
+            else "sharing is off; each client runs its own private gateway"
+        )
+        view: dict[str, Any] = {
+            "role": "private",
+            "note": note,
+            "servers": {
+                name: {"share": server.share, "enabled": server.enabled}
+                for name, server in config.model.servers.items()
+            },
+        }
+    else:
+        try:
+            result = asyncio.run(shared.call(info, "onetool_status", {}, "cli-status", ""))
+        except shared.Unreachable as exc:
+            print(str(exc), file=sys.stderr)
+            return 3
+        data = result.structured_content or {}
+        view = {key: data[key] for key in RUNNING if key in data}
+        view["servers"] = {
+            name: {key: server[key] for key in SERVER_RUNNING if key in server}
+            for name, server in data.get("servers", {}).items()
+        }
+    print(json.dumps(view, indent=2))
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     if args.code is not None:
         code = args.code
@@ -331,6 +379,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "init": init,
     "check-config": check_config,
     "serve": serve,
+    "status": status,
     "run": run,
     "search": search,
     "help": help_command,

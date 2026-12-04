@@ -423,7 +423,7 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
 
         async def instances(name: str) -> int:
             status = (await first.call_tool("onetool_status", {})).structured_content
-            return int(status["servers"][name].get("instances", 0))
+            return len(status["servers"][name].get("instances", []))
 
         async def session_active() -> bool:
             status = (await first.call_tool("onetool_status", {})).structured_content
@@ -638,7 +638,8 @@ async def test_the_project_folder_reference_is_each_clients_folder(tmp_path: Pat
             failed = await url_client.call_tool("execute", {"code": code}, raise_on_error=False)
             assert failed.is_error and "project folder" in failed.content[0].text
             status = (await first.call_tool("onetool_status", {})).structured_content
-            assert status["servers"]["files"]["instances"] == 2
+            owners = {item["owner"] for item in status["servers"]["files"]["instances"]}
+            assert owners == {"one", "two"}, "a project folder's base name, never its path"
     assert str(tmp_path / "one") not in (tmp_path / "shared.log").read_text()
 
 
@@ -1035,3 +1036,101 @@ async def test_sigterm_to_a_private_gateway_runs_on_close(tmp_path: Path) -> Non
         pid = (await client.call_tool("onetool_status", {})).structured_content["runtime"]["pid"]
         os.kill(pid, signal.SIGTERM)
         await eventually(lambda: asyncio.sleep(0, out.exists()), 10)
+
+
+async def test_status_shows_what_is_connected_and_running(tmp_path: Path) -> None:
+    """Two attached clients and one private gateway, through real MCP clients and the
+    shell: role, gateway, clients and each instance's owner, with no token or full
+    project path."""
+    out = tmp_path / "closed.txt"
+    servers = {"agent": closing(out), "plain": stdio()}
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": servers}, shared=True))
+    code = "return await agent.counter()"
+    async with (
+        shared_gateway(config) as (process, info),
+        Client(attach(config, tmp_path / "alpha", "alpha.log"), timeout=20, mode=MODE) as first,
+        Client(attach(config, tmp_path / "beta", "beta.log"), timeout=20, mode=MODE) as second,
+    ):
+        for client in (first, second):
+            await client.call_tool("execute", {"code": code})
+        status = (await first.call_tool("onetool_status", {})).structured_content
+        assert status["role"] == "attached" and status["attach"]["pid"] != process.pid
+        mine = status["attach"]["client_id"]
+        gateway = status["gateway"]
+        assert gateway["pid"] == process.pid and gateway["version"] == __version__
+        assert not gateway["auto_started"] and gateway["idle_exit_in_seconds"] is None
+        assert {client["project"] for client in gateway["clients"]} == {"alpha", "beta"}
+        instances = status["servers"]["agent"]["instances"]
+        assert mine in {item["owner"] for item in instances} and len(instances) == 2
+        assert all(0 < item["idle_close_in_seconds"] <= 1800 for item in instances)
+        assert "instances" not in status["servers"]["plain"]
+        text = json.dumps(status)
+
+        assert info["token"] not in text and str(tmp_path / "alpha") not in text
+
+        code_, out_, _ = await cli(config, "status")
+        shell = json.loads(out_)
+        assert code_ == 0 and shell["role"] == "shared" and len(shell["gateway"]["clients"]) == 2
+        assert len(shell["servers"]["agent"]["instances"]) == 2
+        assert info["token"] not in out_
+
+    async with connected(tmp_path / "private", {"servers": servers}) as (client, _, _):
+        await execute(client, code)
+        status = (await client.call_tool("onetool_status", {})).structured_content
+        assert status["role"] == "private" and "gateway" not in status
+        assert [item.get("owner") for item in status["servers"]["agent"]["instances"]] == [None]
+    code_, out_, _ = await cli(config, "status")
+    assert code_ == 0 and json.loads(out_)["note"].startswith("no shared gateway runs")
+
+
+async def test_sigterm_to_an_attach_client_is_its_departure(tmp_path: Path) -> None:
+    out = tmp_path / "closed.txt"
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {"agent": closing(out)}}, shared=True))
+    async with (
+        shared_gateway(config),
+        Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as client,
+    ):
+        await execute(client, "return await agent.counter()")
+        status = (await client.call_tool("onetool_status", {})).structured_content
+        os.kill(status["attach"]["pid"], signal.SIGTERM)
+        await eventually(lambda: asyncio.sleep(0, out.exists()), 10)
+
+
+async def test_a_newer_gateway_is_never_replaced(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {}}, shared=True))
+    discovery = tmp_path / "runtime" / DISCOVERY
+    async with shared_gateway(config) as (newer, _):
+        discovery.write_text(json.dumps({**json.loads(discovery.read_text()), "version": "999.0"}))
+        async with Client(
+            attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE
+        ) as client:
+            status = (await client.call_tool("onetool_status", {})).structured_content
+            assert status["role"] == "private" and newer.returncode is None
+    assert "gateway_version=999.0" in (tmp_path / "one.log").read_text()
+
+
+async def test_replacing_signals_the_live_gateway_not_the_files_pid(tmp_path: Path) -> None:
+    """A discovery file can name a crashed gateway's pid, now another process's."""
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {}}, shared=True))
+    discovery = tmp_path / "runtime" / DISCOVERY
+    bystander = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(60)"
+    )
+    try:
+        async with shared_gateway(config) as (old, _):
+            stale = {**json.loads(discovery.read_text()), "version": "0.0.0", "pid": bystander.pid}
+            discovery.write_text(json.dumps(stale))
+            front = attach(config, tmp_path / "one", "one.log")
+            async with Client(front, timeout=20, mode=MODE) as client:
+                status = (await client.call_tool("onetool_status", {})).structured_content
+                assert status["role"] == "attached" and old.returncode is not None
+            await front.close()
+        assert bystander.returncode is None
+    finally:
+        bystander.kill()
+        await bystander.wait()
+        stop_gateway(tmp_path)

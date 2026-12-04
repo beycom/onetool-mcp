@@ -561,7 +561,8 @@ class Backend:
         # project folder or client ID, as the server's `share` says. Over stdio, one.
         self.clients: dict[str | None, StatefulProxyClient[Any]] = {}
         self.started = StartedServer(self)
-        self.used: dict[str | None, float] = {}
+        self.used: dict[str | None, float] = {}  # Monotonic time of each instance's last use
+        self.opened: dict[str | None, float] = {}  # Wall-clock time each instance started
         # Each `client` instance's own working folder, removed when the instance closes.
         self.folders: dict[str | None, Path] = {}
         # Each instance's `on_close` command, run when it closes normally.
@@ -667,6 +668,7 @@ class Backend:
                 # A backend can print secrets or payloads. Do not retain raw startup stderr.
                 transport.log_file = Path(os.devnull)
             client = MetadataClient(transport, timeout=config.timeout_seconds, mode="auto")
+            self.opened[key] = time.time()
             client.observe = self.observe_metadata
             if isinstance(config, HttpServer) and config.command is not None:
                 client.before = partial(self.started.ensure, config)
@@ -1007,6 +1009,7 @@ class Backend:
         or lost its connection has nothing left to close cleanly."""
         client = self.clients.pop(key, None)
         self.used.pop(key, None)
+        self.opened.pop(key, None)
         folder = self.folders.pop(key, None)
         closer = self.closers.pop(key, None)
         with anyio.CancelScope(shield=True):

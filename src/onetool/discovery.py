@@ -418,6 +418,10 @@ class Discovery:
 
         if not query:
             data: dict[str, Any] = {
+                # Where this runs; onetool_status has the full connected and running view.
+                "gateway": None
+                if gateway.shared is None
+                else {"role": "shared", "clients": len(gateway.shared.presence.clients)},
                 "servers": overview(),
                 "usage": gateway.usage(),
                 "rules": [
