@@ -151,12 +151,14 @@ class Variables:
         if self.missing:
             names = ", ".join(sorted(self.missing))
             raise ConfigError(
-                f"environment variables are not set: {names}. Set each with "
-                "`onetool secrets set NAME` (secrets.yaml beside the config) or in the environment"
+                f"variables are not set: {names}. Set each with `onetool secrets set NAME` "
+                "(secrets.yaml beside the config) or in the config's `env`"
             )
 
     def present(self, name: str) -> bool:
-        return name in self.values or name in self.shared or name in os.environ
+        """Set in the secrets file or the config's `env`: never OneTool's environment, so a
+        config and its secrets file behave the same on any computer."""
+        return name in self.values or name in self.shared
 
     def text(self, value: str, *, runtime: bool = False, stack: tuple[str, ...] = ()) -> str:
         def replace(match: re.Match[str]) -> str:
@@ -174,7 +176,7 @@ class Variables:
             self.names.add(name)
             if name in stack or len(stack) >= 32:
                 raise ConfigError(f"Variable reference cycle: {name}")
-            # Secrets-file and process values can be credentials; defaults and short values
+            # Secrets-file values can be credentials; defaults and short values
             # are never masks, because a mask is removed from every log line and error.
             secret = True
             if name in self.values:
@@ -191,8 +193,6 @@ class Variables:
                 # The config's own values are never masks (F21); a secret they refer to is.
                 result = self.text(self.shared[name], runtime=runtime, stack=(*stack, name))
                 secret = False
-            elif name in os.environ:
-                result = os.environ[name]
             elif default is not None:
                 result, secret = default, False
             elif self.missing is not None:
@@ -200,8 +200,8 @@ class Variables:
                 return match.group(0)
             else:
                 raise ConfigError(
-                    f"environment variable is not set: {name}. Set it with "
-                    f"`onetool secrets set {name}` or in the environment"
+                    f"variable is not set: {name}. Set it with `onetool secrets set {name}` "
+                    "or in the config's `env`"
                 )
             if secret and maskable(result):
                 self.masks.add(result)

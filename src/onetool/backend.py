@@ -180,6 +180,16 @@ def oauth_storage(name: str) -> KeyringStore:
     return KeyringStore(service_name=f"onetool-mcp/{name}")
 
 
+def child_env(config: StdioServer | HttpServer) -> dict[str, str]:
+    """A started server's environment beyond the SDK defaults: what `inherit_env` passes
+    from OneTool's own (all of it, or the listed names that are set), then its `env`."""
+    inherited = config.inherit_env
+    if inherited is True:
+        return {**os.environ, **config.env}
+    passed = {name: os.environ[name] for name in inherited or () if name in os.environ}
+    return {**passed, **config.env}
+
+
 # Seconds an explicit enable, restart or refresh may spend on a browser login.
 LOGIN_SECONDS = 300
 
@@ -328,7 +338,7 @@ class StartedServer:
                     f"{name}: port {port} already answers, before OneTool started the server; "
                     "stop what listens there or change the port"
                 )
-            env = {**os.environ, **config.env} if config.inherit_env else config.env
+            env = child_env(config)
             self.process = process = await asyncio.create_subprocess_exec(
                 "/bin/sh",
                 *("-c", GUARD, "guard", config.command, *config.args),
@@ -553,7 +563,7 @@ class Backend:
             self.config = config
             self.gateway.protection.refresh()
             if isinstance(config, StdioServer):
-                env = {**os.environ, **config.env} if config.inherit_env else config.env
+                env = child_env(config)
                 cwd, args = config.cwd, config.args
                 if key is not None and config.share == "project" and cwd is None:
                     cwd = key  # The client's project folder

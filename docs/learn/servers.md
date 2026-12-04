@@ -18,7 +18,18 @@ servers:
 
 OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, so write `${HOME}/x` in an argument.
 
-The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables) plus the entry's `env`. Anything else from OneTool's own environment needs an `env` entry or `inherit_env: true`.
+The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables) plus the entry's `env`. A value that belongs to your login session or computer rather than the config, such as `SSH_AUTH_SOCK`, `AWS_PROFILE`, `KUBECONFIG` or `HTTPS_PROXY`, is passed through by name with `inherit_env`; a listed name that is not set is left out, and the values are masked like secrets:
+
+```yaml
+version: 4
+servers:
+  git:
+    transport: stdio
+    command: mcp-server-git
+    inherit_env: [SSH_AUTH_SOCK]
+```
+
+`inherit_env: true` passes OneTool's whole environment. On a [shared gateway](operations.md#one-gateway-for-every-client) these values come from the gateway's environment.
 
 ## A hosted server
 
@@ -68,7 +79,7 @@ onetool secrets set GITHUB_TOKEN   # prompts without echo, stores the value encr
 onetool check-config               # confirms every reference resolves
 ```
 
-A reference is looked up in the secrets file first, then the config's top-level `env`, then OneTool's process environment. `${NAME:-fallback}` supplies a default. A missing value fails by name, and the error says how to set it. [Security](security.md#secrets) explains the encryption, rotation and which values are masked.
+A reference is looked up in the secrets file first, then the config's top-level `env`; `${NAME:-fallback}` supplies a default. OneTool's own environment is never read, so a config and its secrets file behave the same on any computer, in any shell and under any client. A missing value fails by name, and the error says how to set it. [Security](security.md#secrets) explains the encryption, rotation and which values are masked.
 
 ## Sign-in servers
 

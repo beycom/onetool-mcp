@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 from mcp.shared.exceptions import MCPError
-from test_gateway import MODE, connected, eventually, execute, stdio
+from test_gateway import MODE, connected, eventually, execute, plain_secrets, stdio
 
 from onetool.cache import FORMAT
 
@@ -33,9 +33,10 @@ def log(directory: Path) -> str:
     return (directory / "runtime" / "logs" / "onetool.log").read_text()
 
 
-async def run(directory: Path, data: dict, code: str | None = None, **env: str) -> None:
-    process = {**os.environ, **env} if env else None
-    async with connected(directory, {"logging": LOG, **data}, env=process) as (client, _, _):
+async def run(directory: Path, data: dict, code: str | None = None, **secrets: str) -> None:
+    if secrets:
+        plain_secrets(directory, **secrets)
+    async with connected(directory, {"logging": LOG, **data}) as (client, _, _):
         await client.list_tools()
         await client.call_tool("search", {"query": "add"})
         if code:

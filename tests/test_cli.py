@@ -100,13 +100,9 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
     uncommented = head + re.sub(r"^  # ", "  ", "  # github:" + block, flags=re.M)
     sample = tmp_path / "uncommented.yaml"
     sample.write_text(uncommented)
-    import os
-
-    os.environ["GITHUB_TOKEN"] = "starter-token-value"
-    try:
-        servers = load_config(sample).model.servers
-    finally:
-        del os.environ["GITHUB_TOKEN"]
+    secrets = tmp_path / "secrets.yaml"
+    secrets.write_text("GITHUB_TOKEN: starter-token-value\n")
+    servers = load_config(sample, secrets_path=secrets).model.servers
     assert set(servers) == {"time", "github"} and all(s.description for s in servers.values())
     symlink = tmp_path / "symlink.yaml"
     symlink.symlink_to(path)

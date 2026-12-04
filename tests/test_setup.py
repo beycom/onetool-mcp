@@ -23,7 +23,7 @@ from fastmcp import Client
 from fastmcp.client.auth import OAuth
 from key_value.aio.stores.keyring import KeyringStore
 from mcp.shared.auth import AuthorizationCodeResult
-from test_gateway import FIXTURE, connected, execute, http_fixture, stdio
+from test_gateway import FIXTURE, connected, execute, http_fixture, plain_secrets, stdio
 from test_names import vendor
 
 from onetool.secrets import FILE_ID, encrypt
@@ -57,15 +57,23 @@ def test_check_config_reports_every_missing_variable(tmp_path: Path) -> None:
             "auth": {"type": "basic", "username": "${THIRD_UNSET}", "password": "${PRESENT}"},
         },
         "three": {"transport": "http", "url": "https://mcp.invalid/mcp", "auth": {"type": "oauth"}},
+        "four": {**stdio(), "args": ["${ONLY_IN_ENVIRONMENT}"], "inherit_env": ["NOT_SET_HERE"]},
     }
-    config.write_text(yaml.safe_dump({"version": 4, "servers": servers}))
-    result = onetool("check-config", "--config", str(config), cwd=tmp_path, env={"PRESENT": "x"})
+    data = {"version": 4, "env": {"PRESENT": "config-value"}, "servers": servers}
+    config.write_text(yaml.safe_dump(data))
+    # OneTool's environment is never a source for ${NAME}.
+    result = onetool(
+        "check-config", "--config", str(config), cwd=tmp_path, env={"ONLY_IN_ENVIRONMENT": "x"}
+    )
     assert result.returncode == 2, result.stderr
     for name in ["FIRST_UNSET", "SECOND_UNSET", "THIRD_UNSET"]:
         assert name in result.stderr
     assert "needs A" not in result.stderr
     assert "FIRST_UNSET (missing), SECOND_UNSET (missing)" in result.stderr
     assert "PRESENT (set)" in result.stderr
+    assert "ONLY_IN_ENVIRONMENT (missing)" in result.stderr
+    assert "or in the config's `env`" in result.stderr and "environment" not in result.stderr
+    assert "inherits NOT_SET_HERE (not set)" in result.stderr
     assert "Basic auth" in result.stderr and "browser login (OAuth)" in result.stderr
 
 
@@ -120,13 +128,8 @@ async def test_basic_auth_sends_the_header_and_masks_it(tmp_path: Path) -> None:
         }
         token = "api-token-value-123"
         expected = "Basic " + base64.b64encode(f"me@site.test:{token}".encode()).decode()
-        async with connected(
-            tmp_path, {"servers": servers}, env={**os.environ, "TOKEN": token}
-        ) as (
-            client,
-            _,
-            _,
-        ):
+        plain_secrets(tmp_path, TOKEN=token)
+        async with connected(tmp_path, {"servers": servers}) as (client, _, _):
             digest = await execute(client, "return await remote.authorization_digest()")
             assert digest.data == {"result": hashlib.sha256(expected.encode()).hexdigest()}
             # Like any header value, it is masked in errors and logs.

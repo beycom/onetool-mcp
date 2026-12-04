@@ -156,14 +156,28 @@ async def test_environment_and_secret_errors(tmp_path: Path) -> None:
     async with connected(
         tmp_path,
         {
-            "servers": {"restricted": source, "inherited": stdio(inherit_env=True)},
+            "servers": {
+                "restricted": source,
+                "inherited": stdio(inherit_env=True),
+                "named": stdio(inherit_env=["ONETOOL_TEST_PARENT_SECRET", "ONETOOL_TEST_UNSET"]),
+            },
             "logging": {"level": "DEBUG"},
         },
-        env={"ONETOOL_TEST_PARENT_SECRET": "parent-sentinel"},
+        env={"ONETOOL_TEST_PARENT_SECRET": "parent-sentinel", "ONETOOL_TEST_OTHER": "other"},
     ) as (client, _, stderr):
-        for name, expected in [("restricted", False), ("inherited", True)]:
+        names = {}
+        for name, expected in [("restricted", False), ("inherited", True), ("named", True)]:
             result = await execute(client, f'return await call_tool("{name}_environment", {{}})')
             assert result.data["sentinel"] == expected
+            names[name] = set(result.data["names"])
+        # A list passes just the names that are set, beside the defaults and the server's env.
+        assert names["named"] - names["restricted"] == {"ONETOOL_TEST_PARENT_SECRET"}
+        assert names["restricted"] - names["named"] == {"ONETOOL_FIXTURE_SECRET"}
+        # A value passed by name is masked like a secret value.
+        named = await execute(
+            client, 'return await named.add(a="parent-sentinel", b=1)', raise_on_error=False
+        )
+        assert named.is_error and "parent-sentinel" not in str(named.content)
         failure = await execute(
             client, 'return await call_tool("restricted_fail_secret", {})', raise_on_error=False
         )

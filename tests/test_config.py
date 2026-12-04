@@ -18,6 +18,13 @@ def write(tmp_path: Path, value: object) -> Path:
     return path
 
 
+def secrets(tmp_path: Path, **values: str) -> Path:
+    """A plain secrets file: the only place, with the config's env, ${NAME} reads."""
+    path = tmp_path / "secrets.yaml"
+    path.write_text(yaml.safe_dump(values))
+    return path
+
+
 @pytest.mark.parametrize(
     "raw",
     [
@@ -138,11 +145,8 @@ def test_names(tmp_path: Path, name: str) -> None:
         load_config(path)
 
 
-def test_substitution_paths_and_no_side_effects(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("TOKEN", "secret-value")
-    monkeypatch.setenv("PORT", "8765")
+def test_substitution_paths_and_no_side_effects(tmp_path: Path) -> None:
+    values = secrets(tmp_path, TOKEN="secret-value", PORT="8765")
     config = load_config(
         write(
             tmp_path,
@@ -164,7 +168,8 @@ def test_substitution_paths_and_no_side_effects(
                 },
                 "logging": {"file": "gateway.log"},
             },
-        )
+        ),
+        secrets_path=values,
     )
     server = config.model.servers["fixture"]
     assert isinstance(server, StdioServer)
@@ -183,7 +188,8 @@ def test_substitution_paths_and_no_side_effects(
 
 
 def test_missing_env_and_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ONETOOL_MISSING_VAR", raising=False)
+    # Set only in OneTool's environment, which ${NAME} never reads.
+    monkeypatch.setenv("ONETOOL_MISSING_VAR", "environment-only")
     path = write(
         tmp_path,
         {
@@ -197,7 +203,7 @@ def test_missing_env_and_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             },
         },
     )
-    with pytest.raises(ConfigError, match="ONETOOL_MISSING_VAR"):
+    with pytest.raises(ConfigError, match="ONETOOL_MISSING_VAR.*or in the config's `env`"):
         load_config(path)
     path.write_bytes(b" " * 1048577)
     with pytest.raises(ConfigError, match="1 MiB"):
@@ -227,10 +233,8 @@ def test_validation_never_imports_runtime(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_literal_args_do_not_become_log_masks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("ONETOOL_ARG_TOKEN", "substituted-secret")
+def test_literal_args_do_not_become_log_masks(tmp_path: Path) -> None:
+    values = secrets(tmp_path, ONETOOL_ARG_TOKEN="substituted-secret")
     config = load_config(
         write(
             tmp_path,
@@ -250,7 +254,8 @@ def test_literal_args_do_not_become_log_masks(
                     },
                 },
             },
-        )
+        ),
+        secrets_path=values,
     )
     assert set(config.secret_values) == {
         "substituted-secret",
@@ -279,11 +284,8 @@ def test_executable_symlink_is_preserved(tmp_path: Path) -> None:
     assert config.model.servers["fixture"].command == str(link)
 
 
-def test_only_values_of_eight_or_more_characters_are_masks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("SHORT", "2")
-    monkeypatch.setenv("LONG", "long-environment-secret")
+def test_only_values_of_eight_or_more_characters_are_masks(tmp_path: Path) -> None:
+    values = secrets(tmp_path, SHORT="2", LONG="long-environment-secret")
     config = load_config(
         write(
             tmp_path,
@@ -308,7 +310,8 @@ def test_only_values_of_eight_or_more_characters_are_masks(
                     },
                 },
             },
-        )
+        ),
+        secrets_path=values,
     )
     # A short mask would be removed from every log line and error, so it is never one.
     assert set(config.secret_values) == {

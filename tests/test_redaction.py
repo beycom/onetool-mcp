@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, plain_secrets, stdio
 
 
 async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: Path) -> None:
@@ -17,8 +17,8 @@ async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: 
         "servers": {"alpha": stdio(env=env)},
         "logging": {"file": str(log), "level": "DEBUG", "format": "json"},
     }
-    process_env = {"ENV_SECRET": "owned-environment-secret", "SHORT_VALUE": "ab"}
-    async with connected(tmp_path, data, env=process_env) as (client, _, stderr):
+    plain_secrets(tmp_path, ENV_SECRET="owned-environment-secret", SHORT_VALUE="ab")
+    async with connected(tmp_path, data) as (client, _, stderr):
         assert (await execute(client, "return await alpha.add(a=1, b=10)")).data == {"value": 11}
         failed = await execute(client, "return await alpha.fail_secret()", raise_on_error=False)
         assert failed.is_error and "[redacted]" in str(failed.content)

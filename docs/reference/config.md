@@ -54,7 +54,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `args` | `[]` | Arguments, passed without a shell |
 | `cwd` | none | The child's working folder, relative to the config folder or starting `~/`. On a shared gateway, a `share: client` server runs in a temporary subfolder per client, removed with everything in it when that client's instance closes. An argument that names an existing file or folder in `cwd` is passed as its full path, so it is still found from the subfolder |
 | `env` | `{}` | Extra environment variables for the child |
-| `inherit_env` | `false` | Pass OneTool's whole environment to the child |
+| `inherit_env` | `false` | `true` passes OneTool's whole environment to the child; a list of names, such as `[SSH_AUTH_SOCK]`, passes just those that are set, masked like secrets |
 
 **HTTP only:**
 
@@ -113,7 +113,7 @@ OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them l
 
 ## Environment references
 
-`${NAME}` and `${NAME:-default}` work in arguments, `env` values, header values, auth values and URLs. Keys, `command` and the rest of the YAML are taken literally. A reference resolves from the secrets file, then the top-level `env`, then OneTool's environment, then the default. A missing variable fails by name, never showing a value. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
+`${NAME}` and `${NAME:-default}` work in arguments, `env` values, header values, auth values and URLs. Keys, `command` and the rest of the YAML are taken literally. A reference resolves from the secrets file, then the top-level `env`, then the default; OneTool's environment is never read, so the config and its secrets file say everything. A missing variable fails by name, never showing a value, and `check-config` lists it. For a value bound to the login session or computer, list its name in the server's `inherit_env`. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
 
 `${ONETOOL_PROJECT}` is OneTool's own: the folder the client works in. It works in a stdio server's arguments, `env` values and `cwd` (at the start of the `cwd`), for servers that take their root folder as an argument:
 

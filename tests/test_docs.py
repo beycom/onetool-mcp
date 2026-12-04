@@ -7,7 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
-import pytest
+import yaml
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from test_gateway import MODE, connected, execute, stdio
@@ -46,28 +46,24 @@ async def test_python_and_native_request_examples(tmp_path: Path) -> None:
     assert count >= 10
 
 
-def test_yaml_examples_and_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FIXTURE_TOKEN", "owned-doc-secret")
-    for name in [
-        "ATLASSIAN_EMAIL",
-        "ATLASSIAN_TOKEN",
-        "GITHUB_WORK_TOKEN",
-        "GITHUB_HOME_TOKEN",
-        "GITHUB_TOKEN",
-    ]:
-        monkeypatch.setenv(name, "owned-doc-value")
+def test_yaml_examples_and_links(tmp_path: Path) -> None:
+    # The values the examples name, from a secrets file: ${NAME} never reads the environment.
+    names = ["ATLASSIAN_EMAIL", "ATLASSIAN_TOKEN", "GITHUB_WORK_TOKEN", "GITHUB_HOME_TOKEN"]
+    values = {"FIXTURE_TOKEN": "owned-doc-secret", "GITHUB_TOKEN": "owned-doc-value"}
+    secrets = tmp_path / "doc-secrets.yaml"
+    secrets.write_text(yaml.safe_dump({**values, **dict.fromkeys(names, "owned-doc-value")}))
     examples = list((ROOT / "examples").glob("*.yaml"))
     for example in examples:
         shutil.copyfile(example, tmp_path / example.name)
     for example in examples:
         if example.name != "prompts.yaml":  # prompts.yaml is only ever included.
-            load_config(tmp_path / example.name)
+            load_config(tmp_path / example.name, secrets_path=secrets)
     for path in documents():
         text = path.read_text()
-        for number, yaml in enumerate(re.findall(r"```yaml\n(.*?)```", text, re.S)):
+        for number, snippet in enumerate(re.findall(r"```yaml\n(.*?)```", text, re.S)):
             candidate = tmp_path / f"{path.stem}-{number}.yaml"
-            candidate.write_text(yaml)
-            load_config(candidate)
+            candidate.write_text(snippet)
+            load_config(candidate, secrets_path=secrets)
         base = ROOT if "planning" in path.parts else path.parent
         for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", text):
             if target.startswith(("https://", "http://", "#")):

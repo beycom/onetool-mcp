@@ -124,13 +124,18 @@ class Server(StrictModel):
     timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 30
 
 
+# True passes OneTool's whole environment to the server; a list passes just those names,
+# for values bound to the login session or machine (SSH_AUTH_SOCK, AWS_PROFILE).
+InheritEnv = bool | list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]]
+
+
 class StdioServer(Server):
     transport: Literal["stdio"]
     command: Annotated[str, Field(min_length=1)]
     args: list[str] = Field(default_factory=list)
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
-    inherit_env: bool = False
+    inherit_env: InheritEnv = False
     share: Share = "client"
 
     @field_validator("command")
@@ -156,7 +161,7 @@ class HttpServer(Server):
     args: list[str] = Field(default_factory=list)
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
-    inherit_env: bool = False
+    inherit_env: InheritEnv = False
 
     @field_validator("command")
     @classmethod
@@ -436,7 +441,7 @@ class LoadedConfig:
 
     def redacted_env(self) -> dict[str, bool]:
         return {
-            name: self.variables.present(name) if self.variables else name in os.environ
+            name: bool(self.variables and self.variables.present(name))
             for name in sorted(self.env_names)
         }
 
@@ -525,6 +530,13 @@ def resolve_values(
             if cwd is not None and PROJECT_REFERENCE.search(cwd):
                 cwd = substitute(cwd)
             launch = {"args": args, "env": env, "cwd": cwd}
+            # Values passed through by name are masked like secret values.
+            if isinstance(server.inherit_env, list):
+                variables.masks.update(
+                    value
+                    for name in server.inherit_env
+                    if maskable(value := os.environ.get(name, ""))
+                )
         if isinstance(server, StdioServer):
             variables.check_missing()
             return server.model_copy(update=launch)
@@ -697,6 +709,10 @@ def requirements(config: LoadedConfig) -> dict[str, str]:
         parts = [template.transport if template.enabled else f"{template.transport}, disabled"]
         if variables:
             parts.append("needs " + ", ".join(variables))
+        inherited = getattr(template, "inherit_env", False)
+        if isinstance(inherited, list) and inherited:
+            states = [f"{n} ({'set' if n in os.environ else 'not set'})" for n in inherited]
+            parts.append("inherits " + ", ".join(states))
         if isinstance(template, HttpServer) and template.auth is not None:
             parts.append(
                 "browser login (OAuth) on first enable"

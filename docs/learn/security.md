@@ -45,7 +45,8 @@ After a rotation, copies of the file made earlier, such as a backup or another w
 
 OneTool removes credential values from logs, errors and status. A value is masked when it is at least eight characters long and it is one of these:
 
-- a value that a `${NAME}` reference pulls from the secrets file or OneTool's environment;
+- a value that a `${NAME}` reference pulls from the secrets file;
+- a value a server's `inherit_env` list passes through from OneTool's environment;
 - a literal `env` or header value in a server entry;
 - a query value in a server's URL;
 - a Basic auth header OneTool builds.

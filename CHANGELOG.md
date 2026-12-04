@@ -6,7 +6,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 
 ### Configuration
 
-- One YAML file, `version: 4`, with local (stdio) and hosted (HTTP) servers, `${NAME}` references and local includes. With no `--config`, OneTool uses `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml`; `onetool init` writes to the same file.
+- One YAML file, `version: 4`, with local (stdio) and hosted (HTTP) servers, `${NAME}` references and local includes. A reference reads the secrets file and the config's `env`, never OneTool's environment, so a config works the same on any computer. `inherit_env: [names]` passes session values such as `SSH_AUTH_SOCK` to one server. With no `--config`, OneTool uses `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml`; `onetool init` writes to the same file.
 - `onetool init` writes a described starter and a `.gitignore` for the folder. `onetool check-config` reports every unset variable and what each server needs, warns about missing descriptions and settings with no effect, and names the nearest valid key.
 - An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `status` and `rotate`, with each file's key in the system keyring.
 - `${ONETOOL_PROJECT}` names the folder the client works in, for servers that take their root folder as an argument.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 from fastmcp import Client
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, plain_secrets, stdio
 
 SECRET = "logging-secret-value-0123"
 
@@ -104,8 +104,8 @@ async def test_environment_sets_the_level(tmp_path: Path) -> None:
 async def test_no_secret_reaches_the_log_at_debug(tmp_path: Path) -> None:
     env = {"ONETOOL_FIXTURE_SECRET": "${ENV_SECRET}"}
     data = {"servers": {"alpha": stdio(env=env)}, "logging": {"file": LOG, "level": "DEBUG"}}
-    process = {**os.environ, "ENV_SECRET": "env-" + SECRET}
-    async with connected(tmp_path, data, env=process) as (client, _, stderr):
+    plain_secrets(tmp_path, ENV_SECRET="env-" + SECRET)
+    async with connected(tmp_path, data) as (client, _, stderr):
         await execute(client, f'return await alpha.echo(value="arg-{SECRET}")')
         await execute(client, "return await alpha.fail_secret()", raise_on_error=False)
         await client.call_tool("search", {"query": f"query-{SECRET}"})

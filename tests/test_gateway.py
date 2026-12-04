@@ -71,6 +71,13 @@ async def local(
             yield client, config, None
 
 
+def plain_secrets(directory: Path, **values: str) -> None:
+    """A plain secrets.yaml beside connected()'s config, which serve reads: with the
+    config's env, the only source of ${NAME}."""
+    directory.mkdir(exist_ok=True)
+    (directory / "secrets.yaml").write_text(yaml.safe_dump(values))
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -278,15 +285,15 @@ async def test_loopback_http_upstream(tmp_path: Path) -> None:
                 "headers": {"X-Fixture-Token": "${HTTP_TOKEN}"},
             }
         }
-        async with connected(
-            tmp_path, {"servers": servers}, env={"HTTP_TOKEN": "owned-header-secret"}
-        ) as (client, _, stderr):
+        plain_secrets(tmp_path, HTTP_TOKEN="owned-header-secret")
+        async with connected(tmp_path, {"servers": servers}) as (client, _, stderr):
             for _ in range(3):
                 assert (await execute(client, "return await remote.add(a=4, b=5)")).data == {
                     "value": 9
                 }
+            # The header arrived; a secrets-file value is kept out of every result.
             assert (await execute(client, 'return await call_tool("remote_header", {})')).data == {
-                "result": "owned-header-secret"
+                "result": "[redacted]"
             }
         assert "owned-header-secret" not in stderr.read_text()
     handshakes = [line for line in events.read_text().splitlines() if "handshake" in line]
