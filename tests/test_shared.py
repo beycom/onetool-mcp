@@ -347,9 +347,11 @@ def test_a_starting_gateway_waits_out_an_attach_checking_the_lock(tmp_path: Path
 
 async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) -> None:
     """`gateway`: one process; `project`: one per folder, run there; `client`: one per
-    client, each in its own subfolder of `cwd`. Controls and idle expiry close instances."""
+    client, each in its own subfolder of `cwd`, still finding arguments relative to `cwd`.
+    Controls and idle expiry close instances."""
     config = tmp_path / "onetool.yaml"
     relative = Path("events.jsonl")  # Written in each instance's working folder
+    script = os.path.relpath(FIXTURE.resolve(), tmp_path / "work")
     config.write_text(
         yaml.safe_dump(
             {
@@ -360,7 +362,11 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
                 "servers": {
                     "g": stdio(share="gateway"),
                     "p": stdio(relative, share="project"),
-                    "c": stdio(relative, share="client", cwd=str(tmp_path / "work")),
+                    "c": stdio(
+                        share="client",
+                        cwd=str(tmp_path / "work"),
+                        args=[script, "--events", str(relative)],
+                    ),
                 },
             }
         )

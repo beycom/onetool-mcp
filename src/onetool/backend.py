@@ -508,7 +508,7 @@ class Backend:
             self.gateway.protection.refresh()
             if isinstance(config, StdioServer):
                 env = {**os.environ, **config.env} if config.inherit_env else config.env
-                cwd = config.cwd
+                cwd, args = config.cwd, config.args
                 if key is not None and config.share == "project" and cwd is None:
                     cwd = key  # The client's project folder
                 elif key is not None and config.share == "client" and cwd is not None:
@@ -516,11 +516,16 @@ class Backend:
                     folder = Path(cwd) / key
                     folder.mkdir(parents=True, exist_ok=True)
                     self.folders[key] = folder
+                    # An argument naming a file or folder in `cwd` still names it from there.
+                    args = [
+                        str(Path(cwd, arg)) if arg and Path(cwd, arg).exists() else arg
+                        for arg in args
+                    ]
                     cwd = str(folder)
                 target: dict[str, Any] = {
                     "transport": "stdio",
                     "command": config.command,
-                    "args": config.args,
+                    "args": args,
                     "cwd": cwd,
                     "env": env,
                 }
