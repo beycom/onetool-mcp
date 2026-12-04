@@ -116,6 +116,11 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
             "acme_get_page",
             "acme_get_page_children",
         ]
+        # A bare server name gives that server's tools; a name that is neither still gives [].
+        bare = await execute(client, 'return await ot.tools("acme", "names")')
+        assert bare.content[0].text == names.content[0].text
+        missing = await execute(client, 'return await ot.tools("acm", "names")')
+        assert json.loads(missing.content[0].text) == []
         for code in [
             "return await acme.delete_page()",
             'return await call_tool("acme_delete_page", {})',

@@ -170,7 +170,7 @@ return hit["call"]
 | --- | --- |
 | `await ot.search(query, detail, limit, read_only)` | The same as `search` |
 | `await ot.help(query, detail)` | The same as `help` |
-| `await ot.tools(pattern, detail)` | Tools whose name matches a `*` pattern, such as `alpha.*` |
+| `await ot.tools(pattern, detail)` | Tools whose name matches a `*` pattern, such as `alpha.*`, or one server's tools by its name, such as `alpha` |
 | `await ot.tool_info(name)` | One tool in full detail |
 | `await ot.servers(pattern)` | Servers with their state and tool counts |
 | `await ot.status()` | The gateway status |

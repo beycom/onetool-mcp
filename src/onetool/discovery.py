@@ -17,7 +17,7 @@ from pydantic import Field
 from onetool.cache import return_shape
 from onetool.catalog import Catalog
 from onetool.diagnostics import event
-from onetool.names import dot_callable, matches, snake, unprefixed
+from onetool.names import dot_callable, matches, snake, split, unprefixed
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -439,9 +439,17 @@ class Discovery:
         return f"{server}_{member}" if dot and server in self.gateway.backends else name
 
     async def tools(self, pattern: str = "", detail: str = "default") -> list[Any]:
-        """Tools whose name matches a `*` pattern, as `gh_*` or `gh.get_*`."""
+        """Tools whose name matches a `*` pattern, as `gh_*` or `gh.get_*`; a bare server
+        name, as `gh`, gives that server's tools."""
         found = sorted((await self.everything()).items())
-        if pattern:
+        servers = self.gateway.backends
+        if pattern in servers:
+            found = [
+                (name, tool)
+                for name, tool in found
+                if (split(name, servers) or ("",))[0] == pattern
+            ]
+        elif pattern:
             found = [(name, tool) for name, tool in found if matches(self.resolve(pattern), name)]
         return [self.tool_detail(tool, detail) for _, tool in found]
 
