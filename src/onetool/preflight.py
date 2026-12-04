@@ -323,6 +323,8 @@ class Preflight:
                     if tool.name in tools:
                         collisions.append({"message": f"Namespace collision: {tool.name}"})
                     tools[tool.name] = tool
+        # A fuzzy_rename wrong name passes as the tool it means, as it would run.
+        tools |= {alias: tools[tool] for alias, tool in gateway.discovery.fuzzy(tools).items()}
         try:
             tree = ast.parse(prepare(code))
             result = analyze(tree, tools, set(gateway.backends), unknown)

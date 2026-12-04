@@ -247,6 +247,8 @@ class GatewayConfig(StrictModel):
     mode: Mode = "code"
     # How search hits and server listings show arguments: names, or each one's meaning.
     search_return_args: Literal["names", "full"] = "names"
+    # Run a call whose name is a known wrong spelling of exactly one tool, with a notice.
+    fuzzy_rename: bool = False
     # Answer tool lists and search from a small cache, and start a server on first use.
     fast_start: bool = True
     version: int

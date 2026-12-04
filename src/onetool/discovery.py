@@ -9,6 +9,7 @@ import math
 import re
 import time
 from collections import Counter
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from fastmcp.tools import Tool
@@ -17,7 +18,7 @@ from pydantic import Field
 from onetool.cache import return_shape
 from onetool.catalog import Catalog
 from onetool.diagnostics import event
-from onetool.names import dot_callable, matches, snake, split, unprefixed
+from onetool.names import aliases, dot_callable, matches, snake, split, unprefixed
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -475,6 +476,12 @@ class Discovery:
                 "or search to find tools by task."
             }
         return data
+
+    def fuzzy(self, tools: Iterable[str]) -> dict[str, str]:
+        """`fuzzy_rename`'s {wrong name: tool} for these tools; empty unless it is on."""
+        if not self.gateway.config.model.fuzzy_rename:
+            return {}
+        return aliases(tools, {name: b.former for name, b in self.gateway.backends.items()})
 
     def resolve(self, name: str) -> str:
         """`gh.get_me` and `gh_get_me` name the same tool."""

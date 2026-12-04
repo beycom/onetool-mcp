@@ -6,7 +6,7 @@ from typing import Any
 
 from test_gateway import eventually, execute, local, stdio
 
-from onetool.names import clean, rename, shared_prefix, split, unprefixed
+from onetool.names import aliases, clean, rename, shared_prefix, split, unprefixed
 
 
 def vendor(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
@@ -86,6 +86,45 @@ async def test_rename_rules_and_old_names_are_refused(tmp_path: Path) -> None:
         direct = await client.call_tool("acme_search", {}, raise_on_error=False)
         assert direct.is_error
         assert dispatched(events) == before, "an old name never reaches the server"
+
+
+def test_fuzzy_aliases_name_exactly_one_tool() -> None:
+    former = {"acme": {"acme_search": "search", "acme_getPage": "get_page"}, "gh": {}}
+    tools = ["acme_search", "acme_get_page", "gh_get_me"]
+    assert aliases(tools, former) == {
+        "acme_acme_search": "acme_search",  # The upstream name, or the prefix written again
+        "acme_acme_getPage": "acme_get_page",
+        "acme_acme_get_page": "acme_get_page",
+        "gh_gh_get_me": "gh_get_me",
+    }
+    # One wrong name for two tools is left out, and so is a wrong name that is a tool.
+    clash = {"acme": {"acme_find": "lookup"}}
+    assert "acme_acme_find" not in aliases(["acme_find", "acme_lookup"], clash)
+    assert aliases(["acme_acme_x", "acme_x"], {"acme": {}}) == {"acme_acme_acme_x": "acme_acme_x"}
+
+
+async def test_fuzzy_rename_runs_the_one_tool_a_wrong_name_means(tmp_path: Path) -> None:
+    """`fuzzy_rename: true`: the upstream name, as a dot call or through call_tool, runs that
+    tool once and says what to write; an unknown name still runs nothing."""
+    events = tmp_path / "events.jsonl"
+    data = {"fuzzy_rename": True, "servers": {"acme": vendor(events)}}
+    async with local(tmp_path, data) as (client, _, _):
+        for code in [
+            "return await acme.acme_search()",
+            'return await call_tool("acme_acme_search", {})',
+        ]:
+            before = len(dispatched(events)) if events.exists() else 0
+            ran = await execute(client, code)
+            assert ran.data["tool"] == "acme_search", code
+            assert dispatched(events)[before:] == ["call:acme_search"], "it ran once"
+            assert "write await acme.search()" in ran.content[0].text
+        checked = (await client.call_tool("check", {"code": code})).data
+        assert not checked["errors"]
+        before = dispatched(events)
+        for code in ["return await acme.acme_nothing()", "return await acme.acme_search(x=1)"]:
+            refused = await execute(client, code, raise_on_error=False)
+            assert refused.is_error and "nothing was run" in str(refused.content), code
+        assert dispatched(events) == before
 
 
 async def test_names_that_collide_fail_with_both_originals(tmp_path: Path) -> None:

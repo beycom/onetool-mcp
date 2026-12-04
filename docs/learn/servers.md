@@ -168,6 +168,8 @@ servers:
 
 Renaming happens first, then `allow_tools`, and patterns match either the new name or the server's own. Calling a tool by its old name fails with the new name in the error.
 
+Models often write a tool's upstream name, such as `confluence.confluence_search`. With `fuzzy_rename: true` at the top level of the config, a Python call runs when its wrong name means exactly one tool: an earlier spelling of that tool (its upstream or cleaned name) or the server's name written again before it. The reply starts with a notice naming the call to write, and preflight checks the arguments against the tool, so they are never guessed. A name that could mean two tools, or none, fails as before. It is off by default.
+
 ## Code mode or proxy mode
 
 In code mode, the default, the client sees only OneTool's own tools, and the model reaches every server tool from Python in `execute`. That keeps the context small and lets one call do many things.

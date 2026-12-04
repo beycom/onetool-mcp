@@ -377,6 +377,7 @@ class Execution:
         self.state = state
         self.limit = gateway.config.model.execution.max_tool_calls
         self.tools: dict[str, Any] = {}
+        self.aliases: dict[str, str] = {}  # fuzzy_rename: {wrong name: tool}
         self.catalog_loaded = False
         self.catalog_lock = asyncio.Lock()
         self.pending: dict[asyncio.Task[Any], str] = {}
@@ -392,6 +393,7 @@ class Execution:
             if not self.catalog_loaded:
                 tools = await Catalog(self.gateway).list_tools()
                 self.tools.update({tool.name: tool for tool in tools})
+                self.aliases = self.gateway.discovery.fuzzy(self.tools)
                 self.catalog_loaded = True
 
     def guarded(
@@ -448,6 +450,8 @@ class Execution:
                 raise ToolError("call_tool needs an exact name and string-keyed argument mapping")
             await self.ensure_catalog()
             tools = self.tools
+            if name not in tools and name in self.aliases:
+                name = self.renamed(name)
             if name not in tools:
                 gateway.stats.stumble(gateway.discovery.kind(name), name)
                 raise ToolError(gateway.discovery.unknown(name, tools))
@@ -492,12 +496,29 @@ class Execution:
                 gateway.note_failure(exc, fallback=failure_category(name, gateway.backends))
             raise
 
+    def renamed(self, name: str) -> str:
+        """`fuzzy_rename`: the one tool a wrong name means, counted as a stumble and named
+        in a notice so the next call is written right."""
+        discovery, target = self.gateway.discovery, self.aliases[name]
+        self.gateway.stats.stumble(discovery.kind(name), name)
+        self.state.capture(
+            "notice",
+            f"[{discovery.dotted(name)} ran as {discovery.dotted(target)}; "
+            f"write {discovery.call_line(self.tools[target])}]\n",
+        )
+        return target
+
+    def checkable(self) -> dict[str, Any]:
+        """The tools preflight checks calls against: a fuzzy_rename wrong name is checked as
+        the tool it means, arguments included."""
+        return {**self.tools, **{alias: self.tools[tool] for alias, tool in self.aliases.items()}}
+
     def positional(self, name: str) -> Callable[..., Any]:
         """A dot call: positional arguments follow the call line, required then optional."""
 
         async def invoke(*args: Any, **kwargs: Any) -> Any:
             if args:
-                order = argument_order(self.tools[name].parameters)
+                order = argument_order(self.tools[self.aliases.get(name, name)].parameters)
                 taken = order[: len(args)]
                 if len(args) > len(order) or set(taken) & kwargs.keys():
                     self.gateway.stats.stumble("argument_order", name)
@@ -520,6 +541,12 @@ class Execution:
             server, member = owner
             if dot_callable(server, member):
                 found.setdefault(server, {})[member] = self.positional(name)
+        for alias in self.aliases:
+            owner = split(alias, self.gateway.backends)
+            assert owner is not None
+            server, member = owner
+            if dot_callable(server, member):
+                found.setdefault(server, {}).setdefault(member, self.positional(alias))
         return found
 
     def set_format(self, value: str) -> None:
@@ -839,7 +866,7 @@ class OneToolSandbox:
         current = Execution(gateway, state)
         if tree and scope_catalog(gateway, tree):
             await current.ensure_catalog()
-            gateway.preflight.validate(tree, current.tools)
+            gateway.preflight.validate(tree, current.checkable())
         current.upstream = (external_functions or {})["call_tool"]
         namespaces = current.namespaces()
         self.methods.set(

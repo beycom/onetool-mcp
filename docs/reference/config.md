@@ -16,6 +16,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `mode` | `code` | `proxy` puts every server without its own `mode` in proxy mode |
 | `fast_start` | `true` | Answer tool lists and search from the [cache](../learn/operations.md#fast-start) |
 | `client_hints` | `true` | See [client hints](#client-hints) |
+| `fuzzy_rename` | `false` | Run a Python call whose wrong name means exactly one tool, with a notice naming the right call; see [fix awkward names](../learn/servers.md#choose-which-tools-the-model-sees) |
 | `search_return_args` | `names` | `full` lists every argument in search hits and server listings, with its type, whether it is required or its default, and the first sentence of its description; a description you wrote wins. A search reply stays near 4,000 characters, so fewer hits fit: on the fixture servers the median reply is 871 bytes either way and the largest grows from 1,923 to 2,089. See [find a tool](../learn/python.md#find-a-tool) |
 | `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server. Never masked. |
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |

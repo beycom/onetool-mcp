@@ -6,7 +6,7 @@ import builtins
 import keyword
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
@@ -90,6 +90,28 @@ def split(name: str, servers: Iterable[str]) -> tuple[str, str] | None:
 def unprefixed(name: str, server: str) -> str:
     """A full tool name without its known server prefix."""
     return name[len(server) + 1 :]
+
+
+def aliases(tools: Iterable[str], former: Mapping[str, Mapping[str, str]]) -> dict[str, str]:
+    """{wrong full name: tool} for `fuzzy_rename`: an earlier spelling of a tool's member,
+    such as its upstream name, or the server's own prefix written again. A wrong name that
+    could mean two tools, or that is itself a tool, is left out. `former` is each server's
+    {earlier spelling: member}."""
+    known = set(tools)
+    found: dict[str, set[str]] = {}
+    for name in known:
+        owner = split(name, former)
+        if owner is None:
+            continue
+        server, member = owner
+        earlier = [old for old, new in former[server].items() if new == member]
+        for wrong in (*earlier, f"{server}_{member}"):
+            found.setdefault(f"{server}_{wrong}", set()).add(name)
+    return {
+        alias: next(iter(targets))
+        for alias, targets in found.items()
+        if len(targets) == 1 and alias not in known
+    }
 
 
 def curation(tools: dict[str, ToolCuration], name: str, original: str) -> tuple[str, Any]:
