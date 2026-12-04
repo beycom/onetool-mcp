@@ -19,6 +19,9 @@ from onetool.diagnostics import event
 # A named session: letters, digits, `_` and `-`; `default` is reserved.
 SESSION_NAME = r"^[A-Za-z0-9_-]{1,32}$"
 
+# The reason `execute`'s `reset` argument gives; its notice is marked "requested".
+REQUESTED = "reset was requested"
+
 
 def session_name(value: object) -> str | None:
     """The session an execute call names, or None for the caller's own; a bad name is the
@@ -154,11 +157,13 @@ class PythonSession:
         async with self.lock:
             handle = await self.current(idle)
             label = f"Python session {self.name}" if self.name else "Python session"
+            # Notices are a stream of their own: the reset the caller asked for is "requested".
             if self.created:
-                capture("stdout", f"[{label} created.]\n")
+                capture("notice", f"[{label} created.]\n")
                 self.created = False
             elif self.notice:
-                capture("stdout", f"[{label} reset: {self.notice}. Earlier names are gone.]\n")
+                kind = "requested" if self.notice == REQUESTED else "notice"
+                capture(kind, f"[{label} reset: {self.notice}. Earlier names are gone.]\n")
             self.notice = None
             try:
                 return await run(handle)

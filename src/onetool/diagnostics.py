@@ -244,7 +244,7 @@ def log_level(config: LoadedConfig) -> str:
 
 @contextmanager
 def logging_context(
-    config: LoadedConfig,
+    config: LoadedConfig, stderr_level: int = logging.NOTSET
 ) -> Iterator[tuple[logging.Logger, Redactor, Identity]]:
     """Own sinks once; suppress upstream payload/wire/debug traces and raw stderr."""
     redact = Redactor(config.secret_values)
@@ -256,6 +256,7 @@ def logging_context(
     ]
     stderr = logging.StreamHandler(sys.stderr)
     stderr.setFormatter(EventFormatter(redact, "text"))
+    stderr.setLevel(stderr_level)
     handlers: list[logging.Handler] = [stderr]
     try:
         settings = config.model.logging

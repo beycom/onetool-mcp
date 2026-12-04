@@ -40,7 +40,7 @@ from onetool.names import dot_callable, split
 from onetool.preflight import call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
 from onetool.session import HOST_CALL_LIMIT, PythonSession, hold
-from onetool.shared import PRINTED
+from onetool.shared import NOTICE, PRINTED
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -186,12 +186,17 @@ def argument_order(schema: dict[str, Any]) -> list[str]:
 class Presentation:
     cap: int
     chunks: list[str] = field(default_factory=list)
+    # Session notices, as (kind, text): content of their own, ahead of print output.
+    notices: list[tuple[str, str]] = field(default_factory=list)
     used: int = 0
     truncated: bool = False
     format: str = "json"
     value: Any = None
 
     def capture(self, stream: str, text: str) -> None:
+        if stream in {"notice", "requested"}:
+            self.notices.append((stream, text))
+            return
         raw = text.encode("utf-8", errors="replace")
         room = max(0, self.cap - self.used - 40)
         piece = raw[:room].decode("utf-8", errors="ignore")
@@ -201,6 +206,9 @@ class Presentation:
         self.truncated |= len(raw) > room
 
     def printed(self) -> str:
+        return "".join(text for _, text in self.notices) + self.output()
+
+    def output(self) -> str:
         notice = "[Printed output truncated]\n" if self.truncated else ""
         return notice + "".join(self.chunks)
 
@@ -849,12 +857,16 @@ class OneToolSandbox:
 
     @staticmethod
     def compose(result: ToolResult, state: Presentation) -> ToolResult:
-        printed = state.printed()
-        if not printed:
+        # Marked, so a client such as `onetool run` can tell them from the value.
+        marked = [
+            TextContent(type="text", text=text, _meta={NOTICE: kind})
+            for kind, text in state.notices
+        ]
+        if output := state.output():
+            marked.append(TextContent(type="text", text=output, _meta={PRINTED: True}))
+        if not marked:
             return result
-        # Marked, so a client such as `onetool run` can tell print output from the value.
-        output = TextContent(type="text", text=printed, _meta={PRINTED: True})
-        return result.model_copy(update={"content": [output, *result.content]})
+        return result.model_copy(update={"content": [*marked, *result.content]})
 
     @staticmethod
     def render(result: ToolResult, state: Presentation) -> ToolResult:

@@ -61,8 +61,9 @@ from onetool.sandbox import (
     OneToolSandbox,
     Presentation,
 )
-from onetool.session import SESSION_NAME, session_name
+from onetool.session import REQUESTED, SESSION_NAME, session_name
 from onetool.shared import (
+    CLI_CLIENT,
     CLIENT_HEADER,
     CLIENT_ID,
     PROJECT_HEADER,
@@ -293,7 +294,7 @@ class GatewayCalls(Middleware):
         arguments = context.message.arguments or {}
         name = session_name(arguments.get("session"))
         if arguments.get("reset") is True:
-            await gateway.sandbox.session(name).reset("reset was requested")
+            await gateway.sandbox.session(name).reset(REQUESTED)
         deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
         deadline_token = gateway.deadline.set(deadline)
         scope_token = gateway.catalog_scope.set(None)
@@ -710,9 +711,9 @@ class Gateway:
 
 
 @contextmanager
-def built(config: LoadedConfig) -> Iterator[Gateway]:
+def built(config: LoadedConfig, stderr_level: int = logging.NOTSET) -> Iterator[Gateway]:
     """The gateway as `onetool serve` builds it, with its log sinks, ready for a transport."""
-    with logging_context(config) as (logger, redact, identity):
+    with logging_context(config, stderr_level) as (logger, redact, identity):
         yield Gateway(config, logger, redact, identity)
 
 
@@ -757,8 +758,9 @@ async def call_once(
 ) -> mt.CallToolResult:
     """One tool call to a private gateway in this process, for `onetool run` when no
     shared gateway runs; it pays the full start-up."""
-    with built(config) as gateway:
+    # Only warnings and errors on stderr: the shell caller reads it beside the result.
+    with built(config, logging.WARNING) as gateway:
         event(gateway.logger, "gateway_private", transport="memory")
-        async with Client(gateway.server) as client:
+        async with Client(gateway.server, client_info=CLI_CLIENT) as client:
             result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments)
             return result

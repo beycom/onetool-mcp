@@ -26,6 +26,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth import AccessToken, TokenVerifier
 from mcp.shared.exceptions import MCPError
+from mcp.types import Implementation
 
 from onetool import __version__
 from onetool.diagnostics import event
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
     from fastmcp.server.middleware import CallNext, MiddlewareContext
     from fastmcp.server.providers.proxy import StatefulProxyClient
     from mcp.server.session import ServerSession
-    from mcp.types import CallToolResult, Implementation, InitializeRequest, InitializeResult
+    from mcp.types import CallToolResult, InitializeRequest, InitializeResult
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 try:
@@ -50,9 +51,14 @@ PROJECT_HEADER = "x-onetool-project"
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The statuses FastMCP's Host and Origin guard refuses with, and what each refuses.
 REFUSALS = {421: "host", 403: "origin"}
-# The `_meta` key marking `execute`'s print output and session notices, so a client such
-# as `onetool run` can tell them from the returned value.
+# The `_meta` key marking `execute`'s print output, so a client such as `onetool run` can
+# tell it from the returned value.
 PRINTED = "onetool/printed"
+# The `_meta` key marking a session notice; its value is "requested" for the reset the
+# caller asked for, else "notice".
+NOTICE = "onetool/notice"
+# How `onetool run`, `search` and `help` introduce themselves.
+CLI_CLIENT = Implementation(name="onetool-cli", version=__version__)
 
 
 def held(lock: IO[str]) -> bool:
@@ -192,7 +198,7 @@ async def call(
         "X-OneTool-Client": client_id,
         "X-OneTool-Project": project,
     }
-    client = Client(StreamableHttpTransport(info["url"], headers=headers))
+    client = Client(StreamableHttpTransport(info["url"], headers=headers), client_info=CLI_CLIENT)
     try:
         async with client:
             return await client.call_tool_mcp(tool, arguments)

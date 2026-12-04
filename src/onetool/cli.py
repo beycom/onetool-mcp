@@ -285,13 +285,14 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
         reason = Redactor(config.secret_values)(str(exc))[:500]
         print(f"call failed: {type(exc).__name__}: {reason}", file=sys.stderr)
         return 1
-    return report(result)
+    return report(result, reset=arguments.get("reset") is True)
 
 
-def report(result: CallToolResult) -> int:
+def report(result: CallToolResult, *, reset: bool) -> int:
     """The result on stdout as the MCP tool returns it; print output and errors on stderr.
 
     `execute` marks the code's print output, and its session notices, as content of its own.
+    The notice of a reset this command asked for is left out.
     """
     from onetool import shared
 
@@ -299,7 +300,9 @@ def report(result: CallToolResult) -> int:
     for item in result.content:
         if item.type != "text":
             parts.append(item.model_dump_json(by_alias=True))
-        elif (item.meta or {}).get(shared.PRINTED):
+        elif reset and (item.meta or {}).get(shared.NOTICE) == "requested":
+            continue
+        elif (item.meta or {}).get(shared.PRINTED) or (item.meta or {}).get(shared.NOTICE):
             sys.stderr.write(item.text)
         else:
             parts.append(item.text)

@@ -550,8 +550,8 @@ async def test_cli_calls_the_shared_gateway(tmp_path: Path) -> None:
         code, out, err = await cli(config, "run", "-c", "return 1 + 1")
         assert (code, out, err) == (0, "2\n", "")
         code, out, err = await cli(config, "run", "-c", 'print("note")\nreturn {"a": 1}')
-        assert (code, json.loads(out)) == (0, {"a": 1})
-        assert err.startswith("[Python session reset") and err.endswith("note\n")
+        # The notice of the reset the command asked for is left out.
+        assert (code, json.loads(out), err) == (0, {"a": 1}, "note\n")
         code, out, _ = await cli(config, "run", stdin="return await alpha.add(a=1, b=2)")
         assert (code, json.loads(out)) == (0, {"value": 3})
 
@@ -597,6 +597,7 @@ async def test_cli_calls_the_shared_gateway(tmp_path: Path) -> None:
         await eventually(lambda: asyncio.sleep(0, "execution_cancelled" in log.read_text()))
         await eventually(lambda: asyncio.sleep(0, "delay-cancelled" in events.read_text()))
     assert "y" * 100 not in log.read_text() and "return" not in log.read_text()
+    assert "client=onetool-cli" in log.read_text()
 
 
 async def test_cli_exit_codes(tmp_path: Path) -> None:
@@ -604,7 +605,7 @@ async def test_cli_exit_codes(tmp_path: Path) -> None:
     config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
     # No shared gateway: the call runs once in this process, and says so.
     code, out, err = await cli(config, "run", "-c", "return 1 + 1")
-    assert (code, out) == (0, "2\n") and "its own process" in err
+    assert (code, out) == (0, "2\n") and "its own process" in err and "| INFO" not in err
     assert (await cli(config, "run", "-c", "raise ValueError('boom')"))[0] == 1
     assert (await cli(tmp_path / "missing.yaml", "run", "-c", "1"))[0] == 2
     assert (await cli(config, "run", "-f", str(tmp_path / "missing.py")))[0] == 2
