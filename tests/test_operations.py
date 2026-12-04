@@ -381,12 +381,19 @@ async def test_session_controls_and_disk_restart(tmp_path: Path) -> None:
         data = yaml.safe_load(original)
         data["servers"]["alpha"]["env"] = {"NEW_CONFIG": "non-sensitive"}
         data["servers"]["beta"]["timeout_seconds"] = 12
-        data["execution"] = {"max_tool_calls": 100}
+        data["execution"] = {"timeout_seconds": 30}
         config.write_text(yaml.safe_dump(data))
         changed = await client.call_tool("onetool_servers", {"action": "restart", "name": "alpha"})
+        # The same rule as reload, by field.
         assert changed.data["pending_servers"] == ["beta"] and changed.data["restart_required"] == [
-            "execution"
+            "execution.timeout_seconds"
         ]
+        # A reload applies logging.level, so it needs no process restart.
+        del data["execution"]
+        data["logging"] = {"level": "DEBUG"}
+        config.write_text(yaml.safe_dump(data))
+        changed = await client.call_tool("onetool_servers", {"action": "restart", "name": "alpha"})
+        assert changed.data["restart_required"] == []
         assert (await execute(client, "return await beta.counter()")).data["pid"] == beta["pid"]
         assert (await execute(client, "return await alpha.counter()")).data["pid"] != first["pid"]
         config.write_text("version: 3\nservers: {}\n")
@@ -509,3 +516,22 @@ def test_backend_owns_its_state_transitions(tmp_path: Path) -> None:
             assert (gone.state, gone.enabled, gone.allow_login) == ("error", True, False)
 
     asyncio.run(check())
+
+
+async def test_failure_category_comes_from_the_owning_server(tmp_path: Path) -> None:
+    # `fix` is disabled, `fix_b` ready: a bad call to a `fix_b` tool is a config mistake.
+    servers = {"fix": stdio(enabled=False), "fix_b": stdio()}
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
+
+        async def category(code: str) -> str:
+            result = await execute(client, code, raise_on_error=False)
+            assert result.is_error
+            return str(result.meta["onetool"]["category"])
+
+        python = 'arguments = {"a": "x"}\nreturn await call_tool("fix_b_add", arguments)'
+        preflight = "return await fix_b.add(zzz=1)"
+        assert await category(python) == "config"
+        assert await category(preflight) == "config"
+        await client.call_tool("onetool_servers", {"action": "disable", "name": "fix_b"})
+        assert await category(python) == "unavailable"
+        assert await category(preflight) == "unavailable"

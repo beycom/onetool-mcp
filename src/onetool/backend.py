@@ -9,7 +9,7 @@ import math
 import os
 import signal
 import time
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
@@ -48,7 +48,7 @@ from onetool.diagnostics import (
     event,
     span,
 )
-from onetool.names import ToolNames, curation
+from onetool.names import ToolNames, curation, split
 from onetool.secrets import secure_keyring
 from onetool.usage import stamp
 
@@ -136,6 +136,15 @@ def interruption(exc: BaseException) -> str | None:
             return None
         exc = cause
     return None
+
+
+def failure_category(tool: object, backends: Mapping[str, Backend]) -> str:
+    """`unavailable` when the server that owns a failed call's tool is not ready, else
+    `config`, also for a name no server owns."""
+    owner = split(tool, backends) if isinstance(tool, str) else None
+    if owner is not None and backends[owner[0]].state != "ready":
+        return "unavailable"
+    return "config"
 
 
 class StorageUnavailable(ToolError):

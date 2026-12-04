@@ -34,7 +34,7 @@ from pydantic_monty import (
     ResourceLimits,
 )
 
-from onetool.backend import UnknownOutcome
+from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
 from onetool.names import dot_callable, split
 from onetool.preflight import call_form, misuses, prepare, references
@@ -425,13 +425,7 @@ class Execution:
                 gateway.call_path.reset(path)
         except Exception as exc:
             if not gateway.failure_context.get():
-                unavailable = any(
-                    isinstance(name, str)
-                    and name.startswith(backend.name + "_")
-                    and backend.state != "ready"
-                    for backend in gateway.backends.values()
-                )
-                gateway.note_failure(exc, fallback="unavailable" if unavailable else "config")
+                gateway.note_failure(exc, fallback=failure_category(name, gateway.backends))
             raise
 
     def positional(self, name: str) -> Callable[..., Any]:

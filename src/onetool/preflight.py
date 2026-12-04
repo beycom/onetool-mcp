@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 
+from onetool.backend import failure_category
 from onetool.diagnostics import event
 from onetool.names import split
 
@@ -263,13 +264,10 @@ class Preflight:
         result = analyze(tree, tools, set(self.gateway.backends), set())
         if result["errors"]:
             first = result["errors"][0]
-            unavailable = any(
-                (first.get("tool") or "").startswith(backend.name + "_")
-                and backend.state != "ready"
-                for backend in self.gateway.backends.values()
-            )
             failure = self.gateway.failure_context.get() or {}
-            category = failure.get("category", "unavailable" if unavailable else "config")
+            category = failure.get(
+                "category", failure_category(first.get("tool"), self.gateway.backends)
+            )
             if "parameters" in first:
                 discovery = self.gateway.discovery
                 detail = (

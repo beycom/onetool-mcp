@@ -210,11 +210,7 @@ class Operations:
                 if n != name
                 and candidate.model.servers.get(n) != gateway.config.model.servers.get(n)
             ]
-            restart_required = [
-                key
-                for key in ("execution", "session", "logging", "client_hints")
-                if getattr(candidate.model, key) != getattr(gateway.config.model, key)
-            ]
+            restart_required = restart_only(gateway.config.model, candidate.model)
             gateway.config = gateway.config.with_server(name, candidate)
             backend = Backend(gateway, name, candidate.model.servers[name], candidate)
             gateway.backends[name] = backend
