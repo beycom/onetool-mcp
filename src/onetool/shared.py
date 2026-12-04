@@ -210,12 +210,13 @@ async def call(
         ) from exc
 
 
-def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
+def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
     """A stdio server relaying one client to the shared gateway over one HTTP session.
 
     The session opens on the client's first request that needs the gateway, declaring
     that client's name and version, and then serves every request, so the gateway's list-change
-    notifications reach this client. Nothing is retried.
+    notifications reach this client. Nothing is retried: when the gateway goes away, the
+    request that meets it fails, and the next finds the restarted gateway and opens anew.
     """
     # Only attach needs the proxy; `onetool run` imports this module and stays light.
     from fastmcp.server.dependencies import get_context
@@ -223,24 +224,45 @@ def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
     from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
     from mcp.shared.subscriptions import PromptsListChanged, ResourcesListChanged
 
-    headers = {
-        "Authorization": f"Bearer {info['token']}",
-        "X-OneTool-Client": secrets.token_hex(8),
-        "X-OneTool-Project": os.getcwd(),
-    }
-    backends: list[StatefulProxyClient[StreamableHttpTransport]] = []
+    client_id, project = secrets.token_hex(8), os.getcwd()
+    found = [info]
+    # The open gateway session and what closes it.
+    opened: list[tuple[StatefulProxyClient[StreamableHttpTransport], AsyncExitStack]] = []
     fronts: list[ServerSession] = []
     # The stdio client's name and version, from its 2025-11-25 handshake: the proxy
     # opens the gateway session while answering that handshake.
     declared: list[Implementation] = []
     opening = asyncio.Lock()
-    stack = AsyncExitStack()
+
+    async def close() -> None:
+        for _, scope in opened:
+            with suppress(Exception):  # A gateway that went away can't hear the close.
+                await scope.aclose()
+        opened.clear()
 
     async def current() -> StatefulProxyClient[StreamableHttpTransport]:
         """The gateway session, opened on first use with the stdio client's name."""
         async with opening:
-            if backends:
-                return backends[0]
+            if opened:
+                if opened[0][0].is_connected():
+                    return opened[0][0]
+                await close()
+                found.clear()
+                event(logger, "gateway_detached", level=logging.WARNING, transport="http")
+            # A restarted gateway has a new url and token, so look it up again.
+            if not found:
+                again = discover(runtime)
+                if again is None:
+                    raise RuntimeError(
+                        "the shared gateway stopped; start it again or restart this client"
+                    )
+                found.append(again)
+            info = found[0]
+            headers = {
+                "Authorization": f"Bearer {info['token']}",
+                "X-OneTool-Client": client_id,
+                "X-OneTool-Project": project,
+            }
             params = get_context().session.client_params
             client = declared[0] if declared else params.client_info if params else None
             # `auto` negotiates 2026-07-28 with OneTool, the era whose `listen` stream
@@ -250,10 +272,15 @@ def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
                 mode="auto",
                 client_info=client,
             )
-            await stack.enter_async_context(backend)
+            scope = AsyncExitStack()
+            try:
+                await scope.enter_async_context(backend)
+            except Exception:
+                found.clear()  # The next request looks the gateway up again.
+                raise
             task = asyncio.create_task(relay(backend))
-            stack.callback(task.cancel)
-            backends.append(backend)
+            scope.callback(task.cancel)
+            opened.append((backend, scope))
             event(logger, "gateway_attached", transport="http")
             return backend
 
@@ -296,8 +323,10 @@ def attach_proxy(info: dict[str, Any], logger: logging.Logger) -> FastMCP[Any]:
 
     @asynccontextmanager
     async def lifespan(server: FastMCP[Any]) -> AsyncIterator[dict[str, Any]]:
-        async with stack:
+        try:
             yield {}
+        finally:
+            await close()
 
     # Outside the proxy's own middleware, whose handshake already needs the gateway.
     proxy = FastMCPProxy(

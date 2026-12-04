@@ -752,7 +752,9 @@ def serve_attached(config: LoadedConfig) -> None:
             gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
         return
     with logging_context(config) as (logger, _, _):
-        attach_proxy(info, logger).run(transport="stdio", show_banner=False, log_level="CRITICAL")
+        attach_proxy(config.runtime, info, logger).run(
+            transport="stdio", show_banner=False, log_level="CRITICAL"
+        )
 
 
 async def call_once(

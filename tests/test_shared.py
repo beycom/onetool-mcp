@@ -307,6 +307,27 @@ def test_discovery_is_stale_without_its_lock_and_checks_the_version(tmp_path: Pa
         assert discover(runtime) == {"version": __version__, "pid": os.getpid()}
 
 
+async def test_an_attach_client_reattaches_to_a_restarted_gateway(tmp_path: Path) -> None:
+    """The call that meets a stopped gateway fails and is not replayed; once the gateway
+    is back, with a new url and token, the next call reaches it."""
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {}}))
+    async with AsyncExitStack() as stack:
+        first = AsyncExitStack()
+        await first.enter_async_context(shared_gateway(config))
+        client = await stack.enter_async_context(
+            Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE)
+        )
+        assert (await client.call_tool("execute", {"code": "return 1"})).content[-1].text == "1"
+        await first.aclose()
+        with pytest.raises(ToolError):
+            await client.call_tool("execute", {"code": "return 2"})
+        with pytest.raises(ToolError, match="shared gateway stopped"):
+            await client.call_tool("execute", {"code": "return 2"})
+        async with shared_gateway(config):
+            assert (await client.call_tool("execute", {"code": "return 3"})).content[-1].text == "3"
+
+
 async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) -> None:
     """`gateway`: one process; `project`: one per folder, run there; `client`: one per
     client, each in its own subfolder of `cwd`. Controls and idle expiry close instances."""
