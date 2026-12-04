@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequen
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, cast
 
 from fastmcp import FastMCP
@@ -509,6 +510,13 @@ class Gateway:
             raise MCPError(
                 mt.INVALID_PARAMS, "the project folder must be an existing absolute folder"
             )
+        roots = self.config.model.shared.project_roots
+        if project is not None and roots is not None:
+            folder = Path(project).resolve()
+            if not any(folder.is_relative_to(Path(root).resolve()) for root in roots):
+                raise MCPError(
+                    mt.INVALID_PARAMS, "the project folder is outside shared.project_roots"
+                )
         ctx = context.fastmcp_context
         params = ctx.session.client_params if ctx is not None else None
         name = params.client_info.name if params is not None else None
@@ -598,9 +606,12 @@ class Gateway:
         )
         self.results.sweep()
         await self.sandbox.open()
+        expiry = asyncio.create_task(self.expire_instances()) if self.shared else None
         try:
             yield
         finally:
+            if expiry is not None:
+                expiry.cancel()
             self.operations.accepting = False
             try:
                 async with asyncio.timeout(5):
@@ -609,6 +620,14 @@ class Gateway:
                 await self.sandbox.close()
                 self.results.close()
                 event(self.logger, "gateway_stopped")
+
+    async def expire_instances(self) -> None:
+        """Close the project and client instances of servers no client has used lately."""
+        while True:
+            idle = self.config.model.shared.idle_timeout_seconds
+            await asyncio.sleep(min(60, idle / 2))
+            for backend in list(self.backends.values()):
+                await backend.expire(idle)
 
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))

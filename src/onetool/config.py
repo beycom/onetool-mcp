@@ -54,6 +54,9 @@ class ArgumentCuration(StrictModel):
 
 Mode = Literal["code", "proxy"]
 Listing = Literal["compact", "full", "name"]
+# How a shared gateway splits a server: one instance for everyone, per project folder, or
+# per client. Over stdio, with one client, every scope is one instance.
+Share = Literal["gateway", "project", "client"]
 
 
 class ToolCuration(StrictModel):
@@ -121,6 +124,7 @@ class StdioServer(Server):
     cwd: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
     inherit_env: bool = False
+    share: Share = "client"
 
     @field_validator("command")
     @classmethod
@@ -135,6 +139,7 @@ class HttpServer(Server):
     url: str
     headers: dict[str, str] = Field(default_factory=dict)
     auth: Annotated[OAuthConfig | BasicAuth, Field(discriminator="type")] | None = None
+    share: Share = "gateway"
 
     @model_validator(mode="after")
     def auth_conflict(self) -> Self:
@@ -160,6 +165,14 @@ class SessionConfig(StrictModel):
     max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 100_000
     # Live sessions, each holding one Monty worker of about 5 MiB.
     max_sessions: Annotated[int, Field(ge=1, le=256)] = 16
+
+
+class SharedConfig(StrictModel):
+    """A shared gateway: which project folders clients may name, and how long a project or
+    client instance of a server may sit idle before it is closed."""
+
+    project_roots: list[str] | None = None
+    idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
 
 
 class StatsConfig(StrictModel):
@@ -212,6 +225,7 @@ class GatewayConfig(StrictModel):
     session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     stats: StatsConfig = Field(default_factory=StatsConfig)
+    shared: SharedConfig = Field(default_factory=SharedConfig)
 
     @field_validator("version")
     @classmethod
@@ -546,7 +560,13 @@ def load_config(
         folder = composed.origin(("logging", "file")).parent if declared else path.parent
         where = f"{composed.location(('logging', 'file'))} logging.file"
         logging = logging.model_copy(update={"file": _path(logging.file, folder, where)})
-    model = model.model_copy(update={"servers": resolved, "logging": logging})
+    shared = model.shared
+    if shared.project_roots is not None:
+        folder = composed.origin(("shared", "project_roots")).parent
+        where = f"{composed.location(('shared', 'project_roots'))} shared.project_roots"
+        roots = [_path(root, folder, where) for root in shared.project_roots]
+        shared = shared.model_copy(update={"project_roots": roots})
+    model = model.model_copy(update={"servers": resolved, "logging": logging, "shared": shared})
     return LoadedConfig(
         path,
         model,

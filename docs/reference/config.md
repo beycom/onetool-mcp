@@ -42,6 +42,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `allow_tools` | all | Tools the server may use, by name or `*` pattern |
 | `tools` | `{}` | Changes per tool or pattern; see [tool entries](#tool-entries) |
 | `include_tags`, `exclude_tags` | none | Filter tools by the server's tags |
+| `share` | `client` for stdio, `gateway` for HTTP | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client) |
 
 **Stdio only:**
 
@@ -79,7 +80,7 @@ Keys under `tools` are tool names or `*` patterns, without the server name; the 
 
 Each argument takes `description`, a scalar `default`, `hide: true` (with a default, so the model never sets it), `required: true` and `examples`.
 
-## Execution, session, logging and usage
+## Execution, session, logging, usage and sharing
 
 | Key | Default | Range and meaning |
 | --- | --- | --- |
@@ -97,6 +98,8 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `logging.format` | `text` | `text` or `json` |
 | `stats.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
 | `stats.retention_days` | `7` | 1 to 366 |
+| `shared.project_roots` | any folder | Folders a shared gateway's clients may work in; a project folder outside them is refused. Relative to the config folder or starting `~/` |
+| `shared.idle_timeout_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
 
 Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format` need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
 

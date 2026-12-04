@@ -293,3 +293,83 @@ def test_discovery_is_stale_without_its_lock_and_checks_the_version(tmp_path: Pa
             discover(runtime)
         (runtime / DISCOVERY).write_text(json.dumps({"version": __version__, "pid": os.getpid()}))
         assert discover(runtime) == {"version": __version__, "pid": os.getpid()}
+
+
+async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) -> None:
+    """`gateway`: one process; `project`: one per folder, run there; `client`: one per
+    client, each in its own subfolder of `cwd`. Controls and idle expiry close instances."""
+    config = tmp_path / "onetool.yaml"
+    relative = Path("events.jsonl")  # Written in each instance's working folder
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "version": 4,
+                "shared": {"idle_timeout_seconds": 2, "project_roots": [str(tmp_path)]},
+                "servers": {
+                    "g": stdio(share="gateway"),
+                    "p": stdio(relative, share="project"),
+                    "c": stdio(relative, share="client", cwd=str(tmp_path / "work")),
+                },
+            }
+        )
+    )
+    code = "return [await g.counter(), await p.counter(), await c.counter()]"
+    async with (
+        shared_gateway(config) as (_, info),
+        Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as first,
+        Client(attach(config, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as second,
+    ):
+        one = json.loads((await first.call_tool("execute", {"code": code})).content[0].text)
+        two = json.loads((await second.call_tool("execute", {"code": code})).content[0].text)
+        gateway, project, client = ([a["pid"], b["pid"]] for a, b in zip(one, two, strict=True))
+        assert gateway[0] == gateway[1]
+        assert project[0] != project[1] and client[0] != client[1]
+        assert (tmp_path / "one" / "events.jsonl").is_file()
+        assert (tmp_path / "two" / "events.jsonl").is_file()
+        assert len(list((tmp_path / "work").glob("*/events.jsonl"))) == 2
+
+        async def instances(name: str) -> int:
+            status = (await first.call_tool("onetool_status", {})).structured_content
+            return int(status["servers"][name].get("instances", 0))
+
+        assert await instances("c") == 2 and await instances("g") == 1
+        # A control acts on every instance of its server; restart reconnects only the
+        # caller's, so the other client's starts afresh on its next call.
+        await first.call_tool("onetool_servers", {"action": "restart", "name": "c"})
+        assert await instances("c") == 1
+        again = json.loads(
+            (await second.call_tool("execute", {"code": "return await c.counter()"}))
+            .content[0]
+            .text
+        )
+        assert again["count"] == 1 and again["pid"] != client[1]
+
+        # Project instances nobody uses close after shared.idle_timeout_seconds.
+        async def expired() -> bool:
+            return await instances("p") == 0
+
+        await eventually(expired)
+        assert await instances("g") == 1
+
+        # A project folder outside shared.project_roots is refused.
+        async with httpx2.AsyncClient(timeout=10) as http:
+            response = await http.post(
+                info["url"],
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": {"name": "raw", "version": "1"},
+                    },
+                },
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {info['token']}",
+                    "X-OneTool-Project": str(tmp_path.parent),
+                },
+            )
+            assert "project_roots" in response.text
+    assert "server_instance_closed" in (tmp_path / "shared.log").read_text()

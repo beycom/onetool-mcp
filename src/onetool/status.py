@@ -82,6 +82,9 @@ class Status:
                 compact(
                     {
                         "transport": backend.config.transport,
+                        "share": backend.config.share,
+                        # Open connections: one per project or client using the server.
+                        "instances": sum(c.is_connected() for c in backend.clients.values()),
                         "configured_enabled": backend.config.enabled,
                         "session_enabled": backend.enabled,
                         "state": backend.state,

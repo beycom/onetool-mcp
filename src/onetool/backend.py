@@ -320,7 +320,10 @@ class Backend:
         if name in self.loaded_config.server_errors:
             self.state = "error"
             self.last_error = self.loaded_config.server_errors[name]
-        self.client: StatefulProxyClient[Any] | None = None
+        # One connection per instance: keyed None for the gateway's own, else by the caller's
+        # project folder or client ID, as the server's `share` says. Over stdio, one.
+        self.clients: dict[str | None, StatefulProxyClient[Any]] = {}
+        self.used: dict[str | None, float] = {}
         # Prompts, resources and templates last read from the server, by cache key.
         self.listings: dict[str, list[dict[str, Any]]] = {}
         proxy = BackendServer(
@@ -338,6 +341,17 @@ class Backend:
             proxy.disable(tags=set(config.exclude_tags))
         self.provider = FastMCPProvider(proxy).wrap_transform(Namespace(name))
 
+    def instance(self) -> str | None:
+        """The calling client's instance of this server."""
+        caller = self.gateway.identity.caller.get()
+        if caller is None or self.config.share == "gateway":
+            return None
+        return caller.project if self.config.share == "project" else caller.id
+
+    @property
+    def client(self) -> StatefulProxyClient[Any] | None:
+        return self.clients.get(self.instance())
+
     @property
     def connected(self) -> bool:
         return self.client is not None and self.client.is_connected()
@@ -347,17 +361,27 @@ class Backend:
         return self.config.enabled if self.session_enabled is None else self.session_enabled
 
     def get_client(self) -> Any:
-        if self.client is None:
+        key = self.instance()
+        self.used[key] = time.monotonic()
+        if key not in self.clients:
             config = self.loaded_config.resolve_server(self.name)
             self.config = config
             self.gateway.protection.refresh()
             if isinstance(config, StdioServer):
                 env = {**os.environ, **config.env} if config.inherit_env else config.env
+                cwd = config.cwd
+                if key is not None and config.share == "project" and cwd is None:
+                    cwd = key  # The client's project folder
+                elif key is not None and config.share == "client" and cwd is not None:
+                    # Each client's own subfolder, so instances never write over each other.
+                    folder = Path(cwd) / key
+                    folder.mkdir(parents=True, exist_ok=True)
+                    cwd = str(folder)
                 target: dict[str, Any] = {
                     "transport": "stdio",
                     "command": config.command,
                     "args": config.args,
-                    "cwd": config.cwd,
+                    "cwd": cwd,
                     "env": env,
                 }
             else:
@@ -384,13 +408,13 @@ class Backend:
                 transport.log_file = Path(os.devnull)
             client = MetadataClient(transport, timeout=config.timeout_seconds, mode="auto")
             client.observe = self.observe_metadata
-            self.client = client
+            self.clients[key] = client
         # Stand-in for an upstream FastMCP gap: new_stateful() keys sessions by the front
         # connection, which changes per request on 2026-07-28 connections, so an HTTP
-        # upstream re-handshaked on every request and lost its session state. OneTool serves
-        # one client per process, so the persistent client itself is the one session.
+        # upstream re-handshaked on every request and lost its session state. OneTool keys
+        # its own persistent clients by instance instead.
         # Upstream issue draft: planning [tooling]-test-both-protocol-eras evidence.
-        return self.client
+        return self.clients[key]
 
     def observe_metadata(self, client: Any) -> None:
         self.ready()  # An open connection is ready, whatever opened it.
@@ -665,10 +689,29 @@ class Backend:
                 return False
         return True
 
+    async def expire(self, idle: float) -> None:
+        """Close project and client instances unused for `idle` seconds. A client that
+        went away cannot say so (a killed attach process is invisible), so idling out is
+        how its instances end. Nothing closes while the server has a call running."""
+        now = time.monotonic()
+        stale = [
+            key
+            for key in self.clients
+            if key is not None and now - self.used.get(key, now) > idle and not self.active
+        ]
+        for key in stale:
+            await self.close_instance(key)
+            event(self.gateway.logger, "server_instance_closed", server=self.name, kind="idle")
+
     async def close_client(self) -> None:
-        """Close the connection, if any, without raising: a server that failed to start or
-        lost its connection has nothing left to close cleanly."""
-        client, self.client = self.client, None
+        """Close the calling client's instance."""
+        await self.close_instance(self.instance())
+
+    async def close_instance(self, key: str | None) -> None:
+        """Close one instance's connection, without raising: a server that failed to start
+        or lost its connection has nothing left to close cleanly."""
+        client = self.clients.pop(key, None)
+        self.used.pop(key, None)
         if client is not None:
             with anyio.CancelScope(shield=True):
                 try:
@@ -690,7 +733,8 @@ class Backend:
             task.cancel()
         with anyio.CancelScope(shield=True):
             await asyncio.gather(*checks, return_exceptions=True)
-        await self.close_client()
+        for key in list(self.clients):
+            await self.close_instance(key)
         self.state = "lazy" if self.config.enabled else "disabled"
         self.tool_count = None
         self.last_error = None

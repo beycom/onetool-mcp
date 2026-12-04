@@ -107,6 +107,16 @@ Then give each MCP client `onetool serve --attach --config /abs/path/.onetool/on
 
 The shared gateway writes `runtime/gateway.json` beside the config, readable only by you, with its address, a token made at each start, its process ID and version, and holds `runtime/gateway.lock` while it runs. A second `--shared` for the same config fails, and so does an attach to a gateway of another OneTool version: stop the old gateway and start it again.
 
+Each server's `share` setting decides how clients split it:
+
+| `share` | Instances | A stdio server runs in |
+| --- | --- | --- |
+| `gateway` (default for HTTP) | One, for every client | its `cwd`, or the gateway's folder |
+| `project` | One per project folder | its `cwd`, or the project folder |
+| `client` (default for stdio) | One per client | `<cwd>/<client ID>/` when `cwd` is set, else the gateway's folder |
+
+For an HTTP server an instance is an MCP session, not a process. Mark servers that hold no client state, such as search or documentation servers, `share: gateway` so every client uses one. A `project` or `client` instance closes after `shared.idle_timeout_seconds` (30 minutes) unused; a client that exits or is killed is never announced, so this is how its instances end. `onetool_servers` actions act on every instance of a server, and `onetool_status` counts each server's open `instances`.
+
 What changes in a shared gateway:
 
 - Servers, their logins and the tool-list cache are shared. A reload or a server control acts for every client.
