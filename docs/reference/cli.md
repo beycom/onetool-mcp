@@ -54,7 +54,7 @@ A missing config is an error that names the path. OneTool does not search parent
 | 0 | Normal exit |
 | 1 | Runtime failure, such as a log file that cannot be opened, a second `--shared` gateway for one config, or an `--attach` to a shared gateway of another version; the gateway prints `gateway failed:` with a redacted message |
 | 2 | Bad arguments or config; `check-config` also exits 2 when a variable is unset |
-| 3 | `run`, `search` or `help` cannot reach the running shared gateway, or it runs another version |
+| 3 | `run`, `search` or `help` cannot reach the running shared gateway, it runs another version, or it gave no answer within `execution.timeout_seconds` plus 30 seconds; a call that may have started has an unknown outcome |
 | 130 | `run`, `search` or `help` was interrupted; the call's outcome is unknown |
 
 For `run`, `search` and `help`, exit 1 means the tool or the Python failed, with the error on stderr.

@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 # Used when no path is given: the project's own OneTool folder in the working directory.
 DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
 DEFAULT_SECRETS = Path(".onetool/secrets.yaml")
+# How long past execution.timeout_seconds a shared-gateway call waits: queueing and the trip.
+CALL_MARGIN = 30
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -262,7 +264,14 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
         if info is not None:
             # One client ID per project folder, so its `client`-shared servers stay warm.
             client_id = "cli-" + hashlib.sha256(str(project).encode()).hexdigest()[:16]
-            result = asyncio.run(shared.call(info, tool, arguments, client_id, str(project)))
+            timeout = config.model.execution.timeout_seconds + CALL_MARGIN
+            call = shared.call(info, tool, arguments, client_id, str(project))
+            try:
+                result = asyncio.run(asyncio.wait_for(call, timeout))
+            except TimeoutError:
+                raise shared.Unreachable(
+                    f"the shared gateway did not answer within {timeout:g} seconds"
+                ) from None
         else:
             print("No shared gateway runs; running this call in its own process", file=sys.stderr)
             # The private gateway's project folder is the one it starts in.
@@ -276,6 +285,7 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
     except shared.Unreachable as exc:
         print(f"{exc}; if the call had started, its outcome is unknown", file=sys.stderr)
         return 3
+
     except MCPError as exc:
         print(exc.error.message, file=sys.stderr)
         return 1

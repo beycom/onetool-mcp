@@ -101,7 +101,11 @@ class SharedGateway:
         self.auth = SharedToken(logger)
         runtime.mkdir(parents=True, exist_ok=True)
         self.lock = open(runtime / LOCK, "a")
-        if not held(self.lock):
+        # An attach checking for a stale discovery file holds the lock for an instant.
+        deadline = time.monotonic() + 0.2
+        while not (taken := held(self.lock)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not taken:
             self.lock.close()
             try:
                 pid = json.loads((runtime / DISCOVERY).read_text()).get("pid")
@@ -190,7 +194,11 @@ class Unreachable(Exception):
 
 
 async def call(
-    info: dict[str, Any], tool: str, arguments: dict[str, Any], client_id: str, project: str
+    info: dict[str, Any],
+    tool: str,
+    arguments: dict[str, Any],
+    client_id: str,
+    project: str,
 ) -> CallToolResult:
     """One tool call to the shared gateway, over a session of its own."""
     headers = {

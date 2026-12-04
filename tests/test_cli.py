@@ -1,10 +1,13 @@
 """V14 and config-only stdout hygiene through the installed entry point."""
 
+import asyncio
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from onetool import cli, shared
 
 
 @pytest.mark.parametrize(
@@ -168,3 +171,26 @@ def test_runtime_folder_is_beside_the_config(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text("version: 4\nservers: {}\n")
     assert load_config(config).runtime == tmp_path / "runtime"
+
+
+def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The CLI waits execution.timeout_seconds plus a margin, then exits 3; nothing is
+    retried."""
+    config = tmp_path / "onetool.yaml"
+    config.write_text("version: 4\nservers: {}\nexecution: {timeout_seconds: 0.1}\n")
+    calls = []
+
+    async def silent(*args: object) -> None:
+        calls.append(args)
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(shared, "discover", lambda runtime: {"url": "http://127.0.0.1:1/mcp"})
+    monkeypatch.setattr(shared, "call", silent)
+    monkeypatch.setattr(cli, "CALL_MARGIN", 0.1)
+    monkeypatch.setattr(sys, "argv", ["onetool", "run", "--config", str(config), "-c", "1"])
+    assert cli.main() == 3
+    assert len(calls) == 1
+    err = capsys.readouterr().err
+    assert "within 0.2 seconds" in err and "outcome is unknown" in err

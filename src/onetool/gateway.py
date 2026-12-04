@@ -364,14 +364,14 @@ class GatewayCalls(Middleware):
         result = gateway.sandbox.compose(gateway.protection.sanitize_error(result), presentation)
         result = gateway.protection.protect_result(result)
         presentation.value = gateway.protection.protect_value(presentation.value)
-        bounded = gateway.results.bound(result, native=presentation.value)
+        bounded = await gateway.results.bound(result, native=presentation.value)
         if bounded is not result:
             return bounded  # Reuse the first receipt/error; never retain the same result twice.
         rendered = gateway.sandbox.render(bounded, presentation)
         if rendered is not bounded:  # New text from printed output; the rest is protected.
             rendered = gateway.protection.protect_result(rendered)
         if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
-            return gateway.results.bound(result, force=True, native=presentation.value)
+            return await gateway.results.bound(result, force=True, native=presentation.value)
         return rendered
 
 

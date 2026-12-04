@@ -7,6 +7,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -27,7 +28,7 @@ from test_gateway import FIXTURE, MODE, connected, eventually, execute, gone, st
 import onetool.backend
 from onetool import __version__
 from onetool.backend import StartedServer, answers
-from onetool.shared import DISCOVERY, LOCK, discover, held
+from onetool.shared import DISCOVERY, LOCK, SharedGateway, discover, held
 
 
 def log_file(path: Path, mode: str = "w") -> IO[str]:
@@ -328,6 +329,21 @@ async def test_an_attach_client_reattaches_to_a_restarted_gateway(tmp_path: Path
             assert (await client.call_tool("execute", {"code": "return 3"})).content[-1].text == "3"
 
 
+def test_a_starting_gateway_waits_out_an_attach_checking_the_lock(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("no file locks on Windows")
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    checking = log_file(runtime / LOCK, "a")
+    assert held(checking)
+    threading.Timer(0.05, checking.close).start()  # discover() lets go at once
+    gateway = SharedGateway(runtime, logging.getLogger())
+    try:
+        assert discover(runtime) is not None
+    finally:
+        gateway.close()
+
+
 async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) -> None:
     """`gateway`: one process; `project`: one per folder, run there; `client`: one per
     client, each in its own subfolder of `cwd`. Controls and idle expiry close instances."""
@@ -337,8 +353,9 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         yaml.safe_dump(
             {
                 "version": 4,
-                "shared": {"idle_timeout_seconds": 2, "project_roots": [str(tmp_path)]},
-                "session": {"idle_timeout_seconds": 2},
+                # Long enough that a loaded test run keeps the instances it still uses.
+                "shared": {"idle_timeout_seconds": 4, "project_roots": [str(tmp_path)]},
+                "session": {"idle_timeout_seconds": 4},
                 "servers": {
                     "g": stdio(share="gateway"),
                     "p": stdio(relative, share="project"),
@@ -385,12 +402,14 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         # Project and client instances nobody uses close after shared.idle_timeout_seconds,
         # and Python sessions after session.idle_timeout_seconds, without another execution:
         # a client that goes away is never announced.
+        await first.call_tool("execute", {"code": "return 0"})
         assert await session_active()
 
         async def expired() -> bool:
             idle = await instances("p") == 0 and await instances("c") == 0
             return idle and not await session_active()
 
+        await asyncio.sleep(3)  # The sweep runs every 2 s; eventually polls for 5 s.
         await eventually(expired)
         assert await instances("g") == 1
 

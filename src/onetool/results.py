@@ -57,6 +57,11 @@ def encoded(result: ToolResult) -> bytes:
     ).encode()
 
 
+def save(fd: int, raw: bytes) -> None:
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(raw)
+
+
 def limited_json(value: Any, limit: int) -> bytearray:
     """Encode at most limit+1 bytes, without copying/traversing an amplified answer."""
     raw = bytearray()
@@ -164,7 +169,7 @@ class ResultFiles:
         directory.mkdir(mode=0o700)
         return directory
 
-    def bound(
+    async def bound(
         self,
         result: ToolResult,
         *,
@@ -202,12 +207,17 @@ class ResultFiles:
                 event(self.logger, "result_evicted")
             fd, name = tempfile.mkstemp(suffix=".json", dir=self.directory)
             path = Path(name)
+            # Up to 16 MiB, written off the event loop; its size counts against the limit
+            # meanwhile, so concurrent writes cannot all claim the same room.
+            self.total += len(raw)
             try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(raw)
+                await asyncio.to_thread(save, fd, raw)
             except BaseException:
-                path.unlink(missing_ok=True)
+                # Only on failure or cancellation; one unlink, no data.
+                path.unlink(missing_ok=True)  # noqa: ASYNC240
                 raise
+            finally:
+                self.total -= len(raw)
         except OSError:
             return ToolResult(
                 content=(
@@ -387,7 +397,9 @@ class ResultFiles:
             return value, value, "text"
         return value, json.dumps(value, ensure_ascii=False), "text"
 
-    def _write(self, value: Any, source: str | None, *, is_error: bool = False) -> dict[str, Any]:
+    async def _write(
+        self, value: Any, source: str | None, *, is_error: bool = False
+    ) -> dict[str, Any]:
         try:
             raw = limited_json(value, self.hard_limit)
             if len(raw) > self.hard_limit:
@@ -407,7 +419,7 @@ class ResultFiles:
             if isinstance(native, list)
             else None
         )
-        result = self.bound(
+        result = await self.bound(
             ToolResult(content=text, structured_content=structured, is_error=is_error),
             force=True,
             native=native,
@@ -594,7 +606,7 @@ class ResultFiles:
                 }
             )
         if action == "write":
-            return self._write(value, source)
+            return await self._write(value, source)
         if action == "purge":
             owner = self.owner()
             mine = [handle for handle, entry in self.entries.items() if entry.owner == owner]
@@ -623,7 +635,7 @@ class ResultFiles:
             entry, _, text = await self.worker(lambda: self._snapshot(handle))
             self._entry(handle)  # Deleted or evicted during the read: never bring it back.
             assert handle is not None
-            receipt = self._write(
+            receipt = await self._write(
                 text + "\n" + value, source or entry.source, is_error=entry.is_error
             )
             temporary = receipt["handle"]
