@@ -89,14 +89,14 @@ async def execute(client: Client[Any], code: str, **kwargs: Any) -> Any:
     return await client.call_tool("execute", {"code": code}, **kwargs)
 
 
-async def eventually(check: Any) -> Any:
-    """Await `check()` until it returns a true value, polling every 50 ms for up to 5 s; for
-    side effects that land in another process, instead of a fixed sleep."""
-    for _ in range(100):
+async def eventually(check: Any, seconds: float = 5) -> Any:
+    """Await `check()` until it returns a true value, polling every 50 ms for up to `seconds`;
+    for side effects that land in another process, instead of a fixed sleep."""
+    for _ in range(int(seconds / 0.05)):
         if value := await check():
             return value
         await asyncio.sleep(0.05)
-    raise AssertionError("condition not reached in 5 s")
+    raise AssertionError(f"condition not reached in {seconds:g} s")
 
 
 async def test_status_is_lazy_and_secret_free(tmp_path: Path) -> None:

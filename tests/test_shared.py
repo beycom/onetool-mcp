@@ -409,9 +409,13 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
             idle = await instances("p") == 0 and await instances("c") == 0
             return idle and not await session_active()
 
-        await asyncio.sleep(3)  # The sweep runs every 2 s; eventually polls for 5 s.
-        await eventually(expired)
+        await eventually(expired, seconds=15)  # 4 s idle, then a sweep every 2 s
         assert await instances("g") == 1
+        # Each client's working folder lives as long as its instance.
+        work = tmp_path / "work"
+        assert work.is_dir() and not any(work.iterdir())
+        await first.call_tool("execute", {"code": "return await c.counter()"})
+        assert len(list(work.iterdir())) == 1
 
         # A project folder outside shared.project_roots is refused.
         async with httpx2.AsyncClient(timeout=10) as http:
@@ -435,6 +439,7 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
             )
             assert "project_roots" in response.text
     assert "server_instance_closed" in (tmp_path / "shared.log").read_text()
+    assert work.is_dir() and not any(work.iterdir()), "the gateway's exit removes them too"
 
 
 def started(port: int, events: Path, **overrides: Any) -> dict[str, Any]:

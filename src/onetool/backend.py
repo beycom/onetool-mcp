@@ -7,6 +7,7 @@ import difflib
 import logging
 import math
 import os
+import shutil
 import signal
 import time
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
@@ -441,6 +442,8 @@ class Backend:
         self.clients: dict[str | None, StatefulProxyClient[Any]] = {}
         self.started = StartedServer(self)
         self.used: dict[str | None, float] = {}
+        # Each `client` instance's own working folder, removed when the instance closes.
+        self.folders: dict[str | None, Path] = {}
         # Prompts, resources and templates last read from the server, by cache key.
         self.listings: dict[str, list[dict[str, Any]]] = {}
         proxy = BackendServer(
@@ -497,6 +500,7 @@ class Backend:
                     # Each client's own subfolder, so instances never write over each other.
                     folder = Path(cwd) / key
                     folder.mkdir(parents=True, exist_ok=True)
+                    self.folders[key] = folder
                     cwd = str(folder)
                 target: dict[str, Any] = {
                     "transport": "stdio",
@@ -836,8 +840,9 @@ class Backend:
         or lost its connection has nothing left to close cleanly."""
         client = self.clients.pop(key, None)
         self.used.pop(key, None)
-        if client is not None:
-            with anyio.CancelScope(shield=True):
+        folder = self.folders.pop(key, None)
+        with anyio.CancelScope(shield=True):
+            if client is not None:
                 try:
                     async with asyncio.timeout(2):
                         await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
@@ -849,6 +854,9 @@ class Backend:
                         server=self.name,
                         error_category=type(exc).__name__,
                     )
+            if folder is not None:
+                # The client's subfolder of the configured cwd, never the cwd itself.
+                await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
     async def close(self) -> None:
         # A background re-read left running would reconnect this discarded backend.
@@ -857,7 +865,7 @@ class Backend:
             task.cancel()
         with anyio.CancelScope(shield=True):
             await asyncio.gather(*checks, return_exceptions=True)
-        for key in list(self.clients):
+        for key in {*self.clients, *self.folders}:
             await self.close_instance(key)
         with anyio.CancelScope(shield=True):
             await self.started.stop()

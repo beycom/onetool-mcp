@@ -50,7 +50,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | --- | --- | --- |
 | `command` | required | Executable name, found on PATH, or a path relative to the config folder or starting `~/` |
 | `args` | `[]` | Arguments, passed without a shell |
-| `cwd` | none | The child's working folder, relative to the config folder or starting `~/` |
+| `cwd` | none | The child's working folder, relative to the config folder or starting `~/`. On a shared gateway, a `share: client` server runs in a temporary subfolder per client, removed with everything in it when that client's instance closes |
 | `env` | `{}` | Extra environment variables for the child |
 | `inherit_env` | `false` | Pass OneTool's whole environment to the child |
 
