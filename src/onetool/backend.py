@@ -312,15 +312,9 @@ class StartedServer:
         async with self.lock:
             logger, name = self.backend.gateway.logger, self.backend.name
             if self.process is not None:
-                # The guard outlives a server that crashed, so the port tells. A busy server
-                # can miss one probe: it has exited only after three misses over about 2 s.
-                for attempt in range(3):
-                    if self.process.returncode is not None:
-                        break
-                    if await answers(host, port):
-                        return
-                    if attempt < 2:
-                        await asyncio.sleep(0.75)
+                # The guard exits with its server, so a running guard means a running server.
+                if self.process.returncode is None:
+                    return
                 event(logger, "server_process_exited", level=logging.WARNING, server=name)
                 await self.stop()
             # OneTool talks only to a process it started, never to whatever holds the port.
@@ -727,11 +721,9 @@ class Backend:
             )
             if self.capabilities.get(capability)
         ]
-        token = self.gateway.prompt_or_resource.set(True)
-        try:
-            await asyncio.gather(*(call() for call in kinds), return_exceptions=True)
-        finally:
-            self.gateway.prompt_or_resource.reset(token)
+        self.gateway.prompt_or_resource.set(True)  # This task's own context.
+        self.gateway.caching.set(True)
+        await asyncio.gather(*(call() for call in kinds), return_exceptions=True)
 
     async def verify(self) -> None:
         """After the first connect on a cached list: re-read now if the server's version
@@ -805,7 +797,12 @@ class Backend:
         return tool
 
     async def catalog(self) -> list[Tool]:
-        """The kept tool list; reads the server only when it has not been read since a refresh."""
+        """The kept tool list; reads the server only when it has not been read since a refresh.
+
+        A fresh read also reads the server's listings, to cache them, in the background
+        after the lock is released: no catalog read waits on them, and close() cancels them.
+        """
+        fresh = False
         async with self.listing:
             if self.tools is None and self.fast_start and self.use_cache:
                 self.tools = self.from_cache()
@@ -831,11 +828,15 @@ class Backend:
                     self.tools = list(await self.provider.list_tools())
                     self.source = {"tools_from": "server"}
                     fields["count"] = len(self.tools)
-                if self.fast_start:
-                    await self.read_listings()
+                fresh = True
                 self.observed_once = True
                 self.observed_at = time.monotonic()
-            return self.tools
+            tools = self.tools
+        if fresh and self.fast_start:
+            task = asyncio.create_task(self.read_listings())
+            self.checks.add(task)
+            task.add_done_callback(self.checks.discard)
+        return tools
 
     def ready(self, count: int | None = None) -> None:
         """The server answered; `count` is its tool count when it listed its tools."""
@@ -946,8 +947,8 @@ class Backend:
             task.cancel()
         with anyio.CancelScope(shield=True):
             await asyncio.gather(*checks, return_exceptions=True)
-        for key in {*self.clients, *self.folders}:
-            await self.close_instance(key)
+        # At once: shutdown's cap must not run out on a few hung instances.
+        await asyncio.gather(*(self.close_instance(key) for key in {*self.clients, *self.folders}))
         with anyio.CancelScope(shield=True):
             await self.started.stop()
         self.state = "lazy" if self.config.enabled else "disabled"
@@ -1023,12 +1024,15 @@ class BackendCalls(Middleware):
 
     async def bounded(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
         """A prompt or resource request within the server's timeout. One that fails and
-        leaves no open connection marks the server failed, as a failed catalog read does."""
+        leaves no open connection marks the server failed, as a failed catalog read does;
+        a background read to cache the listings never does."""
         backend = self.backend
         try:
             async with asyncio.timeout(self.timeout()):
                 return await call_next(context)
         except Exception as exc:
+            if backend.gateway.caching.get():
+                raise
             if isinstance(exc, TimeoutError) or not backend.connected:
                 backend.failure(exc)
                 event(

@@ -12,7 +12,13 @@ from typing import Any
 
 import anyio
 from fastmcp.exceptions import ToolError
-from pydantic_monty import AsyncMontySession, MontyCrashedError, MontyRuntimeError
+from pydantic_monty import (
+    AsyncMontySession,
+    MontyCrashedError,
+    MontyRuntimeError,
+    MontySyntaxError,
+    MontyTypingError,
+)
 
 from onetool.diagnostics import event
 
@@ -167,6 +173,8 @@ class PythonSession:
             self.notice = None
             try:
                 return await run(handle)
+            except (MontySyntaxError, MontyTypingError):
+                raise  # Rejected before running: the session's names are intact.
             except MontyCrashedError:
                 await self.discard("its worker stopped")
                 raise

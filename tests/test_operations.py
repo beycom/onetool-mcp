@@ -264,6 +264,21 @@ async def test_reload_drains_then_cancels_and_blocks_new_execution(tmp_path: Pat
     assert recorded.count("delay-start") == 1 and recorded.count("delay-cancelled") == 1
 
 
+async def test_reload_gives_a_direct_proxy_call_its_drain_time(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    data = {"servers": {"alpha": stdio(events, mode="proxy")}, "execution": {"drain_seconds": 5}}
+    async with local(tmp_path, data) as (client, _, _):
+        call = asyncio.create_task(client.call_tool("alpha_delay", {"seconds": 0.5}))
+
+        async def started() -> bool:
+            return events.exists() and "delay-start" in events.read_text()
+
+        await eventually(started)
+        await client.call_tool("onetool_reload", {})
+        assert not (await call).is_error
+    assert "delay-complete" in events.read_text()
+
+
 async def test_client_cancellation_has_no_result_and_next_request_works(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     async with connected(

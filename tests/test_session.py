@@ -42,6 +42,10 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
         assert (await execute(client, 'return {"v": x + 1}')).data == {"v": 42}
         await execute(client, "def double(v):\n    return v * 2")
         assert (await execute(client, 'return {"v": double(21)}')).data == {"v": 42}
+        # A syntax error runs nothing, so the session and its names are kept.
+        assert (await execute(client, "return (", raise_on_error=False)).is_error
+        kept = await execute(client, 'return {"v": x + 1}')
+        assert kept.data == {"v": 42} and "reset" not in str(kept.content)
 
         reset = await client.call_tool("execute", {"code": "return 1", "reset": True})
         assert "reset was requested" in str(reset.content)

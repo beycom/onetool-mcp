@@ -44,6 +44,11 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
                 record("handshake")
             return await call_next(context)
 
+        async def on_list_prompts(self, context, call_next):
+            if os.environ.get("ONETOOL_FIXTURE_SLOW_LISTING"):
+                await asyncio.sleep(30)
+            return await call_next(context)
+
         async def on_list_tools(self, context, call_next):
             record("list-tools")
             if catalog_delay:
@@ -268,6 +273,11 @@ def build_vendor(events: Path | None = None) -> FastMCP:
                 stream.write(json.dumps({"event": event, "pid": os.getpid()}) + "\n")
 
     class ListProbe(Middleware):
+        async def on_list_prompts(self, context, call_next):
+            if os.environ.get("ONETOOL_FIXTURE_SLOW_LISTING"):
+                await asyncio.sleep(30)
+            return await call_next(context)
+
         async def on_list_tools(self, context, call_next):
             record("list-tools")
             return await call_next(context)

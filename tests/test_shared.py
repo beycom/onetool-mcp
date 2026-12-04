@@ -13,7 +13,6 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from typing import IO, Any
 
 import httpx2
@@ -28,7 +27,7 @@ from test_gateway import FIXTURE, MODE, connected, eventually, execute, gone, st
 
 import onetool.backend
 from onetool import __version__
-from onetool.backend import StartedServer, answers
+from onetool.backend import answers
 from onetool.shared import DISCOVERY, LOCK, SharedGateway, discover, held
 
 
@@ -294,6 +293,20 @@ async def test_attach_without_a_shared_gateway_serves_privately(tmp_path: Path) 
     assert "gateway_private" in (tmp_path / "attach.log").read_text()
 
 
+async def test_one_client_cannot_change_the_shared_gateways_log_level(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    async with shared_gateway(config) as (_, info):
+        direct = StreamableHttpTransport(
+            info["url"], headers={"Authorization": f"Bearer {info['token']}"}
+        )
+        # logging/setLevel exists only in the 2025-11-25 era.
+        async with Client(direct, timeout=20, mode="legacy") as client:
+            await client.set_logging_level("debug")
+            status = (await client.call_tool("onetool_status", {})).data
+    assert status["config"]["logging"]["current_level"] == "INFO"
+
+
 def test_discovery_is_stale_without_its_lock_and_checks_the_version(tmp_path: Path) -> None:
     runtime = tmp_path / "runtime"
     runtime.mkdir()
@@ -518,35 +531,6 @@ def test_the_guard_ends_with_its_server_while_stdin_stays_open(tmp_path: Path) -
             time.sleep(0.05)
         else:
             raise AssertionError("a guard process outlived its server")
-
-
-@pytest.mark.parametrize(("probes", "kept"), [([False, False, True], True), ([False] * 3, False)])
-def test_a_started_server_is_restarted_only_after_three_missed_probes(
-    monkeypatch: pytest.MonkeyPatch, probes: list[bool], kept: bool
-) -> None:
-    """A busy server can miss a probe; only three misses in a row mean it has exited."""
-    answered = iter(probes)
-
-    async def probe(host: str, port: int) -> bool:
-        return next(answered)
-
-    async def stopped() -> None:
-        raise RuntimeError("stopped")
-
-    monkeypatch.setattr(onetool.backend, "answers", probe)
-    backend: Any = SimpleNamespace(
-        name="remote", gateway=SimpleNamespace(logger=logging.getLogger())
-    )
-    server = StartedServer(backend)
-    server.process = SimpleNamespace(returncode=None)  # type: ignore[assignment]
-    monkeypatch.setattr(server, "stop", stopped)
-    config: Any = SimpleNamespace(command="server", url="http://127.0.0.1:1")
-    if kept:
-        asyncio.run(server.ensure(config))
-    else:
-        with pytest.raises(RuntimeError, match="stopped"):
-            asyncio.run(server.ensure(config))
-    assert next(answered, None) is None
 
 
 async def test_a_started_http_server_refuses_a_port_already_in_use(tmp_path: Path) -> None:

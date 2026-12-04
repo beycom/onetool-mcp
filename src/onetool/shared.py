@@ -287,6 +287,7 @@ def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) ->
                 found.clear()  # The next request looks the gateway up again.
                 raise
             task = asyncio.create_task(relay(backend))
+            task.add_done_callback(relayed)
             scope.callback(task.cancel)
             opened.append((backend, scope))
             event(logger, "gateway_attached", transport="http")
@@ -328,6 +329,17 @@ def attach_proxy(runtime: Path, info: dict[str, Any], logger: logging.Logger) ->
                 for send in sends:
                     with suppress(Exception):  # The client left; nothing to tell.
                         await send()
+
+    def relayed(task: asyncio.Task[None]) -> None:
+        """List changes stop with a failed relay; say so, as the session may stay open."""
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            event(
+                logger,
+                "gateway_detached",
+                level=logging.WARNING,
+                transport="http",
+                error_category=type(exc).__name__,
+            )
 
     @asynccontextmanager
     async def lifespan(server: FastMCP[Any]) -> AsyncIterator[dict[str, Any]]:

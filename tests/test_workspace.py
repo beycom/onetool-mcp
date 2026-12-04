@@ -33,7 +33,10 @@ def test_planning_link_uses_common_repository_from_a_worktree(tmp_path: Path) ->
     # The recipe is not tracked in this empty fixture commit.
     (worktree / "justfile").write_text((main / "justfile").read_text())
     for _ in range(2):
-        subprocess.run(["just", "planning-link"], cwd=worktree, check=True, capture_output=True)
+        linked = subprocess.run(
+            ["just", "planning-link"], cwd=worktree, check=True, capture_output=True, text=True
+        )
         assert (worktree / "planning").is_symlink()
         assert (worktree / "planning").resolve() == planning
-        assert (worktree / ".claude").readlink() == Path(".codex")
+        # The fixture has no shared agent configuration, so the recipe says so.
+        assert "warning: .claude is missing" in linked.stderr

@@ -96,7 +96,10 @@ class Operations:
                 old_descriptions = gateway.config.model.descriptions
                 old_listing = gateway.listing.settings()
                 await self.drain()
-                await gateway.close_backends()
+                # Direct proxy-mode calls get the same grace, and no new call reaches a
+                # backend that is closing.
+                seconds = gateway.config.model.execution.drain_seconds
+                await asyncio.gather(*(b.drain(seconds) for b in gateway.backends.values()))
                 gateway.config = candidate
                 gateway.backends = gateway.build_backends(candidate)
                 gateway.protection.refresh()

@@ -148,6 +148,31 @@ async def test_a_prompt_request_is_bounded_by_the_server_timeout(tmp_path: Path)
     assert "catalog_unavailable" in log(tmp_path)
 
 
+async def test_a_slow_listing_neither_holds_the_catalog_nor_fails_the_server(
+    tmp_path: Path,
+) -> None:
+    """Listings are read after the tool list, to cache them; one that times out leaves
+    the server ready."""
+    from fastmcp import Client
+
+    from onetool.config import load_for_serve
+    from onetool.gateway import built
+
+    alpha = stdio(env={"ONETOOL_FIXTURE_SLOW_LISTING": "1"}, timeout_seconds=1)
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": alpha}}))
+    with built(load_for_serve(config)) as gateway:
+        async with Client(gateway.server, timeout=20, mode=MODE) as client:
+            enabled = await client.call_tool(
+                "onetool_servers", {"action": "enable", "name": "alpha"}
+            )
+            assert enabled.data["state"] == "ready"
+            backend = gateway.backends["alpha"]
+            assert backend.checks, "the listing read runs on after the tool list"
+            await asyncio.gather(*backend.checks)
+            assert backend.state == "ready"
+
+
 async def test_reentering_an_open_connection_keeps_a_failure(tmp_path: Path) -> None:
     """A request that enters the server's open connection after a failure (here, a second
     prompt listing that waited on the same connect) does not mark the server ready again;

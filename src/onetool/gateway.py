@@ -171,10 +171,9 @@ class GatewayCalls(Middleware):
     async def on_request(
         self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]
     ) -> Any:
+        message = context.message
         name = (
-            context.message.get("name", "")
-            if isinstance(context.message, dict)
-            else getattr(context.message, "name", "")
+            message.get("name", "") if isinstance(message, dict) else getattr(message, "name", "")
         )
         # OneTool's own tools/list is fixed (CodeMode replaces the catalog), so listing it
         # never needs, or connects, an upstream catalog.
@@ -189,8 +188,13 @@ class GatewayCalls(Middleware):
         gateway = self.gateway
         caller = gateway.identity.caller.set(gateway.caller(context))
         gateway.note_client(context)
-        if context.method == "logging/setLevel":
-            gateway.set_log_level(getattr(context.message, "level", None))
+        # One client's level must not change a shared gateway's log for everyone.
+        if context.method == "logging/setLevel" and gateway.shared is None:
+            gateway.set_log_level(
+                message.get("level")
+                if isinstance(message, dict)
+                else getattr(message, "level", None)
+            )
         token = gateway.catalog_allowed.set(allowed)
         listing_token = gateway.prompt_or_resource.set(
             str(context.method).startswith(("prompts/", "resources/"))
@@ -405,6 +409,9 @@ class Gateway:
         # A prompt or resource request: FastMCP lists tools for it too, to build Prefab
         # renderer resources. Those lists read no server, so the request starts none.
         self.prompt_or_resource: ContextVar[bool] = ContextVar("prompt_or_resource", default=False)
+        # A background read of a server's listings, only to cache them: its failure is not
+        # the server's.
+        self.caching: ContextVar[bool] = ContextVar("caching", default=False)
         # The servers one execution's code names; None lists every enabled server.
         self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
         self.results = ResultFiles(

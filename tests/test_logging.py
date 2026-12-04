@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import yaml
+from fastmcp import Client
 from test_gateway import connected, execute, stdio
 
 SECRET = "logging-secret-value-0123"
@@ -111,3 +112,17 @@ async def test_no_secret_reaches_the_log_at_debug(tmp_path: Path) -> None:
     for text in (default_log(tmp_path).read_text(), stderr.read_text()):
         assert SECRET not in text
         assert " | DEBUG " in text or text is stderr.read_text()
+
+
+async def test_a_clients_set_level_applies_to_the_private_log(tmp_path: Path) -> None:
+    from onetool.config import load_for_serve
+    from onetool.gateway import built
+
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+    with built(load_for_serve(config)) as gateway:
+        # logging/setLevel exists only in the 2025-11-25 era.
+        async with Client(gateway.server, timeout=20, mode="legacy") as client:
+            await client.set_logging_level("debug")
+            status = (await client.call_tool("onetool_status", {})).data
+    assert status["config"]["logging"]["current_level"] == "DEBUG"
