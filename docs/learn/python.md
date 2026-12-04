@@ -209,6 +209,8 @@ One deadline, `execution.timeout_seconds`, covers the whole execution, including
 !!! warning "Never repeat a call whose outcome is unknown"
     If a call is cancelled, times out or loses its connection after it was sent, it may have happened. OneTool never retries it, and neither should the model, even for a call that looks read-only. Check the target's state, or ask its owner, before doing anything else.
 
+A call written without `await` counts too. Python starts it anyway, and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported, so write `await` on every call.
+
 ## Images, resources and prompts
 
 An image from a tool becomes a base64 string in Python, and returning it gives the model text, not a picture. Put a server whose value is images in [proxy mode](servers.md#code-mode-or-proxy-mode). Server resources and prompts are available through the normal MCP requests, not from Python.

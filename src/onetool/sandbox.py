@@ -13,6 +13,7 @@ import keyword
 import re
 import sys
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
@@ -316,6 +317,51 @@ def error_message(
     return message
 
 
+# How Monty shows a host call the code never awaited, as a value (pydantic/monty#172).
+FUTURE = re.compile(r"<coroutine external_future\(\d+\)>")
+
+
+def holds_future(value: Any) -> bool:
+    if isinstance(value, str):
+        return FUTURE.search(value) is not None
+    if isinstance(value, dict):
+        return any(holds_future(key) or holds_future(item) for key, item in value.items())
+    if isinstance(value, list | tuple):
+        return any(holds_future(item) for item in value)
+    return False
+
+
+def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
+    """Report host calls the code started without `await`. Each may have run, so its outcome
+    is unknown; nothing awaits or repeats it. A returned value that holds one is no result.
+
+    Stand-in until Monty reports unawaited futures itself (pydantic/monty#172, #821).
+    """
+    named = ", ".join(
+        f"{name} ({count} times)" if count > 1 else name for name, count in Counter(calls).items()
+    )
+    if not isinstance(result, ToolResult) and holds_future(result):
+        state.value = None
+        return ToolResult(
+            content=(
+                f"The returned value holds a call made without `await` ({named or 'a host call'}); "
+                "nothing it would return is shown. It may have run, so its outcome is unknown: "
+                "check before running it again, with `await`."
+            ),
+            is_error=True,
+        )
+    if calls:
+        state.capture(
+            "notice",
+            f"[Not awaited: {named}. The code ended before it finished, so it was stopped; it "
+            "may have run, and its outcome is unknown. Check before running it again with "
+            "`await`.]\n",
+        )
+    if isinstance(result, list) and not result:
+        return ToolResult(content="[]")
+    return result
+
+
 class Execution:
     """One execution's state: its tools, call count, pending host calls and presentation.
 
@@ -330,7 +376,9 @@ class Execution:
         self.tools: dict[str, Any] = {}
         self.catalog_loaded = False
         self.catalog_lock = asyncio.Lock()
-        self.pending: set[asyncio.Task[Any]] = set()
+        self.pending: dict[asyncio.Task[Any], str] = {}
+        # Calls still running when the code ended: started without `await`.
+        self.unawaited: list[str] = []
         self.finished = False
         self.count = 0
         self.upstream: Callable[..., Any] | None = None
@@ -344,29 +392,42 @@ class Execution:
                 self.catalog_loaded = True
 
     def guarded(
-        self, function: Callable[..., Coroutine[Any, Any, Any]]
+        self, function: Callable[..., Coroutine[Any, Any, Any]], label: str | None = None
     ) -> Callable[..., Coroutine[Any, Any, Any]]:
+        """`label` names the call in a report; a tool call is named by its tool."""
+
         def invoke(*args: Any, **kwargs: Any) -> Coroutine[Any, Any, Any]:
+            name = label or (
+                self.gateway.discovery.dotted(args[0])
+                if args and isinstance(args[0], str)
+                else "call_tool"
+            )
             # Called here, so a wrong argument count fails at the call, as Python reports it.
-            return self.track(function(*args, **kwargs))
+            return self.track(function(*args, **kwargs), name)
 
         return invoke
 
-    async def track(self, call: Coroutine[Any, Any, Any]) -> Any:
+    async def track(self, call: Coroutine[Any, Any, Any], label: str) -> Any:
         if self.finished:
             call.close()
             raise asyncio.CancelledError
         task = asyncio.current_task()
         assert task is not None
-        self.pending.add(task)
+        self.pending[task] = label
         try:
             return await call
         finally:
-            self.pending.discard(task)
+            self.pending.pop(task, None)
 
     async def settle(self) -> None:
-        """End the execution: cancel host calls still running and wait for them."""
+        """End the execution: cancel host calls still running and wait for them.
+
+        Monty starts a host call as its own task whether or not the code awaits it, and
+        returns while one the code never awaited still runs (pydantic/monty#821). Every
+        awaited call has finished by now, so the ones still running were never awaited.
+        """
         self.finished = True
+        self.unawaited = list(self.pending.values())
         tasks = tuple(self.pending)
         for task in tasks:
             task.cancel()
@@ -566,7 +627,7 @@ class Execution:
             arguments = {**dict(zip(names, args, strict=False)), **kwargs}
             return await self.gateway.results.action(action, **arguments)
 
-        return self.guarded(invoke)
+        return self.guarded(invoke, f"results.{action}")
 
     @staticmethod
     def lookup(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -766,7 +827,7 @@ class OneToolSandbox:
                 **namespaces,
                 "results": {action: current.result_action(action) for action in ACTIONS},
                 "ot": {
-                    name: current.guarded(current.lookup(function))
+                    name: current.guarded(current.lookup(function), f"ot.{name}")
                     for name, function in current.lookups().items()
                 },
             }
@@ -774,7 +835,7 @@ class OneToolSandbox:
         lookup: dict[str, Any] = {
             **(external_functions or {}),
             "call_tool": current.call,
-            "call_tools": current.guarded(current.call_tools),
+            "call_tools": current.guarded(current.call_tools, "call_tools"),
             "set_format": current.set_format,
             "results": Dispatch("results", self.methods),
             "ot": Dispatch("ot", self.methods),
@@ -801,11 +862,9 @@ class OneToolSandbox:
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.
         # https://github.com/pydantic/monty/issues/821
         future = asyncio.ensure_future(feed())
+        result: Any
         try:
-            state.value = safe_value(await future)
-            if isinstance(state.value, list) and not state.value:
-                return ToolResult(content="[]")
-            return state.value
+            result = state.value = safe_value(await future)
         except asyncio.CancelledError:
             future.cancel()
             raise
@@ -818,9 +877,10 @@ class OneToolSandbox:
                     fallback="config",
                 )
             message = error_message(gateway, exc, tree, current.tools)
-            return ToolResult(content=safe_value(message), is_error=True)
+            result = ToolResult(content=safe_value(message), is_error=True)
         finally:
             await current.settle()
+        return unawaited(result, current.unawaited, state)
 
     async def probe_imports(self, names: list[str]) -> dict[str, bool]:
         if any(

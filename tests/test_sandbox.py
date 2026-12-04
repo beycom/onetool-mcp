@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 import yaml
 from fastmcp.exceptions import ToolError
-from test_gateway import connected, execute, local, stdio
+from test_gateway import connected, eventually, execute, local, stdio
 
 from onetool.preflight import prepare
 from onetool.results import safe_value
@@ -40,11 +40,11 @@ def test_execution_guard_settles_host_calls() -> None:
             started.set()
             await asyncio.sleep(60)
 
-        task = asyncio.create_task(current.guarded(slow)())
+        task = asyncio.create_task(current.guarded(slow, "slow")())
         await started.wait()
         assert len(current.pending) == 1
         await current.settle()
-        assert task.cancelled() and not current.pending
+        assert task.cancelled() and not current.pending and current.unawaited == ["slow"]
         with pytest.raises(TypeError):
             current.guarded(slow)(1)  # A wrong argument count fails at the call.
         with pytest.raises(asyncio.CancelledError):
@@ -53,6 +53,46 @@ def test_execution_guard_settles_host_calls() -> None:
             current.set_format("json")
 
     asyncio.run(scenario())
+
+
+async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+
+        def runs(event: str) -> int:
+            return [json.loads(line)["event"] for line in events.read_text().splitlines()].count(
+                event
+            )
+
+        awaited = await execute(client, "return await alpha.add(a=1, b=2)")
+        assert [item.text for item in awaited.content] == ['{"value":3}']
+        added = runs("add")
+
+        # Assigned and never awaited: the value comes back, with the call named.
+        result = await execute(client, "x = alpha.add(a=1, b=2)\nreturn 1")
+        notice, value = (item.text for item in result.content)
+        assert value == "1" and not result.is_error
+        assert "Not awaited: alpha.add" in notice and "outcome is unknown" in notice
+        # A returned call, alone or inside a list or dict, is no result.
+        for code in [
+            "return alpha.add(a=1, b=2)",
+            "return [alpha.add(a=1, b=2), {'k': alpha.add(a=3, b=4)}]",
+        ]:
+            returned = await execute(client, code, raise_on_error=False)
+            text = returned.content[0].text
+            assert returned.is_error and "alpha.add" in text and "outcome is unknown" in text
+            assert "external_future" not in text
+        # OneTool never awaits or repeats one: none ran more than the code started.
+        await asyncio.sleep(0.3)
+        assert runs("add") - added <= 3
+
+        # One that reached the server is cancelled with the run, not left running.
+        code = "x = alpha.delay(seconds=30)\nawait alpha.add(a=1, b=1)\nreturn 1"
+        slow = await execute(client, code)
+        assert "Not awaited: alpha.delay" in slow.content[0].text
+        await eventually(
+            lambda: asyncio.sleep(0, runs("delay-start") == 1 == runs("delay-cancelled"))
+        )
 
 
 async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> None:
