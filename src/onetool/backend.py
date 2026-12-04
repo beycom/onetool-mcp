@@ -158,7 +158,12 @@ class StorageUnavailable(ToolError):
 
 
 def oauth_storage(name: str) -> KeyringStore:
-    """Check system storage before OAuth can turn a failed read into a new login."""
+    """The server entry's own login store, after checking system storage, before OAuth can
+    turn a failed read into a new login.
+
+    FastMCP keys a stored login by URL alone, so two entries for one server need two
+    stores: one keyring service per entry name keeps their logins apart.
+    """
     import keyring
 
     try:
@@ -172,7 +177,7 @@ def oauth_storage(name: str) -> KeyringStore:
             f"{name}: OAuth token storage unavailable; configure a system keyring. "
             "No plaintext fallback."
         ) from None
-    return KeyringStore(service_name="onetool-mcp")
+    return KeyringStore(service_name=f"onetool-mcp/{name}")
 
 
 # Seconds an explicit enable, restart or refresh may spend on a browser login.

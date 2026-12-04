@@ -10,7 +10,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - `onetool init` writes a described starter and a `.gitignore` for the folder. `onetool check-config` reports every unset variable and what each server needs, warns about missing descriptions and settings with no effect, and names the nearest valid key.
 - An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `status` and `rotate`, with each file's key in the system keyring.
 - `${ONETOOL_PROJECT}` names the folder the client works in, for servers that take their root folder as an argument.
-- OAuth sign-in through the system keyring, opened only when you enable the server (`needs_login` until then), and Basic auth built from two values.
+- OAuth sign-in through the system keyring, one login per server entry, opened only when you enable the server (`needs_login` until then), and Basic auth built from two values.
 
 ### Finding and calling tools
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import fastmcp.server.auth.providers.in_memory as in_memory
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
 from mcp.server.auth.settings import ClientRegistrationOptions
 
 parser = argparse.ArgumentParser()
@@ -36,6 +37,14 @@ mcp = FastMCP("oauth", auth=provider)
 @mcp.tool
 def ping() -> str:
     return "pong"
+
+
+@mcp.tool
+def whoami() -> str:
+    """The signed-in client's ID: each login registers its own client, never a token."""
+    token = get_access_token()
+    assert token is not None
+    return token.client_id
 
 
 @mcp.tool

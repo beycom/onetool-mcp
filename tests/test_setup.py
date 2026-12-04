@@ -237,6 +237,62 @@ class AutoLogin(OAuth):
         return self.result
 
 
+def keyring_env(tmp_path: Path) -> dict[str, str]:
+    """A gateway environment whose keyring is a file every process of the test shares."""
+    return {
+        **os.environ,
+        "PYTHONPATH": str(FIXTURE.parent),
+        "PYTHON_KEYRING_BACKEND": "keyring_backend.FileKeyring",
+        "ONETOOL_TEST_KEYRING_FILE": str(tmp_path / "keyring.json"),
+    }
+
+
+async def sign_in(url: str, entry: str, env: dict[str, str]) -> str:
+    """Store the login a browser would have stored for one server entry, in the file
+    keyring of `env`; returns the signed-in client's ID."""
+    sys.path.insert(0, str(FIXTURE.parent))
+    from keyring_backend import FileKeyring  # type: ignore[import-not-found]
+
+    previous = keyring.get_keyring()
+    os.environ["ONETOOL_TEST_KEYRING_FILE"] = env["ONETOOL_TEST_KEYRING_FILE"]
+    keyring.set_keyring(FileKeyring())
+    try:
+        storage = KeyringStore(service_name=f"onetool-mcp/{entry}")
+        async with Client(url, auth=AutoLogin(url, ["read"], token_storage=storage)) as seed:
+            return str((await seed.call_tool("whoami")).data)
+    finally:
+        keyring.set_keyring(previous)
+        sys.path.remove(str(FIXTURE.parent))
+        del os.environ["ONETOOL_TEST_KEYRING_FILE"]
+
+
+# The store OneTool itself uses; upstream marks it unstable.
+@pytest.mark.filterwarnings("ignore:A configured store is unstable:UserWarning")
+async def test_two_entries_for_one_server_keep_their_own_logins(tmp_path: Path) -> None:
+    script = FIXTURE.parent / "oauth_server.py"
+    fixture = http_fixture("--expiry", "3600", "--events", str(tmp_path / "g.jsonl"), script=script)
+    async with fixture as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        env = keyring_env(tmp_path)
+        servers = {
+            name: {"transport": "http", "url": url, "auth": {"type": "oauth"}}
+            for name in ("dev", "prod")
+        }
+        dev = await sign_in(url, "dev", env)
+        async with connected(tmp_path / "a", {"servers": servers}, env=env) as (client, _, _):
+            assert (await execute(client, "return await dev.whoami()")).data == {"result": dev}
+            unsigned = await execute(client, "return await prod.whoami()", raise_on_error=False)
+            assert unsigned.is_error and "needs a browser login" in str(unsigned.content)
+        prod = await sign_in(url, "prod", env)
+        assert prod != dev
+        async with connected(tmp_path / "b", {"servers": servers}, env=env) as (client, _, _):
+            both = 'return {"dev": await dev.whoami(), "prod": await prod.whoami()}'
+            assert (await execute(client, both)).data == {
+                "dev": {"result": dev},
+                "prod": {"result": prod},
+            }
+
+
 # The store OneTool itself uses; upstream marks it unstable.
 @pytest.mark.filterwarnings("ignore:A configured store is unstable:UserWarning")
 async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) -> None:
@@ -248,32 +304,13 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
     fixture = http_fixture("--expiry", str(expiry), "--events", str(events), script=script)
     async with fixture as port:
         url = f"http://127.0.0.1:{port}/mcp"
-        env = {
-            **os.environ,
-            "PYTHONPATH": str(FIXTURE.parent),
-            "PYTHON_KEYRING_BACKEND": "keyring_backend.FileKeyring",
-            "ONETOOL_TEST_KEYRING_FILE": str(tmp_path / "keyring.json"),
-        }
+        env = keyring_env(tmp_path)
 
         def grants() -> list[str]:
             lines = events.read_text().splitlines() if events.exists() else []
             return [json.loads(line)["refresh"] for line in lines]
 
-        # The login a browser would have stored, in the file every process reads.
-        sys.path.insert(0, str(FIXTURE.parent))
-        from keyring_backend import FileKeyring  # type: ignore[import-not-found]
-
-        previous = keyring.get_keyring()
-        os.environ["ONETOOL_TEST_KEYRING_FILE"] = env["ONETOOL_TEST_KEYRING_FILE"]
-        keyring.set_keyring(FileKeyring())
-        try:
-            storage = KeyringStore(service_name="onetool-mcp")
-            async with Client(url, auth=AutoLogin(url, ["read"], token_storage=storage)) as seed:
-                await seed.call_tool("ping")
-        finally:
-            keyring.set_keyring(previous)
-            sys.path.remove(str(FIXTURE.parent))
-            del os.environ["ONETOOL_TEST_KEYRING_FILE"]
+        await sign_in(url, "remote", env)
 
         servers = {"remote": {"transport": "http", "url": url, "auth": {"type": "oauth"}}}
         async with (
