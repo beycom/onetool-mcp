@@ -17,7 +17,7 @@ lint:
     uv run ruff format --check src tests scripts
 
 typecheck:
-    uv run mypy src scripts/release.py scripts/skill_reference.py scripts/bench.py
+    uv run mypy src scripts/release.py scripts/skill_reference.py scripts/bench.py scripts/bench_sessions.py
 
 # All tests, in parallel. Pass pytest arguments to pick files or tests. Work stealing keeps
 # a few slow tests from stretching the run.

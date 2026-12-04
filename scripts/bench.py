@@ -253,6 +253,24 @@ def main() -> None:
     parser.add_argument("--query", default="add", help="the search to time (default: add)")
     parser.add_argument("--tokens", action="store_true", help="count tokens with claude -p")
     parser.add_argument("--memory", action="store_true", help="peak RSS with a 20 MiB result")
+    parser.add_argument(
+        "--sessions", help="with --memory: compare direct, private and shared, e.g. 1,2,4,8"
+    )
+    parser.add_argument("--calls", type=Path, help="with --sessions: the calls to make per session")
+    parser.add_argument(
+        "--http", action="append", default=[], help="with --sessions: run this server over HTTP"
+    )
+    parser.add_argument(
+        "--share", action="append", default=[], help="with --sessions: NAME=gateway|project|client"
+    )
+    parser.add_argument("--label", help="with --sessions: names the saved file")
+    parser.add_argument(
+        "--project",
+        type=int,
+        action="append",
+        default=[],
+        help="with --sessions: also project the totals at this many sessions",
+    )
     parser.add_argument("--probe", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.probe:
@@ -260,6 +278,8 @@ def main() -> None:
     config = args.config.resolve()
     secrets = args.secrets or (config.parent / "secrets.yaml")
     secrets = secrets if secrets.is_file() else None
+    if args.memory and args.sessions:
+        return sessions(config, secrets, args)
     source = yaml.safe_load(config.read_text())
     servers = source.get("servers") or {}
     report: dict[str, Any] = {
@@ -291,6 +311,34 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
+    print(f"saved {out.relative_to(ROOT)}", file=sys.stderr)
+
+
+def sessions(config: Path, secrets: Path | None, args: argparse.Namespace) -> None:
+    """The memory of 1 to N agent sessions in each set-up; see bench_sessions."""
+    from bench_sessions import run
+
+    counts = [int(part) for part in args.sessions.split(",")]
+    shares = dict(item.split("=", 1) for item in args.share)
+    with tempfile.TemporaryDirectory() as temporary:
+        report = run(
+            config,
+            secrets,
+            counts,
+            args.calls,
+            args.http,
+            shares,
+            Path(temporary),
+            args.runs,
+            tuple(args.project),
+        )
+    report |= {"python": sys.version.split()[0], "platform": sys.platform}
+    name = "fixtures" if config == FIXTURES else "config"
+    suffix = f"-{args.label}" if args.label else ""
+    out = ROOT / "build/bench" / f"sessions-{name}{suffix}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    print(report.pop("table"))
     print(f"saved {out.relative_to(ROOT)}", file=sys.stderr)
 
 
