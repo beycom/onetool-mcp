@@ -220,11 +220,16 @@ class MetadataClient(StatefulProxyClient[Any]):
         return client
 
 
-# The guard owns a started server. It waits on its stdin, which only the gateway holds:
-# when the gateway exits, even by SIGKILL, the pipe closes and the guard stops the server.
+# The guard owns a started server and exits with it, so a server that dies is seen at once.
+# A reader on its stdin, which only the gateway holds, stops the server when the pipe
+# closes: when the gateway exits, even by SIGKILL.
 GUARD = (
-    'trap \'kill "$child" 2>/dev/null; wait "$child"\' EXIT; '
-    '"$@" </dev/null & child=$!; cat >/dev/null; exit'
+    'trap \'kill "$child" "$reader" 2>/dev/null\' EXIT; exec 3<&0; '
+    '"$@" </dev/null 3<&- & child=$!; '
+    # A background job's stdin is /dev/null unless redirected, so hand it the pipe as fd 3.
+    # The reader uses the builtin read, so ending it at exit leaves no child behind.
+    '{ while read -r _; do :; done; kill "$child" 2>/dev/null; } <&3 & reader=$!; '
+    'wait "$child"'
 )
 
 
@@ -293,16 +298,26 @@ class StartedServer:
             while not await answers(host, port):
                 if process.returncode is not None or time.monotonic() > deadline:
                     await self.stop()
-                    raise ToolError(f"{name}: the started server did not listen at its url")
+                    # Some servers bind only one of IPv4 and IPv6; `localhost` tries both.
+                    hint = (
+                        ""
+                        if host == "localhost"
+                        else "; try localhost in url, which also tries IPv6"
+                    )
+                    raise ToolError(
+                        f"{name}: the started server did not listen at {host} port {port}{hint}"
+                    )
                 await asyncio.sleep(0.1)
 
     async def stop(self) -> None:
         """Close the guard's stdin, so it stops the server; end the group if it hangs."""
         process, self.process = self.process, None
-        if process is None or process.returncode is not None:
+        if process is None:
             return
         assert process.stdin is not None
-        process.stdin.close()
+        process.stdin.close()  # Even after the guard exited: its stdin reader ends too
+        if process.returncode is not None:
+            return
         try:
             async with asyncio.timeout(3):
                 await process.wait()

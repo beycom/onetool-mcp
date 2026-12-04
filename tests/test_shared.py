@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -413,7 +414,11 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         assert await instances("g") == 1
         # Each client's working folder lives as long as its instance.
         work = tmp_path / "work"
-        assert work.is_dir() and not any(work.iterdir())
+
+        async def emptied() -> bool:  # Removed just after the instance count drops
+            return not any(work.iterdir())
+
+        await eventually(emptied)
         await first.call_tool("execute", {"code": "return await c.counter()"})
         assert len(list(work.iterdir())) == 1
 
@@ -492,6 +497,23 @@ async def test_a_started_http_server_runs_on_first_use_and_stops_with_the_gatewa
     assert gone(again["pid"]) and not await answers("127.0.0.1", port)
 
 
+def test_the_guard_ends_with_its_server_while_stdin_stays_open(tmp_path: Path) -> None:
+    """Nothing of the guard outlives its server, even while its caller holds stdin open,
+    so no stray reader can later signal a reused PID. Each guard process carries the
+    server's arguments."""
+    marker = str(tmp_path)
+    command = ("/bin/sh", "-c", onetool.backend.GUARD, "guard", sys.executable, "-c", "pass")
+    with subprocess.Popen((*command, marker), stdin=subprocess.PIPE) as guard:
+        guard.wait(5)
+        for _ in range(100):
+            listed = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True)
+            if marker not in listed.stdout:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("a guard process outlived its server")
+
+
 @pytest.mark.parametrize(("probes", "kept"), [([False, False, True], True), ([False] * 3, False)])
 def test_a_started_server_is_restarted_only_after_three_missed_probes(
     monkeypatch: pytest.MonkeyPatch, probes: list[bool], kept: bool
@@ -531,6 +553,15 @@ async def test_a_started_http_server_refuses_a_port_already_in_use(tmp_path: Pat
         with pytest.raises(ToolError, match="already answers"):
             await execute(client, "return await remote.counter()")
     assert not events.exists()
+
+
+async def test_a_started_server_that_never_listens_names_the_address(tmp_path: Path) -> None:
+    """Some servers bind only ::1 or only 127.0.0.1: the error says where it looked."""
+    port = free_port()
+    server = started(port, tmp_path / "remote.jsonl", args=["-c", "pass"])  # Exits at once
+    async with connected(tmp_path, {"servers": {"remote": server}}) as (client, _, _):
+        with pytest.raises(ToolError, match=rf"127\.0\.0\.1 port {port}; try localhost"):
+            await execute(client, "return await remote.counter()")
 
 
 async def test_one_started_server_serves_each_client_its_own_session(tmp_path: Path) -> None:
