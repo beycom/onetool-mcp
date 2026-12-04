@@ -153,6 +153,16 @@ A call that timed out or lost its connection is reported as unknown, never retri
 
 <div class="card span-4" markdown>
 
+### :material-share-variant: One gateway for every agent
+
+Sharing is on by default. Agents attach to one background gateway, so servers start once rather than once per agent, and browser servers still give each agent its own session.
+
+[:octicons-arrow-right-24: Run OneTool](learn/operations.md#one-gateway-for-every-client)
+
+</div>
+
+<div class="card span-4" markdown>
+
 ### :material-check-circle: Tested docs
 
 Every Python, JSON and YAML example in these docs runs in the test suite against fixture servers, and every number comes from `just bench`, which you can run on your own config.

@@ -74,7 +74,7 @@ List servers or show one's status; enable, disable, restart or refresh one. Disa
 
 ### onetool_status
 
-Gateway and server state, last failure, sandbox limits and which modules import. Connects to no server. Read-only.
+Role, shared gateway and clients, server state and instances, last failure, sandbox limits and which modules import. Connects to no server. Read-only.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |

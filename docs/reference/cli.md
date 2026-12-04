@@ -19,9 +19,9 @@
 
 | Option | Commands | Default |
 | --- | --- | --- |
-| `--config PATH` | `init`, `check-config`, `serve`, `status`, `run`, `search`, `help` | `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml` in the current folder |
+| `--config PATH` | `init`, `check-config`, `serve`, `status`, `run`, `search`, `help`, `secrets` commands | `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml` in the current folder |
 | `--secrets PATH` | `check-config`, `serve`, `status`, `run`, `search`, `help` | `secrets.yaml` beside the config, when it exists |
-| `--secrets PATH` | `secrets` commands | `.onetool/secrets.yaml` |
+| `--secrets PATH` | `secrets` commands | `secrets.yaml` beside the config |
 | `--shared` | `serve` | Off. Run the shared gateway, serving every client over HTTP on `127.0.0.1`; one per config. Plain `serve` starts it when sharing is on. |
 | `--force` | `init` | Off |
 | `-c CODE`, `-f FILE` | `run` | The code on stdin |
@@ -57,7 +57,7 @@ A missing config is an error that names the path. OneTool does not search parent
 | 3 | `run`, `search`, `help` or `status` cannot reach the running shared gateway, or a call gave no answer within `execution.timeout_seconds` plus 30 seconds; a call that may have started has an unknown outcome |
 | 130 | `run`, `search` or `help` was interrupted; the call's outcome is unknown |
 
-For `run`, `search` and `help`, exit 1 means the tool or the Python failed, with the error on stderr.
+For `run`, `search` and `help`, exit 1 means the tool or the Python failed, with the error on stderr; an unexpected error prints `call failed:` with its type.
 
 ## Environment
 

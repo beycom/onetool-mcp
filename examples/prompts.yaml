@@ -17,7 +17,8 @@ descriptions:
 
     Reports unknown tools and arguments. Syntax is checked as CPython, so it is provisional.
   onetool_status: |-
-    Gateway and server state, last failure, sandbox limits and which modules import.
+    Role, shared gateway and clients, server state and instances, last failure, sandbox
+    limits and which modules import.
 
     Connects to no server.
   onetool_reload: |-

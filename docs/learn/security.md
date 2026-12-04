@@ -26,7 +26,7 @@ Keep the secrets file out of the agent's reach either way.
 
 ## Secrets
 
-The secrets file is a flat YAML mapping of names to values, kept as `secrets.yaml` beside the config unless you pass `--secrets PATH`. Each file has its own encryption identity (age X25519), stored in your system keyring:
+The secrets file is a flat YAML mapping of names to values, kept as `secrets.yaml` beside the config unless you pass `--secrets PATH`. Names are letters, digits and underscores, not starting with a digit; values are strings; `_onetool_identity` is reserved for the file's identity ID. Each file has its own encryption identity (age X25519), stored in your system keyring:
 
 | Command | Does |
 | --- | --- |

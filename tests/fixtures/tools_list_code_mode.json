@@ -9,7 +9,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Gateway and server state, last failure, sandbox limits and which modules import.\n\nConnects to no server.",
+    "description": "Role, shared gateway and clients, server state and instances, last failure, sandbox\nlimits and which modules import.\n\nConnects to no server.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -31,6 +31,7 @@ That is the whole idea. Loops, joins and filters happen next to the data, and on
 - **A Python session.** Variables survive between calls, so the agent fetches once and keeps working on the data.
 - **Large results on disk.** A result over the inline cap comes back as a short receipt with a handle and a file path.
 - **Control over what the model sees.** Hide tools, rename them, rewrite their descriptions, or list a few directly with [proxy mode](docs/learn/servers.md#code-mode-or-proxy-mode).
+- **One gateway for every agent.** Sharing is on by default: agents attach to one background gateway, so servers start once rather than once per agent, and browser servers can still give each agent its own session.
 - **Safe by default.** Python reaches only the configured tools, credentials are masked in logs and errors, and a call whose outcome is unknown is never replayed.
 
 ## Get started

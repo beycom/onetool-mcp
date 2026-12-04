@@ -663,7 +663,8 @@ class Gateway:
             str | None, Field(description="A module name to test importing in the sandbox")
         ] = None,
     ) -> dict[str, Any]:
-        """Gateway and server state, last failure, sandbox limits and which modules import.
+        """Role, shared gateway and clients, server state and instances, last failure, sandbox
+        limits and which modules import.
 
         Connects to no server.
         """

@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 # Used when no path is given: the project's own OneTool folder in the working directory.
 DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
-DEFAULT_SECRETS = Path(".onetool/secrets.yaml")
 # How long past execution.timeout_seconds a shared-gateway call waits: queueing and the trip.
 CALL_MARGIN = 30
 
@@ -74,7 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     secret_actions = secrets_command.add_subparsers(dest="secret_action", required=True)
     for action in ("init", "set", "unset", "encrypt", "status", "rotate"):
         child = secret_actions.add_parser(action)
-        child.add_argument("--secrets", type=Path, default=DEFAULT_SECRETS)
+        child.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
+        child.add_argument("--secrets", type=Path, help="default: secrets.yaml beside the config")
         if action in {"set", "unset"}:
             child.add_argument("name")
     return parser
@@ -103,9 +103,8 @@ def secrets(args: argparse.Namespace) -> int:
                 if sys.stdin.isatty()
                 else sys.stdin.readline().rstrip("\r\n")
             )
-        report = SecretManager(args.secrets).run(
-            args.secret_action, getattr(args, "name", None), value
-        )
+        path = args.secrets or chosen_config(args).parent / "secrets.yaml"
+        report = SecretManager(path).run(args.secret_action, getattr(args, "name", None), value)
         print(json.dumps(report), file=sys.stderr)
         return 0
     except ConfigError as exc:
@@ -119,16 +118,19 @@ def secrets(args: argparse.Namespace) -> int:
 def init(args: argparse.Namespace) -> int:
     from onetool.initialize import InitializationError, initialize
 
-    # The file serve would use: --config, else $ONETOOL_CONFIG, else the default.
-    path = args.config or Path(os.environ.get("ONETOOL_CONFIG") or DEFAULT_CONFIG)
     try:
-        for message in initialize(path, force=args.force):
+        for message in initialize(chosen_config(args), force=args.force):
             print(message, file=sys.stderr)
         return 0
     except OSError as exc:
         detail = str(exc) if isinstance(exc, InitializationError) else type(exc).__name__
         print(f"cannot initialize config: {detail}", file=sys.stderr)
         return 2
+
+
+def chosen_config(args: argparse.Namespace) -> Path:
+    """The file serve would use: --config, else $ONETOOL_CONFIG, else the default."""
+    return cast(Path, args.config or Path(os.environ.get("ONETOOL_CONFIG") or DEFAULT_CONFIG))
 
 
 def config_path(args: argparse.Namespace) -> Path | None:

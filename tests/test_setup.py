@@ -126,6 +126,36 @@ def test_secrets_unset_and_quiet_piped_set(tmp_path: Path) -> None:
     assert set(stored) == {FILE_ID, "NEW"} and stored["NEW"].startswith("age1enc:")
     again = onetool("secrets", "unset", "OLD", cwd=tmp_path, env=env)
     assert again.returncode == 2
+    # --config, then $ONETOOL_CONFIG, picks the secrets.yaml beside that config, as serve does.
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "secrets.yaml").write_text(yaml.safe_dump({FILE_ID: FIXED_ID}))
+    config = str(other / "onetool.yaml")
+    by_flag = onetool(
+        "secrets",
+        "set",
+        "BY_FLAG",
+        "--config",
+        config,
+        cwd=tmp_path,
+        stdin="flag-value-123\n",
+        env=env,
+    )
+    by_env = onetool(
+        "secrets",
+        "set",
+        "BY_ENV",
+        cwd=tmp_path,
+        stdin="env-value-1234\n",
+        env={**env, "ONETOOL_CONFIG": config},
+    )
+    assert by_flag.returncode == 0 and by_env.returncode == 0, by_flag.stderr + by_env.stderr
+    assert set(yaml.safe_load((other / "secrets.yaml").read_text())) == {
+        FILE_ID,
+        "BY_FLAG",
+        "BY_ENV",
+    }
+    assert set(yaml.safe_load(path.read_text())) == {FILE_ID, "NEW"}
 
 
 async def test_basic_auth_sends_the_header_and_masks_it(tmp_path: Path) -> None:

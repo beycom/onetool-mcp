@@ -52,6 +52,16 @@ class ArgumentCuration(StrictModel):
     required: Literal[True] | None = None
     examples: list[Any] | None = None
 
+    @model_validator(mode="after")
+    def transformable(self) -> ArgumentCuration:
+        """The combinations FastMCP's ArgTransform refuses, refused here so check-config
+        reports them rather than the first tool listing."""
+        if self.required and "default" in self.model_fields_set:
+            raise ValueError("required: true cannot have a default")
+        if self.required and self.hide:
+            raise ValueError("hide: true cannot be required; give it a default instead")
+        return self
+
 
 Mode = Literal["code", "proxy"]
 Listing = Literal["compact", "full", "name"]

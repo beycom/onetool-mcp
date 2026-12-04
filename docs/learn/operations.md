@@ -1,6 +1,6 @@
 # Run OneTool
 
-OneTool runs as a child of your MCP client, one process per client session. This page covers what you, or your agent, can see and change while it runs. None of it edits the config file.
+OneTool runs as a child of your MCP client, one process per client session. With sharing on, the default, that process relays to one [shared gateway](#one-gateway-for-every-client) that runs the servers. This page covers what you, or your agent, can see and change while it runs. None of it edits the config file.
 
 ## See what's going on
 
@@ -71,15 +71,15 @@ OneTool writes one line per event to stderr, and to a file when you set `logging
 2026-12-03 18:40:12.120 | INFO    | execution_completed | request_id=7 | tool=execute | duration=431ms | outcome=success
 ```
 
-At `INFO` the log follows a session: the client, each server connecting, failing or needing a login, what was listed and left out, reloads, searches (the hit count, never the query) and every call. Calls inside one execution share its `request_id`. `DEBUG` adds each client request, the naming and listing steps, refused calls and session resets. `WARNING` keeps only failures.
+At `INFO` the log follows a session: the client, each server connecting, failing or needing a login, reloads, searches (the hit count, never the query) and every call. Calls inside one execution share its `request_id`. `DEBUG` adds each client request, the naming and listing steps, refused calls and session resets. `WARNING` keeps failures and the changes that need a reconnect: `tools_recached`, `names_changed` and `client_reconnect_required`.
 
-To turn on detail without a restart, set `logging.level: DEBUG` and call `onetool_reload`, or send MCP `logging/setLevel` from a client that offers it. `ONETOOL_LOG_LEVEL` in OneTool's environment overrides the config. `logging.format: json` writes one JSON object per line. The file rotates at 10 MiB and keeps three old files.
+To turn on detail without a restart, set `logging.level: DEBUG` and call `onetool_reload`, or send MCP `logging/setLevel` from a client that offers it. A shared gateway ignores `setLevel`, so one client cannot change the log for every client. `ONETOOL_LOG_LEVEL` in OneTool's environment overrides the config. `logging.format: json` writes one JSON object per line. The file rotates at 10 MiB and keeps three old files.
 
 At every level, the log leaves out code, arguments, results, header values and environment values. Upstream servers' own stderr is discarded, because it can hold any of those; see [troubleshooting](troubleshooting.md#a-servers-tools-are-missing) to read it.
 
 ## Several agents, one config folder
 
-Several clients can each run their own OneTool against one config folder and one secrets file. Each log line names its process (`pid=`) and client, a lock file beside the log makes rotation safe for every writer, and each usage line names its client. The tool-list cache is shared and written atomically. Stored results and the Python session belong to each process.
+With `shared.enabled: false`, several clients each run their own OneTool against one config folder and one secrets file. Each log line names its process (`pid=`) and client, a lock file beside the log makes rotation safe for every writer, and each usage line names its client. The tool-list cache is shared and written atomically. Stored results and the Python session belong to each process.
 
 ## One gateway for every client
 
@@ -100,13 +100,13 @@ shared:
   enabled: false
 ```
 
-The registration stays the same, `share` settings are ignored, and `run`, `search` and `help` run in their own process. Each private gateway fills `${ONETOOL_PORT}` and `${ONETOOL_CLIENT}` itself, so a config written for sharing also runs privately.
+The registration stays the same, `share` settings have no effect (the config is still validated as written), and `run`, `search` and `help` run in their own process. Each private gateway fills `${ONETOOL_PORT}` and `${ONETOOL_CLIENT}` itself, so a config written for sharing also runs privately.
 
-If the gateway cannot start, the session serves privately and logs one `gateway_private` notice with its reason as `error_category`. A newer OneTool that finds an older gateway with no client connected stops it and starts its own. If clients are connected, or the running gateway is newer, the session serves privately and the notice names both versions (`version=`, `gateway_version=`). If the gateway stops under an attached client, the call in flight fails with an unknown outcome and is not replayed; the next call starts a gateway again and reaches it.
+If the gateway does not start within 10 seconds, the session serves privately and logs one `gateway_private` notice with its reason as `error_category`. A newer OneTool that finds an older gateway with no client connected stops it and starts its own. If clients are connected, the running gateway is newer, or the older one cannot report that it is idle or does not exit within 10 seconds, the session serves privately and the notice names both versions (`version=`, `gateway_version=`). If the gateway stops under an attached client, the call in flight fails with an unknown outcome and is not replayed; the next call starts a gateway again and reaches it.
 
-The auto-started gateway takes the starting client's environment only to run processes (`PATH`, `HOME`) and for servers with `inherit_env`. `${NAME}` resolves from the config and the secrets file, as in every mode, so which client started the gateway changes no value. A shell can use the gateway too: `onetool run`, `onetool search` and `onetool help` start it when none runs, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
+The auto-started gateway inherits the environment of the client that started it. Its servers get the usual default set (`PATH`, `HOME` and the rest) plus what `inherit_env` names. `${NAME}` resolves from the config and the secrets file, as in every mode, so which client started the gateway changes no value. A shell can use the gateway too: `onetool run`, `onetool search` and `onetool help` start it when none runs, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
 
-The shared gateway writes `runtime/gateway.json` beside the config, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, and whether a client started it. The gateway holds `runtime/gateway.lock` while it runs, and a second `--shared` for the same config fails.
+The shared gateway writes `runtime/gateway.json` beside the config, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, when it started, and whether a client started it. The gateway holds `runtime/gateway.lock` while it runs, and a second `--shared` for the same config fails.
 
 Each server's `share` setting decides how clients split it:
 
@@ -130,8 +130,8 @@ What changes in a shared gateway:
 
 `onetool_status` starts with this, and `onetool status` prints it from a shell. The shell command goes through the shared gateway when one runs and never starts one:
 
-- `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`.
+- `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`. From a shell it is `shared` or `private`; `attached` appears only in an agent's `onetool_status`.
 - `gateway`: its process ID, URL, version, start time, whether a client started it, the connected `clients` (ID, client name, project folder's base name, connected since, last request), and `idle_exit_in_seconds` once none is connected.
 - Per server, `instances`: each open one's owner (a client ID, or a project folder's base name), the process ID and port of a started HTTP server, the start of its MCP session ID, when it started and was last used, and `idle_close_in_seconds` on a shared gateway. `last_on_close` is the outcome of the server's last `on_close`.
 
-A stdio server's process ID is not shown: FastMCP does not expose it. Status never shows tokens, header or environment values, arguments, or full project paths. `help` with no query shows the role and client count. [Troubleshooting](troubleshooting.md#which-gateway-am-i-on) walks through it.
+A stdio server's process ID is not shown: FastMCP does not expose it. Status never shows tokens, header or environment values, or arguments. It shows the config and secrets file paths, and each client's project folder by its base name only. `help` with no query shows `gateway`, the role and client count, when a shared gateway answers, and `null` when the session is private. [Troubleshooting](troubleshooting.md#which-gateway-am-i-on) walks through it.

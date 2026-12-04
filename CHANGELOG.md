@@ -8,7 +8,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 
 - One YAML file, `version: 4`, with local (stdio) and hosted (HTTP) servers, `${NAME}` references and local includes. A reference reads the secrets file and the config's `env`, never OneTool's environment, so a config works the same on any computer. `inherit_env: [names]` passes session values such as `SSH_AUTH_SOCK` to one server. With no `--config`, OneTool uses `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml`; `onetool init` writes to the same file.
 - `onetool init` writes a described starter and a `.gitignore` for the folder. `onetool check-config` reports every unset variable and what each server needs, warns about missing descriptions and settings with no effect, and names the nearest valid key.
-- An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `status` and `rotate`, with each file's key in the system keyring.
+- An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `status` and `rotate`, with each file's key in the system keyring. The commands find the file beside the config `--config` or `$ONETOOL_CONFIG` names.
 - `${ONETOOL_PROJECT}` names the folder the client works in, for servers that take their root folder as an argument.
 - OAuth sign-in through the system keyring, one login per server entry, opened only when you enable the server (`needs_login` until then), and Basic auth built from two values.
 
@@ -25,7 +25,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 
 ### Shaping what the model sees
 
-- Tool names are cleaned for Python, and `rename` adds pattern rules. `allow_tools` and `tools` take `*` patterns and can rewrite descriptions and arguments.
+- Tool names are cleaned for Python, and `rename` adds pattern rules. `allow_tools` and `tools` take `*` patterns and can rewrite descriptions and arguments. An argument rule FastMCP cannot apply, `required` with a `default` or with `hide`, is a config error.
 - Proxy mode lists chosen tools to the client for direct calls, compact by default, so images arrive as images and calls pass the client's approval. `code: false` keeps a tool out of Python.
 - `client_hints` marks OneTool's tools for Claude Code: always loaded, with results OneTool has bounded kept inline. Set it to `false` to leave the hints out.
 - `instructions` and `descriptions` replace OneTool's built-in prompts; `examples/prompts.yaml` holds the defaults.

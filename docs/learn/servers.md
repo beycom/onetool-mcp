@@ -16,7 +16,7 @@ servers:
     description: Current time and time-zone conversion
 ```
 
-OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, so write `${HOME}/x` in an argument.
+OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, from the secrets file or the config's `env`, never from OneTool's environment. Write a full path, or set the folder once in the top-level `env` and write `${NAME}/x`.
 
 The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables) plus the entry's `env`. A value that belongs to your login session or computer rather than the config, such as `SSH_AUTH_SOCK`, `AWS_PROFILE`, `KUBECONFIG` or `HTTPS_PROXY`, is passed through by name with `inherit_env`; a listed name that is not set is left out, and the values are masked like secrets:
 
@@ -105,7 +105,7 @@ servers:
 
 agent-browser keeps its browsers in a daemon that outlives the MCP process, and without `AGENT_BROWSER_SESSION` every copy drives the one session called `default`. That is why its entry names the session after the client and closes it with `on_close`. A tool call's own `session=` argument overrides `AGENT_BROWSER_SESSION`, so an agent that passes one leaves its own browser.
 
-`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, the client leaving a shared gateway, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only, and it does not run after OneTool is killed.
+`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, a lost connection, the client leaving a shared gateway, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only, and it does not run after OneTool is killed.
 
 ## Credentials
 
@@ -215,7 +215,7 @@ servers:
     allow_tools: [search, "get_*", "page_*", tree]
 ```
 
-Renaming happens first, then `allow_tools`, and patterns match either the new name or the server's own. Calling a tool by its old name fails with the new name in the error.
+Renaming happens first, then `allow_tools`, and patterns match either the new name or the server's own. Calling a tool by its old name fails with the new name in the error, unless `fuzzy_rename` is on (below).
 
 Models often write a tool's upstream name, such as `confluence.confluence_search`. With `fuzzy_rename: true` at the top level of the config, a Python call runs when its wrong name means exactly one tool: an earlier spelling of that tool (its upstream or cleaned name) or the server's name written again before it. The reply starts with a notice naming the call to write, and preflight checks the arguments against the tool, so they are never guessed. A name that could mean two tools, or none, fails as before. It is off by default.
 

@@ -56,7 +56,7 @@ onetool check-config
 
 Check-config validates the file and every `${NAME}` reference, then lists each server with the variables and login it needs. It starts no server and opens no connection, so it is safe to run as often as you like. It exits with 2 when anything is missing and names what to fix.
 
-With no `--config`, every command uses `.onetool/onetool.yaml` in the current folder.
+With no `--config`, every command uses `$ONETOOL_CONFIG` when it is set, else `.onetool/onetool.yaml` in the current folder.
 
 ## 4. Connect your agent
 

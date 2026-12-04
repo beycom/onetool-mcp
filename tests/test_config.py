@@ -384,6 +384,9 @@ def test_sandbox_helper_server_names_are_reserved(tmp_path: Path, name: str) -> 
         {"tools": {"": {}}},
         {"tools": {"add": {"name": "renamed"}}},
         {"tools": {"add": {"arguments": {"a": {"required": False}}}}},
+        # FastMCP refuses these at transform time; config validation refuses them first.
+        {"tools": {"add": {"arguments": {"a": {"required": True, "default": 1}}}}},
+        {"tools": {"add": {"arguments": {"a": {"required": True, "hide": True}}}}},
         {"include_tags": "tag"},
         {"tools": {"add": {"enabled": "yes"}}},
         {"naming": "lower"},

@@ -77,7 +77,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
 - **A subagent works in a named session.** Pass `"session": "worker-orders"` to `execute` to use a session apart from your parent's; the parent passes the same name to read what the subagent left there. The first call says the session was created, so a misspelt name shows at once.
 - **It is a Python subset.** No subclassing of built-ins (`class MyError(Exception)`), `super()`, `@property`/`@staticmethod`/`@classmethod`, `yield` or `del`; no files, environment variables or third-party packages; and modules such as `textwrap`, `enum`, `uuid`, `heapq` and `io` are missing. [reference.md](reference.md#python-subset) has the full list with what to write instead. Read it before writing anything beyond plain functions, loops and dicts.
 - **Look things up without leaving Python.** `await ot.search("words")`, `ot.tool_info("alpha.add")`, `ot.tools("alpha")` (a server's tools, or a pattern such as `"alpha.get_*"`) and `ot.servers()` return what the client tools return. `search(...)` on its own is not defined here.
-- **Names are cleaned.** Hyphens become underscores and a prefix every tool shares is dropped, so `context7_resolve-library-id` is `context7.resolve_library_id(...)`. An old name fails with the new one in the error.
+- **Names are cleaned.** Hyphens become underscores and a prefix every tool shares is dropped, so `context7_resolve-library-id` is `context7.resolve_library_id(...)`. An old name fails with the new one in the error, unless the config sets `fuzzy_rename: true`: then a call whose name means exactly one tool runs, and the reply starts with a notice naming the call to write.
 
 ## Large results
 
