@@ -52,6 +52,19 @@ def test_check_config_no_server_start(tmp_path: Path) -> None:
         text=True,
     )
     assert result.returncode == 2 and result.stdout == ""
+    # One instance cannot have one project folder for every client.
+    config.write_text(
+        "version: 4\nservers:\n  files:\n    transport: stdio\n    command: server\n"
+        "    args: ['${ONETOOL_PROJECT}']\n    share: gateway\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "onetool", "check-config", "--config", str(config)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2 and "servers.files" in result.stderr
+    assert "ONETOOL_PROJECT" in result.stderr
 
 
 def test_init_backups_and_generated_examples(tmp_path: Path) -> None:

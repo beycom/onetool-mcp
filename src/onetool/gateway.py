@@ -385,6 +385,7 @@ class Gateway:
     ):
         self.config = config
         self.shared = shared  # Serving many clients over HTTP, not one over stdio
+        self.folder = os.getcwd()  # The folder OneTool started in: a private gateway's project
         self.logger = logger
         self.protection = Protection(self, redact)
         self.identity = identity  # The client, for log lines and usage records

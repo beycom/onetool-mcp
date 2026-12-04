@@ -460,7 +460,11 @@ class Backend:
         key = self.instance()
         self.used[key] = time.monotonic()
         if key not in self.clients:
-            config = self.loaded_config.resolve_server(self.name)
+            # ${ONETOOL_PROJECT}: the caller's project folder on a shared gateway, else the
+            # folder OneTool started in.
+            caller = self.gateway.identity.caller.get()
+            project = caller.project if caller is not None else self.gateway.folder
+            config = self.loaded_config.resolve_server(self.name, project)
             self.config = config
             self.gateway.protection.refresh()
             if isinstance(config, StdioServer):

@@ -57,6 +57,9 @@ Listing = Literal["compact", "full", "name"]
 # How a shared gateway splits a server: one instance for everyone, per project folder, or
 # per client. Over stdio, with one client, every scope is one instance.
 Share = Literal["gateway", "project", "client"]
+# The built-in reference to the client's project folder, resolved per server instance.
+PROJECT = "ONETOOL_PROJECT"
+PROJECT_REFERENCE = re.compile(r"\$\{" + PROJECT + r"(?::-[^}]*)?\}")
 
 
 class ToolCuration(StrictModel):
@@ -430,13 +433,18 @@ class LoadedConfig:
             for name in sorted(self.env_names)
         }
 
-    def resolve_server(self, name: str) -> StdioServer | HttpServer:
+    def resolve_server(self, name: str, project: str | None = None) -> StdioServer | HttpServer:
+        """One instance's definition, with ${ONETOOL_PROJECT} as `project`."""
         if name in self.server_errors:
             raise ConfigError(self.server_errors[name])
         template = self.templates.get(name, self.model.servers[name])
         if self.variables is None:
             return template
-        return resolve_values(template, self.variables, runtime=True)
+        self.variables.project = project
+        try:
+            return resolve_values(template, self.variables, runtime=True)
+        finally:
+            self.variables.project = None
 
 
 def read_document(path: Path, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -499,14 +507,20 @@ def resolve_values(
 
     variables.missing = set()
     try:
-        if isinstance(server, StdioServer):
+        launch: dict[str, Any] = {}
+        if isinstance(server, StdioServer) or server.command is not None:
             env = {key: substitute(value) for key, value in variables.shared.items()}
             for key, template in server.env.items():
                 env[key] = substitute(template)
                 mask(template, env[key])
             args = [substitute(v) for v in server.args]
+            cwd = server.cwd
+            if cwd is not None and PROJECT_REFERENCE.search(cwd):
+                cwd = substitute(cwd)
+            launch = {"args": args, "env": env, "cwd": cwd}
+        if isinstance(server, StdioServer):
             variables.check_missing()
-            return server.model_copy(update={"args": args, "env": env})
+            return server.model_copy(update=launch)
         url = substitute(server.url)
         headers = {key: substitute(value) for key, value in server.headers.items()}
         for key, template in server.headers.items():
@@ -535,7 +549,26 @@ def resolve_values(
             for part in urlsplit(url).query.split("&")
             if maskable(part.partition("=")[2])
         )
-    return server.model_copy(update={"url": url, "headers": headers})
+    return server.model_copy(update={"url": url, "headers": headers, **launch})
+
+
+def project_scoped(server: StdioServer | HttpServer) -> None:
+    """${ONETOOL_PROJECT} only where each instance has one project folder."""
+    if not PROJECT_REFERENCE.search(server.model_dump_json()):
+        return
+    if isinstance(server, HttpServer):
+        raise ConfigError(
+            f"${{{PROJECT}}} is for stdio servers: a started HTTP server is one process for "
+            "every project"
+        )
+    if server.share == "gateway":
+        raise ConfigError(
+            f"${{{PROJECT}}} needs share: project or client; with share: gateway one instance "
+            "serves every project"
+        )
+    if server.cwd is not None and PROJECT_REFERENCE.search(server.cwd):
+        if not PROJECT_REFERENCE.match(server.cwd):
+            raise ConfigError(f"a cwd with ${{{PROJECT}}} must start with it")
 
 
 def load_config(
@@ -553,6 +586,16 @@ def load_config(
         raise _schema_error(exc, composed.location) from None
 
     variables = Variables(secrets_path.absolute() if secrets_path else None, model.env)
+    if PROJECT in model.env:
+        raise ConfigError(
+            f"{composed.location(('env', PROJECT))} env.{PROJECT}: OneTool sets {PROJECT} to the "
+            "client's project folder; remove it"
+        )
+    if PROJECT in variables.values:
+        raise ConfigError(
+            f"{secrets_path} {PROJECT}: OneTool sets {PROJECT} to the client's project folder; "
+            "remove it from the secrets file"
+        )
     resolved: dict[str, StdioServer | HttpServer] = {}
     templates: dict[str, StdioServer | HttpServer] = {}
     errors: dict[str, str] = {}
@@ -564,12 +607,13 @@ def load_config(
             if "/" in command or "\\" in command:
                 where = composed.location(("servers", name, "command"))
                 command = _path(command, directory, f"{where} servers.{name}.command")
-            if cwd is not None:
+            if cwd is not None and not PROJECT_REFERENCE.match(cwd):
                 where = composed.location(("servers", name, "cwd"))
                 cwd = _path(cwd, directory, f"{where} servers.{name}.cwd")
             server = server.model_copy(update={"command": command, "cwd": cwd})
         templates[name] = server
         try:
+            project_scoped(server)
             resolved[name] = resolve_values(server, variables, runtime=False)
         except ConfigError as exc:
             detail = f"{composed.location(('servers', name))} servers.{name}: {exc}"

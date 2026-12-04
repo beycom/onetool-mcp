@@ -113,6 +113,20 @@ OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them l
 
 `${NAME}` and `${NAME:-default}` work in arguments, `env` values, header values, auth values and URLs. Keys, `command` and the rest of the YAML are taken literally. A reference resolves from the secrets file, then the top-level `env`, then OneTool's environment, then the default. A missing variable fails by name, never showing a value. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
 
+`${ONETOOL_PROJECT}` is OneTool's own: the folder the client works in. It works in a stdio server's arguments, `env` values and `cwd` (at the start of the `cwd`), for servers that take their root folder as an argument:
+
+```yaml
+version: 4
+servers:
+  files:
+    transport: stdio
+    command: mcp-server-filesystem
+    args: ["${ONETOOL_PROJECT}"]
+    share: project
+```
+
+With `onetool serve` it is the folder OneTool started in. On a [shared gateway](../learn/operations.md#one-gateway-for-every-client) it is each client's project folder, fixed for the instance's life, so the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A client that sends no project folder gets an error from such a server, and no instance starts. Defining `ONETOOL_PROJECT` in `env` or the secrets file is an error, and one in OneTool's environment is ignored. The folder is never logged.
+
 ## Includes
 
 Keep shared definitions in local files. `examples/composed.yaml` in the checkout includes the fixtures file beside it:

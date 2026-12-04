@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-from onetool.config import ConfigError, read_document
+from onetool.config import PROJECT, ConfigError, read_document
 
 SERVICE = "onetool-mcp"
 IDENTITY = "secrets-identity"
@@ -137,6 +137,8 @@ class Variables:
         self.decrypted: dict[str, str] = {}
         # While a server resolves: unset names, collected so one check reports them all.
         self.missing: set[str] | None = None
+        # While one instance of a server resolves: the folder ${ONETOOL_PROJECT} names.
+        self.project: str | None = None
 
     def shared_only(self, template: str) -> bool:
         """The template has references, and each one comes from the config's own env."""
@@ -159,6 +161,16 @@ class Variables:
     def text(self, value: str, *, runtime: bool = False, stack: tuple[str, ...] = ()) -> str:
         def replace(match: re.Match[str]) -> str:
             name, default = match.group(1), match.group(2)
+            if name == PROJECT:
+                # OneTool's own: never the environment's, and per instance, so it stays
+                # literal until an instance starts.
+                if self.project is not None:
+                    return self.project
+                if not runtime:
+                    return match.group(0)
+                raise ConfigError(
+                    f"${{{PROJECT}}} needs the client's project folder, and this client sent none"
+                )
             self.names.add(name)
             if name in stack or len(stack) >= 32:
                 raise ConfigError(f"Variable reference cycle: {name}")

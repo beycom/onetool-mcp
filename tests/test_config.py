@@ -100,6 +100,19 @@ def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> N
         {"transport": "http", "url": "http://127.0.0.1/mcp", "command": "${COMMAND}"},
         {"transport": "stdio", "command": "python", "share": "everyone"},
         {
+            "transport": "stdio",
+            "command": "python",
+            "args": ["${ONETOOL_PROJECT}"],
+            "share": "gateway",
+        },
+        {"transport": "stdio", "command": "python", "cwd": "work/${ONETOOL_PROJECT}"},
+        {
+            "transport": "http",
+            "url": "http://127.0.0.1:1/mcp",
+            "command": "server",
+            "args": ["${ONETOOL_PROJECT}"],
+        },
+        {
             "transport": "http",
             "url": "http://127.0.0.1/mcp",
             "auth": {"type": "oauth"},
@@ -358,3 +371,33 @@ def test_curation_is_strict_and_local(tmp_path: Path, curation: dict) -> None:
     )
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+def test_onetool_owns_the_project_folder_name(tmp_path: Path) -> None:
+    path = write(tmp_path, {"version": 4, "env": {"ONETOOL_PROJECT": "/x"}, "servers": {}})
+    with pytest.raises(ConfigError, match="env.ONETOOL_PROJECT"):
+        load_config(path)
+    secrets = tmp_path / "secrets.yaml"
+    secrets.write_text("ONETOOL_PROJECT: /x\n")
+    path = write(tmp_path, {"version": 4, "servers": {}})
+    with pytest.raises(ConfigError, match="secrets.yaml ONETOOL_PROJECT"):
+        load_config(path, secrets_path=secrets)
+
+
+def test_the_project_folder_reference_resolves_per_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ONETOOL_PROJECT", "/ignored")
+    server = {
+        "transport": "stdio",
+        "command": "python",
+        "args": ["--root", "${ONETOOL_PROJECT}"],
+        "cwd": "${ONETOOL_PROJECT}/sub",
+        "share": "project",
+    }
+    loaded = load_config(write(tmp_path, {"version": 4, "servers": {"files": server}}))
+    assert "ONETOOL_PROJECT" not in loaded.env_names
+    one = loaded.resolve_server("files", "/work/one")
+    assert one.args == ["--root", "/work/one"] and one.cwd == "/work/one/sub"
+    with pytest.raises(ConfigError, match="project folder"):
+        loaded.resolve_server("files")

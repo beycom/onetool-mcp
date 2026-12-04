@@ -192,6 +192,11 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
     # The attached agent is named as itself, not as the attach process's own client.
     assert any("client=front-one" in line and "project=one" in line for line in log.splitlines())
     assert info["token"] not in log and str(tmp_path / "one") not in log
+    usage = "".join(path.read_text() for path in (tmp_path / "runtime" / "stats").glob("*.jsonl"))
+    counted = [json.loads(line) for line in usage.splitlines()]
+    assert len({line["client_id"] for line in counted}) == 2
+    assert {line["client"] for line in counted} >= {"front-one"}
+    assert info["token"] not in usage and str(tmp_path) not in usage
 
 
 async def test_a_killed_gateway_leaves_a_stale_file_the_next_start_replaces(
@@ -348,9 +353,10 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         )
         assert again["count"] == 1 and again["pid"] != client[1]
 
-        # Project instances nobody uses close after shared.idle_timeout_seconds.
+        # Project and client instances nobody uses close after shared.idle_timeout_seconds:
+        # a client that goes away is never announced.
         async def expired() -> bool:
-            return await instances("p") == 0
+            return await instances("p") == 0 and await instances("c") == 0
 
         await eventually(expired)
         assert await instances("g") == 1
@@ -466,3 +472,48 @@ async def test_one_started_server_serves_each_client_its_own_session(tmp_path: P
             return gone(one["pid"])
 
         await eventually(stopped)
+
+
+def project_events(**overrides: Any) -> dict[str, Any]:
+    """A fixture server that writes its events into the folder ${ONETOOL_PROJECT} names."""
+    server = stdio(**overrides)
+    server["args"] += ["--events", "${ONETOOL_PROJECT}/events.jsonl"]
+    return server
+
+
+async def test_the_project_folder_reference_is_the_private_gateways_folder(
+    tmp_path: Path,
+) -> None:
+    config, project = tmp_path / "onetool.yaml", tmp_path / "project"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {"files": project_events()}}))
+    async with Client(attach(config, project, "attach.log"), timeout=20, mode=MODE) as client:
+        await client.call_tool("execute", {"code": "return await files.counter()"})
+    assert (project / "events.jsonl").is_file()
+
+
+async def test_the_project_folder_reference_is_each_clients_folder(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(
+        yaml.safe_dump({"version": 4, "servers": {"files": project_events(share="project")}})
+    )
+    code = "return await files.counter()"
+    async with (
+        shared_gateway(config) as (_, info),
+        Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as first,
+        Client(attach(config, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as second,
+    ):
+        for client in (first, second):
+            await client.call_tool("execute", {"code": code})
+        assert (tmp_path / "one" / "events.jsonl").is_file()
+        assert (tmp_path / "two" / "events.jsonl").is_file()
+
+        # A client that sends no project folder gets a clear error, and nothing starts.
+        direct = StreamableHttpTransport(
+            info["url"], headers={"Authorization": f"Bearer {info['token']}"}
+        )
+        async with Client(direct, timeout=20, mode=MODE) as url_client:
+            failed = await url_client.call_tool("execute", {"code": code}, raise_on_error=False)
+            assert failed.is_error and "project folder" in failed.content[0].text
+            status = (await first.call_tool("onetool_status", {})).structured_content
+            assert status["servers"]["files"]["instances"] == 2
+    assert str(tmp_path / "one") not in (tmp_path / "shared.log").read_text()
