@@ -10,8 +10,8 @@ import os
 import shutil
 import signal
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import aclosing, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -54,6 +54,9 @@ from onetool.secrets import secure_keyring
 from onetool.usage import stamp
 
 if TYPE_CHECKING:
+    import httpx2
+    from mcp.shared.auth import OAuthToken
+
     from onetool.gateway import Gateway
 
 
@@ -184,9 +187,53 @@ class LoginGuard(OAuth):
     """FastMCP's OAuth, with its public browser hook refused unless a login was asked for.
 
     Search, help and listing never open a browser; an explicit enable does (F16).
+
+    Every OneTool process shares the stored logins, but the MCP SDK refreshes from the
+    copy it read at start, so a refresh token another process rotated would be sent again
+    and rejected. Stand-in for an upstream gap; issue draft: planning
+    [gateway]-login-refresh-across-processes evidence.
     """
 
     backend: Backend
+
+    async def adopt_stored(self) -> OAuthToken | None:
+        """Before a refresh, take the tokens another process stored since; returns the
+        tokens this attempt starts from."""
+        context = self.context
+        async with context.lock:
+            current = context.current_tokens
+            if current is not None and not context.is_token_valid():
+                stored = await self.token_storage_adapter.get_tokens()
+                if stored is not None and stored.access_token != current.access_token:
+                    context.current_tokens = stored
+                    expiry = await self.token_storage_adapter.get_token_expiry()
+                    if expiry is None:
+                        context.update_token_expiry(stored)
+                    else:
+                        context.token_expiry_time = expiry
+            return context.current_tokens
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        for attempt in range(2):
+            tokens = await self.adopt_stored()
+            try:
+                async with aclosing(super().async_auth_flow(request)) as flow:
+                    response = None
+                    while True:
+                        try:
+                            sent = await flow.asend(response)  # type: ignore[arg-type]
+                        except StopAsyncIteration:
+                            return
+                        response = yield sent
+            except NeedsLogin:
+                # Two processes refreshed at once and this one lost. The server refused the
+                # request (401) before running it, so it is sent once more with the login
+                # the other process stored.
+                stored = await self.token_storage_adapter.get_tokens()
+                if attempt or stored is None or stored == tokens:
+                    raise
 
     async def redirect_handler(self, authorization_url: str) -> None:
         if not self.backend.allow_login:

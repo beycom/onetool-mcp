@@ -85,7 +85,7 @@ servers:
       type: oauth
 ```
 
-Until you have signed in, the server's state is `needs_login`. Search and tool calls skip it and nothing opens a browser on its own. When you want to sign in, call `onetool_servers` with `"action": "enable"` and the server's name; the browser login starts, with 300 seconds to finish. OneTool stores the token in your system keyring (macOS Keychain, Windows Credential Manager, Secret Service or KWallet) and refuses plaintext storage. If a stored login later needs the browser again, the server goes back to `needs_login` until you enable it. Windows limits a stored value to 2,560 bytes, and a larger token record fails.
+Until you have signed in, the server's state is `needs_login`. Search and tool calls skip it and nothing opens a browser on its own. When you want to sign in, call `onetool_servers` with `"action": "enable"` and the server's name; the browser login starts, with 300 seconds to finish. OneTool stores the token in your system keyring (macOS Keychain, Windows Credential Manager, Secret Service or KWallet) and refuses plaintext storage. Every OneTool process on your computer shares the stored login: when one refreshes the token, the others use the new one. If a stored login later needs the browser again, the server goes back to `needs_login` until you enable it. Windows limits a stored value to 2,560 bytes, and a larger token record fails.
 
 Servers that want an email and an API token, such as Atlassian's, use Basic auth. OneTool builds the `Authorization` header and masks it:
 

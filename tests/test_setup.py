@@ -7,14 +7,23 @@ in tmp_path with the in-memory keyring fixture or the fail backend.
 import asyncio
 import base64
 import hashlib
+import json
 import os
 import socket
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
+import httpx2
+import keyring
 import pyrage  # type: ignore[import-untyped]
+import pytest
 import yaml
+from fastmcp import Client
+from fastmcp.client.auth import OAuth
+from key_value.aio.stores.keyring import KeyringStore
+from mcp.shared.auth import AuthorizationCodeResult
 from test_gateway import FIXTURE, connected, execute, stdio
 from test_names import vendor
 
@@ -235,3 +244,96 @@ async def test_an_oauth_server_without_a_login_is_never_opened_by_search(tmp_pat
         call = await execute(client, "return await wiki.search(q=1)", raise_on_error=False)
         assert call.is_error and "Server wiki is needs_login" in str(call.content)
     assert marker.exists(), "the stored login was read from the (in-memory) keyring"
+
+
+class AutoLogin(OAuth):
+    """Completes the fixture server's auto-approved authorization without a browser."""
+
+    result: AuthorizationCodeResult | None = None
+
+    async def redirect_handler(self, authorization_url: str) -> None:
+        async with httpx2.AsyncClient() as http:
+            answer = await http.get(authorization_url, follow_redirects=False)
+        query = parse_qs(urlsplit(answer.headers["location"]).query)
+        self.result = AuthorizationCodeResult(code=query["code"][0], state=query["state"][0])
+
+    async def callback_handler(self) -> AuthorizationCodeResult:
+        assert self.result is not None
+        return self.result
+
+
+# The store OneTool itself uses; upstream marks it unstable.
+@pytest.mark.filterwarnings("ignore:A configured store is unstable:UserWarning")
+async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) -> None:
+    """Two gateways share one stored login and the server rotates refresh tokens. The
+    second takes the tokens the first stored instead of sending a spent refresh token; a
+    refresh the server rejects with nothing newer stored still asks for a login."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    events, expiry = tmp_path / "grants.jsonl", 1
+    server = await asyncio.create_subprocess_exec(
+        *(sys.executable, str(FIXTURE.parent / "oauth_server.py"), "--port", str(port)),
+        *("--expiry", str(expiry), "--events", str(events)),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    url = f"http://127.0.0.1:{port}/mcp"
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(FIXTURE.parent),
+        "PYTHON_KEYRING_BACKEND": "keyring_backend.FileKeyring",
+        "ONETOOL_TEST_KEYRING_FILE": str(tmp_path / "keyring.json"),
+    }
+
+    def grants() -> list[str]:
+        lines = events.read_text().splitlines() if events.exists() else []
+        return [json.loads(line)["refresh"] for line in lines]
+
+    try:
+        for _ in range(100):
+            try:
+                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
+                writer.close()
+                break
+            except (OSError, TimeoutError):
+                await asyncio.sleep(0.05)
+        # The login a browser would have stored, in the file every process reads.
+        sys.path.insert(0, str(FIXTURE.parent))
+        from keyring_backend import FileKeyring  # type: ignore[import-not-found]
+
+        previous = keyring.get_keyring()
+        os.environ["ONETOOL_TEST_KEYRING_FILE"] = env["ONETOOL_TEST_KEYRING_FILE"]
+        keyring.set_keyring(FileKeyring())
+        try:
+            storage = KeyringStore(service_name="onetool-mcp")
+            async with Client(url, auth=AutoLogin(url, ["read"], token_storage=storage)) as seed:
+                await seed.call_tool("ping")
+        finally:
+            keyring.set_keyring(previous)
+            sys.path.remove(str(FIXTURE.parent))
+            del os.environ["ONETOOL_TEST_KEYRING_FILE"]
+
+        servers = {"remote": {"transport": "http", "url": url, "auth": {"type": "oauth"}}}
+        async with (
+            connected(tmp_path / "a", {"servers": servers}, env=env) as (first, _, _),
+            connected(tmp_path / "b", {"servers": servers}, env=env) as (second, _, _),
+        ):
+            ping = "return await remote.ping()"
+            for _ in range(2):  # Fresh tokens, then expired ones
+                assert (await execute(first, ping)).data == {"result": "pong"}
+                assert (await execute(second, ping)).data == {"result": "pong"}
+                await asyncio.sleep(expiry + 0.2)  # The fixture's own token lifetime
+            assert grants() and set(grants()) == {"accepted"}, "no refresh token sent twice"
+
+            await execute(first, "return await remote.forget()")
+            await asyncio.sleep(expiry + 0.2)
+            # The refusal ends the session mid-call, so that call's outcome is unknown; the
+            # next asks for a login.
+            assert (await execute(second, ping, raise_on_error=False)).is_error
+            refused = await execute(second, ping, raise_on_error=False)
+            assert refused.is_error and "needs a browser login" in str(refused.content)
+            assert grants()[-1] == "rejected"
+    finally:
+        server.terminate()
+        await server.wait()
