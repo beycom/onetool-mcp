@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import signal
 import socket
@@ -10,6 +11,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO, Any
 
 import httpx2
@@ -22,8 +24,9 @@ from fastmcp.exceptions import ToolError
 from mcp import types as mt
 from test_gateway import FIXTURE, MODE, connected, eventually, execute, gone, stdio
 
+import onetool.backend
 from onetool import __version__
-from onetool.backend import answers
+from onetool.backend import StartedServer, answers
 from onetool.shared import DISCOVERY, LOCK, discover, held
 
 
@@ -442,6 +445,35 @@ async def test_a_started_http_server_runs_on_first_use_and_stops_with_the_gatewa
         again = (await execute(client, "return await remote.counter()")).data
         assert again["count"] == 1 and again["pid"] != first["pid"]
     assert gone(again["pid"]) and not await answers("127.0.0.1", port)
+
+
+@pytest.mark.parametrize(("probes", "kept"), [([False, False, True], True), ([False] * 3, False)])
+def test_a_started_server_is_restarted_only_after_three_missed_probes(
+    monkeypatch: pytest.MonkeyPatch, probes: list[bool], kept: bool
+) -> None:
+    """A busy server can miss a probe; only three misses in a row mean it has exited."""
+    answered = iter(probes)
+
+    async def probe(host: str, port: int) -> bool:
+        return next(answered)
+
+    async def stopped() -> None:
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(onetool.backend, "answers", probe)
+    backend: Any = SimpleNamespace(
+        name="remote", gateway=SimpleNamespace(logger=logging.getLogger())
+    )
+    server = StartedServer(backend)
+    server.process = SimpleNamespace(returncode=None)  # type: ignore[assignment]
+    monkeypatch.setattr(server, "stop", stopped)
+    config: Any = SimpleNamespace(command="server", url="http://127.0.0.1:1")
+    if kept:
+        asyncio.run(server.ensure(config))
+    else:
+        with pytest.raises(RuntimeError, match="stopped"):
+            asyncio.run(server.ensure(config))
+    assert next(answered, None) is None
 
 
 async def test_a_started_http_server_refuses_a_port_already_in_use(tmp_path: Path) -> None:

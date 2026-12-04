@@ -259,9 +259,15 @@ class StartedServer:
         async with self.lock:
             logger, name = self.backend.gateway.logger, self.backend.name
             if self.process is not None:
-                # The guard outlives a server that crashed, so the port tells.
-                if self.process.returncode is None and await answers(host, port):
-                    return
+                # The guard outlives a server that crashed, so the port tells. A busy server
+                # can miss one probe: it has exited only after three misses over about 2 s.
+                for attempt in range(3):
+                    if self.process.returncode is not None:
+                        break
+                    if await answers(host, port):
+                        return
+                    if attempt < 2:
+                        await asyncio.sleep(0.75)
                 event(logger, "server_process_exited", level=logging.WARNING, server=name)
                 await self.stop()
             # OneTool talks only to a process it started, never to whatever holds the port.
