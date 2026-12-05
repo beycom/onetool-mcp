@@ -630,3 +630,36 @@ async def test_status_help_and_controls(tmp_path: Path) -> None:
         config.write_text(yaml.safe_dump({"version": 4, **data}))
         reload = (await client.call_tool("onetool_reload", {})).data
         assert reload["servers"] == {"added": ["new"], "removed": ["idle"]}
+
+
+async def test_a_call_during_reload_never_reopens_a_discarded_backend(tmp_path: Path) -> None:
+    """The fast server drains first; a direct call to it while the slow one still drains
+    is refused or waits for the new backend, and no old child outlives the reload."""
+    slow_events, fast_events = tmp_path / "slow.jsonl", tmp_path / "fast.jsonl"
+    data = {
+        "servers": {
+            "slow": stdio(slow_events, mode="proxy"),
+            "fast": stdio(fast_events, mode="proxy"),
+        },
+        "execution": {"drain_seconds": 5},
+    }
+
+    def starts(events: Path) -> list[int]:
+        lines = events.read_text().splitlines() if events.exists() else []
+        return [json.loads(line)["pid"] for line in lines if json.loads(line)["event"] == "start"]
+
+    async with local(tmp_path, data) as (client, _, _):
+        await client.call_tool("fast_counter", {})
+        old = starts(fast_events)[0]
+        slow = asyncio.create_task(client.call_tool("slow_delay", {"seconds": 1.5}))
+        await eventually(lambda: asyncio.sleep(0, "delay-start" in slow_events.read_text()))
+        reload = asyncio.create_task(client.call_tool("onetool_reload", {}))
+        await eventually(lambda: asyncio.sleep(0, gone(old)))  # The fast one has drained.
+        during = await client.call_tool("fast_counter", {}, raise_on_error=False)
+        await reload
+        await slow
+        if during.is_error:
+            assert "not dispatched" in str(during.content)
+        # A child the call started on the new backend may run; every older one is gone.
+        children = starts(fast_events)
+        assert all(gone(pid) for pid in children[: len(children) - (not during.is_error)])

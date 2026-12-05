@@ -948,16 +948,17 @@ class Backend:
         finally:
             self.allow_login = False
 
-    async def drain(self, seconds: float) -> None:
+    async def drain(self, seconds: float, *, reopen: bool = True) -> None:
         """Stop new calls, let running ones finish for `seconds`, cancel the rest (their
-        outcome is unknown), then close the connection."""
+        outcome is unknown), then close the connection. Without `reopen` it keeps refusing
+        calls: reload is about to discard it."""
         self.accepting = False
         try:
             await drain(set(self.active), seconds, self.draining, shield=True)
         finally:
             with anyio.CancelScope(shield=True):
                 await self.close()
-            self.accepting = True
+            self.accepting = reopen
 
     async def disable(self, seconds: float) -> None:
         """Turn the server off for this session, after draining its calls."""

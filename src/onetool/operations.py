@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
+import anyio
 from fastmcp.exceptions import ToolError
 
 from onetool.backend import Backend, drain
@@ -104,12 +105,24 @@ class Operations:
                 old_descriptions = gateway.config.model.descriptions
                 old_listing = gateway.listing.settings()
                 await self.drain()
-                # Direct proxy-mode calls get the same grace, and no new call reaches a
-                # backend that is closing.
+                # Direct proxy-mode calls get the same grace. A drained backend keeps
+                # refusing calls until the swap, so none reopens one that is discarded.
                 seconds = gateway.config.model.execution.drain_seconds
-                await asyncio.gather(*(b.drain(seconds) for b in gateway.backends.values()))
+                retired = gateway.backends
+                try:
+                    await asyncio.gather(
+                        *(b.drain(seconds, reopen=False) for b in retired.values())
+                    )
+                except BaseException:
+                    for backend in retired.values():
+                        backend.accepting = True
+                    raise
                 gateway.config = candidate
                 gateway.backends = gateway.build_backends(candidate)
+                # A read that is not a call, such as a search's tool list, may still have
+                # connected one; close each again, so no child or session outlives the swap.
+                with anyio.CancelScope(shield=True):
+                    await asyncio.gather(*(b.close() for b in retired.values()))
                 gateway.protection.refresh()
                 gateway.server.instructions = gateway.instructions()
                 gateway.revision += 1
