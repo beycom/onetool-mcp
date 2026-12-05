@@ -194,12 +194,13 @@ class SharedGateway:
             # request ends, including when the client's connection drops.
             sent = dict(scope["headers"])
             client = sent.get(CLIENT_HEADER.encode(), b"").decode("latin-1")
-            attached = ATTACH_HEADER.encode() in sent and CLIENT_ID.fullmatch(client)
-            presence.opened(client if attached else None)
+            caller = client if CLIENT_ID.fullmatch(client) else None
+            attached = ATTACH_HEADER.encode() in sent and caller is not None
+            presence.opened(caller, attached)
             try:
                 await app(scope, receive, watch)
             finally:
-                presence.closed(client if attached else None)
+                presence.closed(caller, attached)
 
         config = uvicorn.Config(
             guarded, lifespan="on", log_level="critical", ws="none", timeout_graceful_shutdown=2
@@ -235,6 +236,7 @@ class Presence:
         self.logger = logger
         self.open = 0
         self.attached: dict[str, int] = {}  # Open requests per attach client
+        self.requests: dict[str, int] = {}  # Open requests per client ID, attached or not
         self.leaving: dict[str, asyncio.Task[None]] = {}
         self.idle: asyncio.Task[None] | None = None
         self.idle_exit_at: float | None = None  # Wall-clock time of the idle exit
@@ -257,19 +259,25 @@ class Presence:
         """Attach clients connected now, or within the departure grace."""
         return sorted({*self.attached, *self.leaving})
 
-    def opened(self, client: str | None) -> None:
+    def opened(self, client: str | None, attached: bool) -> None:
         self.open += 1
         if self.idle is not None:
             self.idle.cancel()
             self.idle = self.idle_exit_at = None
         if client is not None:
+            self.requests[client] = self.requests.get(client, 0) + 1
+        if client is not None and attached:
             self.attached[client] = self.attached.get(client, 0) + 1
             if (leaving := self.leaving.pop(client, None)) is not None:
                 leaving.cancel()  # Back within the grace: nothing closes.
 
-    def closed(self, client: str | None) -> None:
+    def closed(self, client: str | None, attached: bool) -> None:
         self.open -= 1
         if client is not None:
+            self.requests[client] -= 1
+            if not self.requests[client]:
+                del self.requests[client]
+        if client is not None and attached:
             self.attached[client] -= 1
             if not self.attached[client]:
                 del self.attached[client]
@@ -282,6 +290,16 @@ class Presence:
             return  # Not serving yet.
         self.idle_exit_at = time.time() + self.gateway_idle_seconds
         self.idle = asyncio.create_task(self.exit_when_idle())
+
+    def idle_exit_in(self, caller: str | None) -> float | None:
+        """Seconds to the idle exit, leaving out the asking client's own open requests: a
+        `onetool status` request alone would otherwise always hold the gateway open."""
+        if self.idle_exit_at is not None:
+            return max(0.0, self.idle_exit_at - time.time())
+        own = self.requests.get(caller, 0) if caller is not None else 0
+        if self.departed is not None and self.open == own:
+            return self.gateway_idle_seconds
+        return None
 
     async def exit_when_idle(self) -> None:
         await asyncio.sleep(self.gateway_idle_seconds)

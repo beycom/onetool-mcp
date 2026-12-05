@@ -7,7 +7,7 @@
 | `onetool init` | Write a starter config and a `.gitignore` for its folder. Never overwrites a file unless you pass `--force`, which keeps a backup and names it. |
 | `onetool check-config` | Validate the config and every `${NAME}` reference, then list each server with the variables and login it needs, and the file it comes from when that is an include. Starts no server, opens no connection and reads no keyring. |
 | `onetool serve` | Serve an MCP client over stdio. Give the client this command. With sharing on (the default) it attaches the client to the config's shared gateway, starting one when none runs; with `shared.enabled: false` it runs a private gateway. `--shared` runs the shared gateway itself; see [one gateway for every client](../learn/operations.md#one-gateway-for-every-client). |
-| `onetool status` | Print what is connected and what is running: through the shared gateway when one runs, never starting one; see [what is connected](../learn/operations.md#what-is-connected-and-what-is-running) |
+| `onetool status` | Print what is connected and what is running: through the shared gateway when one runs, never starting one; with none, each server is `not started`; see [what is connected](../learn/operations.md#what-is-connected-and-what-is-running) |
 | `onetool run` | Run Python as `execute` does and print the result; see [calls from a shell](#calls-from-a-shell) |
 | `onetool search QUERY` | Find tools by task, as the `search` tool does |
 | `onetool help [QUERY]` | Show servers, or one server or tool, as the `help` tool does |
@@ -54,7 +54,7 @@ A missing config is an error that names the path. OneTool does not search parent
 | 0 | Normal exit |
 | 1 | Runtime failure, such as a log file that cannot be opened or a second `--shared` gateway for one config; the gateway prints `gateway failed:` with a redacted message |
 | 2 | Bad arguments or config; `check-config` also exits 2 when a variable is unset |
-| 3 | `run`, `search`, `help` or `status` cannot reach the running shared gateway, or a call gave no answer within `execution.timeout_seconds` plus 30 seconds; a call that may have started has an unknown outcome |
+| 3 | `run`, `search`, `help` or `status` cannot reach the running shared gateway, or it refused the request, or a call gave no answer within `execution.timeout_seconds` plus 30 seconds (10 seconds for `status`); a call that may have started has an unknown outcome |
 | 130 | `run`, `search` or `help` was interrupted; the call's outcome is unknown |
 
 For `run`, `search` and `help`, exit 1 means the tool or the Python failed, with the error on stderr; an unexpected error prints `call failed:` with its type.

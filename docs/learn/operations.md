@@ -133,7 +133,7 @@ What changes in a shared gateway:
 `onetool_get_status` starts with this, and `onetool status` prints it from a shell. The shell command goes through the shared gateway when one runs and never starts one:
 
 - `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`. From a shell it is `shared` or `private`; `attached` appears only in an agent's `onetool_get_status`.
-- `gateway`: its process ID, URL, version, start time, whether a client started it, the connected `clients` (ID, client name, project folder's base name, connected since, last request), and `idle_exit_in_seconds` once none is connected.
+- `gateway`: its process ID, URL, version, start time, whether a client started it, the connected `clients` (ID, client name, project folder's base name, connected since, last request), and `idle_exit_in_seconds` once none is connected, not counting the status request itself.
 - Per server, `instances`: each open one's owner (a client ID, or a project folder's base name), the process ID and port of a started HTTP server, the start of its MCP session ID, when it started and was last used, and `idle_close_in_seconds` on a shared gateway. `last_on_close` is the outcome of the server's last `on_close`.
 
 A stdio server's process ID is not shown: FastMCP does not expose it. Status never shows tokens, header or environment values, or arguments. It shows the config and secrets file paths, and each client's project folder by its base name only. `help` with no query shows `gateway`, the role and client count, when a shared gateway answers, and `null` when the session is private. [Troubleshooting](troubleshooting.md#which-gateway-am-i-on) walks through it.

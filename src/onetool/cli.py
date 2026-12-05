@@ -217,11 +217,17 @@ RUNNING = ("role", "gateway", "state", "warnings", "last_failure")
 SERVER_RUNNING = ("share", "state", "instances", "last_on_close", "last_error")
 
 
+# A status call reads state and connects no server, so it answers at once or not at all.
+STATUS_TIMEOUT = 10.0
+
+
 def status(args: argparse.Namespace) -> int:
     """What is connected and running: through the shared gateway when one runs, else the
     configured servers. Never starts a gateway."""
     import asyncio
     import json
+
+    from mcp.shared.exceptions import MCPError
 
     from onetool import shared
 
@@ -239,15 +245,28 @@ def status(args: argparse.Namespace) -> int:
             "role": "private",
             "note": note,
             "servers": {
-                name: {"share": server.share, "enabled": server.enabled}
+                name: {"share": server.share, "enabled": server.enabled, "state": "not started"}
                 for name, server in config.model.servers.items()
             },
         }
     else:
+        call = shared.call(info, "onetool_get_status", {}, "cli-status", "")
         try:
-            result = asyncio.run(shared.call(info, "onetool_get_status", {}, "cli-status", ""))
+            result = asyncio.run(asyncio.wait_for(call, STATUS_TIMEOUT))
+        except TimeoutError:
+            print(
+                f"the shared gateway did not answer within {STATUS_TIMEOUT:g} seconds",
+                file=sys.stderr,
+            )
+            return 3
         except shared.Unreachable as exc:
             print(str(exc), file=sys.stderr)
+            return 3
+        except MCPError as exc:  # The gateway refused the token, client ID or project.
+            print(
+                f"the shared gateway refused the status request: {exc.error.message}",
+                file=sys.stderr,
+            )
             return 3
         data = result.structured_content or {}
         view = {key: data[key] for key in RUNNING if key in data}

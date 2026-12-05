@@ -1206,3 +1206,43 @@ async def test_a_started_server_without_cwd_runs_in_its_runtime_folder(tmp_path:
         await execute(client, "return await remote.counter()")
         assert (folder / "events.jsonl").exists() and not (tmp_path / "events.jsonl").exists()
     assert not folder.exists(), "removed when the server stops"
+
+
+async def test_status_from_the_shell_shows_the_idle_countdown(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {}}, shared=True))
+    async with shared_gateway(config) as (_, info):
+        code, out, _ = await cli(config, "status")
+        assert code == 0 and 0 < json.loads(out)["gateway"]["idle_exit_in_seconds"] <= 600
+        discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
+        discovery.write_text(json.dumps({**info, "token": "not-the-token"}))
+        code, out, err = await cli(config, "status")
+        assert code == 3 and out == "" and "Traceback" not in err
+        assert "not-the-token" not in err and "refused the status request" in err
+    code, out, _ = await cli(config, "status")
+    assert code == 0 and json.loads(out)["servers"] == {}
+
+
+async def test_status_gives_up_on_a_gateway_that_does_not_answer(tmp_path: Path) -> None:
+    """A gateway that accepts the connection and never answers: status exits 3 in time."""
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {"alpha": stdio()}}, shared=True))
+    runtime = tmp_path / "runtime" / "onetool"
+    runtime.mkdir(parents=True)
+    with socket.socket() as silent, (runtime / LOCK).open("a") as lock:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        assert try_lock(lock)  # Held here, so status takes the gateway as running.
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/mcp"
+        (runtime / DISCOVERY).write_text(json.dumps({"url": url, "token": "t", "pid": os.getpid()}))
+        started = time.monotonic()
+        code, out, err = await cli(config, "status")
+    assert code == 3 and "did not answer" in err and "Traceback" not in err
+    assert time.monotonic() - started < 20
+
+
+async def test_status_without_a_gateway_says_nothing_is_started(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {"alpha": stdio()}}, shared=True))
+    code, out, _ = await cli(config, "status")
+    assert code == 0 and json.loads(out)["servers"]["alpha"]["state"] == "not started"

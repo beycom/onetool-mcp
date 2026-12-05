@@ -236,7 +236,8 @@ class Status:
         presence = shared.presence
         callers = self.gateway.identity.callers
         connected = presence.clients
-        idle_at = presence.idle_exit_at
+        caller = self.gateway.identity.caller.get()
+        idle_in = presence.idle_exit_in(caller.id if caller is not None else None)
         return {
             "pid": os.getpid(),
             "url": shared.url,
@@ -254,9 +255,7 @@ class Status:
                 for client in connected
                 for caller in [callers.get(client)]
             ],
-            "idle_exit_in_seconds": None
-            if idle_at is None
-            else max(0, round(idle_at - time.time())),
+            "idle_exit_in_seconds": None if idle_in is None else round(idle_in),
         }
 
 
