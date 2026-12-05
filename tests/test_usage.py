@@ -15,7 +15,7 @@ import yaml
 from test_gateway import config_yaml, connected, execute, local, runtime_of, stdio
 
 from onetool import usage
-from onetool.config import UsageConfig
+from onetool.config import UsageConfig, load_config
 from onetool.diagnostics import Identity
 
 SECRET = "usage-secret-value-0123"
@@ -106,10 +106,10 @@ async def test_suggestions_name_the_tool_file_and_lines(tmp_path: Path) -> None:
         proxy = by_server["alpha"]
         assert proxy["tools"] == ["alpha_add"] and proxy["counts"] == {"alpha_add": 20}
         assert proxy["file"] == str(config)
-        assert proxy["yaml"] == "servers:\n  alpha:\n    proxy_tools: [add]"
+        assert proxy["yaml"] == 'servers:\n  alpha:\n    proxy_tools: ["add"]'
         unlist = by_server["beta"]
         assert "beta_echo" in unlist["tools"] and "beta_add" not in unlist["tools"]
-        assert unlist["yaml"] == "servers:\n  beta:\n    proxy_tools: [add]"
+        assert unlist["yaml"] == 'servers:\n  beta:\n    proxy_tools: ["add"]'
         # A report for one tool still suggests from every record.
         one = await execute(client, 'return await ot.get_usage(tool="beta.add")')
         assert '"alpha"' in one.content[0].text
@@ -245,3 +245,27 @@ def test_a_gateway_that_cannot_start_says_why(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert re.search(r"gateway failed: (NotADirectory|FileExists)Error: ", result.stderr)
     assert "not-a-directory" in result.stderr
+
+
+def test_odd_stumble_names_bad_lines_and_patterns_stay_safe(tmp_path: Path) -> None:
+    counts = stub(tmp_path)
+    pasted = "sk-" + "x" * 80
+    counts.stumble("unknown_tool", pasted)
+    counts.stumble("unknown_tool", "not a name")
+    counts.stumble("unknown_tool", "alpha_ad")
+    written = usage_text(tmp_path)
+    assert pasted not in written and "not a name" not in written
+    assert written.count(usage.OTHER_NAME) == 2 and '"alpha_ad"' in written
+    # A hand-edited or torn line is skipped; the rest still counts.
+    today = datetime.now(UTC).date()
+    with day_file(tmp_path, today).open("a") as stream:
+        stream.write(record(today) + '{"time": "noon", "type": "call", "tool": "x"}\n')
+        stream.write('{"time": 1, "type"\n' + record(today))
+    assert asyncio.run(counts.read())["calls"] == 2
+    # A suggested list holding a pattern loads with OneTool's own loader.
+    config = tmp_path / "onetool.yaml"
+    proxy = usage.flow(["*_search", "add"])
+    config.write_text(
+        f"version: 4\nservers:\n  alpha:\n    command: {sys.executable}\n    proxy_tools: {proxy}\n"
+    )
+    assert load_config(config).model.servers["alpha"].proxy_tools == ["*_search", "add"]

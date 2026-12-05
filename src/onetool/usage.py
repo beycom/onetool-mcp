@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
 PERIODS = ("day", "week", "all")
+# A stumble's tool name is code's own text: only a name-like one is written, so a pasted
+# value never reaches the file. Any other is counted under OTHER_NAME.
+RECORDED_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+OTHER_NAME = "(other name)"
 # Suggest listing a code-mode tool once Python has called it this often.
 PROXY_AFTER_CALLS = 5
 # Suggest unlisting a never-called listed tool once the retained files hold this many calls.
@@ -112,15 +116,22 @@ def tally(path: Path, since: float = 0) -> Tally | None:
     try:
         with path.open(encoding="utf-8") as stream:
             for line in stream:
+                # A torn last line from a crash, or one edited by hand, is skipped.
                 try:
                     record = json.loads(line)
-                except ValueError:
-                    continue  # A torn last line from a crash.
-                if isinstance(record, dict) and float(record.get("time") or 0) >= since:
-                    found.add(record)
+                    if isinstance(record, dict) and float(record.get("time") or 0) >= since:
+                        found.add(record)
+                except (ValueError, TypeError, AttributeError):
+                    continue
     except (OSError, UnicodeError):
         return None
     return found
+
+
+def flow(items: list[str]) -> str:
+    """A YAML flow list with each item quoted: a pattern such as `*_search` is otherwise
+    an alias to YAML. JSON strings are YAML strings."""
+    return "[" + ", ".join(json.dumps(item) for item in items) + "]"
 
 
 class Usage:
@@ -204,6 +215,8 @@ class Usage:
         )
 
     def stumble(self, kind: str, tool: str | None = None) -> None:
+        if tool is not None and not RECORDED_NAME.fullmatch(tool):
+            tool = OTHER_NAME
         self.write({"type": "stumble", "kind": kind, "tool": tool})
 
     def load_finished_day(
@@ -304,7 +317,7 @@ class Usage:
                     list(counts),
                     "called often from Python; listing them lets the client call them directly",
                     counts,
-                    f"proxy_tools: [{', '.join(proxy)}]",
+                    f"proxy_tools: {flow(proxy)}",
                 )
             )
         if total >= UNLIST_AFTER_RECORDS:
@@ -320,7 +333,7 @@ class Usage:
                         f"listed but never called in {total} recorded calls over {days} "
                         f"day{'s' if days != 1 else ''}; each costs context on every request",
                         dict.fromkeys(unused, 0),
-                        f"proxy_tools: [{', '.join(keep)}]" if keep else "mode: code",
+                        f"proxy_tools: {flow(keep)}" if keep else "mode: code",
                     )
                 )
         return found
