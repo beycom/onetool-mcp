@@ -56,7 +56,7 @@ Use the cheapest harness that can observe the contract. Each later row costs mor
 
 Develop, test, evaluate and run POCs against the Python package. A change to tool behaviour never needs the executable, the installed wheel or another platform to be proven.
 
-Give POCs and smoke runs a config under `planning/tmp/`, or a temporary folder, never one in `examples/` or the checkout. OneTool writes its `runtime/` folder (cache, results, usage and logs) beside the config it runs.
+Give POCs and smoke runs a config under `planning/tmp/`, or a temporary folder, never one in `examples/` or the checkout. OneTool writes a `runtime/<config>/` folder (cache, results, usage and the shared gateway's files) beside the config it runs.
 
 ## Write fast, focused tests
 

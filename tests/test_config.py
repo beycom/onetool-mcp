@@ -80,7 +80,7 @@ def test_strict_root(tmp_path: Path, update: dict) -> None:
 
 
 @pytest.mark.parametrize(
-    ("stats", "field"),
+    ("usage", "field"),
     [
         ({"retention_days": 0}, "retention_days"),
         ({"retention_days": 367}, "retention_days"),
@@ -88,9 +88,9 @@ def test_strict_root(tmp_path: Path, update: dict) -> None:
         ({"keep": 3}, "keep"),
     ],
 )
-def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> None:
-    path = write(tmp_path, {"version": 4, "servers": {}, "stats": stats})
-    with pytest.raises(ConfigError, match=f"stats.*{field}"):
+def test_usage_settings_are_strict(tmp_path: Path, usage: dict, field: str) -> None:
+    path = write(tmp_path, {"version": 4, "servers": {}, "usage": usage})
+    with pytest.raises(ConfigError, match=f"usage.*{field}"):
         load_config(path)
 
 
@@ -474,8 +474,8 @@ def test_config_errors_say_what_to_write(tmp_path: Path, server: dict, hint: str
 
 def test_shared_and_stats_keys_get_a_hint(tmp_path: Path) -> None:
     for data, hint in (
-        ({"shared": {"idle_timeout": 5}}, "did you mean idle_timeout_seconds?"),
-        ({"stats": {"retention": 5}}, "did you mean retention_days?"),
+        ({"shared": {"instance_idle": 5}}, "did you mean instance_idle_seconds?"),
+        ({"usage": {"retention": 5}}, "did you mean retention_days?"),
         ({"fuzzy_rename": True}, "fuzzy_rename: extra_forbidden"),
     ):
         with pytest.raises(ConfigError, match=re.escape(hint)):
@@ -547,3 +547,35 @@ def test_a_secrets_list_refuses_what_it_cannot_pass(
 ) -> None:
     with pytest.raises(ConfigError, match=re.escape(message)):
         load_config(write(tmp_path, {"version": 4, "servers": {"s": server}}))
+
+
+def test_renamed_settings_load_and_the_old_names_fail(tmp_path: Path) -> None:
+    new = {
+        "argument_detail": "full",
+        "usage": {"retention_days": 3},
+        "session": {"idle_seconds": 60},
+        "shared": {"instance_idle_seconds": 60, "gateway_idle_seconds": 60},
+    }
+    model = load_config(write(tmp_path, {"version": 4, "servers": {}, **new})).model
+    assert (model.argument_detail, model.usage.retention_days) == ("full", 3)
+    assert model.shared.gateway_idle_seconds == model.session.idle_seconds == 60
+    for old in [
+        {"search_return_args": "full"},
+        {"stats": {"enabled": False}},
+        {"session": {"idle_timeout_seconds": 60}},
+        {"shared": {"idle_timeout_seconds": 60}},
+        {"shared": {"idle_exit_seconds": 60}},
+    ]:
+        with pytest.raises(ConfigError, match="extra_forbidden"):
+            load_config(write(tmp_path, {"version": 4, "servers": {}, **old}))
+
+
+def test_logging_file_false_turns_off_an_included_file(tmp_path: Path) -> None:
+    (tmp_path / "base.yaml").write_text(yaml.safe_dump({"logging": {"file": "base.log"}}))
+    data = {"version": 4, "include": ["base.yaml"], "servers": {}}
+    included = load_config(write(tmp_path, data)).model.logging.file
+    assert included == str(tmp_path / "base.log")
+    off = {**data, "logging": {"file": False}}
+    assert load_config(write(tmp_path, off)).model.logging.file is None
+    named = {**data, "logging": {"file": "none"}}
+    assert load_config(write(tmp_path, named)).model.logging.file == str(tmp_path / "none")

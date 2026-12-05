@@ -625,16 +625,19 @@ class Backend:
                 cwd, args = config.cwd, config.args
                 if key is not None and config.share == "project" and cwd is None:
                     cwd = key  # The client's project folder
-                elif key is not None and config.share == "client" and cwd is not None:
-                    # Each client's own subfolder, so instances never write over each other.
-                    folder = Path(cwd) / key
+                elif key is not None and config.share == "client":
+                    # Each client's own subfolder of `cwd`, or of runtime/<config>/work
+                    # without one, so instances never write over each other.
+                    base = Path(cwd) if cwd is not None else self.loaded_config.runtime / "work"
+                    folder = base / key
                     folder.mkdir(parents=True, exist_ok=True)
                     self.folders[key] = folder
-                    # An argument naming a file or folder in `cwd` still names it from there.
-                    args = [
-                        str(Path(cwd, arg)) if arg and Path(cwd, arg).exists() else arg
-                        for arg in args
-                    ]
+                    if cwd is not None:
+                        # An argument naming a file or folder in `cwd` still names it there.
+                        args = [
+                            str(Path(cwd, arg)) if arg and Path(cwd, arg).exists() else arg
+                            for arg in args
+                        ]
                     cwd = str(folder)
                 target: dict[str, Any] = {
                     "transport": "stdio",
@@ -1037,8 +1040,9 @@ class Backend:
                     server=self.name,
                     outcome=self.on_close_outcome,
                 )
-            if folder is not None:
-                # The client's subfolder of the configured cwd, never the cwd itself.
+            # The client's own subfolder, never the cwd itself; left alone when the same
+            # client reopened its instance while this one closed, so it is in use again.
+            if folder is not None and self.folders.get(key) != folder:
                 await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
     async def close(self) -> None:
@@ -1093,7 +1097,7 @@ class BackendCalls(Middleware):
     ) -> None:
         backend = self.backend
         member = context.message.name
-        backend.gateway.stats.call(
+        backend.gateway.usage.call(
             backend.name,
             member,
             backend.renamed.get(member, member),

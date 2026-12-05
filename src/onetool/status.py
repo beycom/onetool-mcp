@@ -51,7 +51,7 @@ class Status:
     async def status_report(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
         """The status snapshot with its usage section, which reads the usage file."""
         data = self.status_snapshot(imports)
-        data["usage"] = self.gateway.protection.protect_value(await self.gateway.stats.summary())
+        data["usage"] = self.gateway.protection.protect_value(await self.gateway.usage.summary())
         return data
 
     def server_detail(self, name: str) -> dict[str, Any]:
@@ -115,7 +115,7 @@ class Status:
         A stdio server's process ID is not shown: FastMCP's stdio transport keeps it
         private."""
         shared = self.gateway.shared is not None
-        idle = self.gateway.config.model.shared.idle_timeout_seconds
+        idle = self.gateway.config.model.shared.instance_idle_seconds
         now, clock = time.time(), time.monotonic()
         started = backend.started.process
         listed = []
@@ -156,8 +156,8 @@ class Status:
         warnings.extend(self.proxy_warnings())
         if self.gateway.reconnect:
             warnings.append("the listed tools changed; reconnect the client to see them")
-        if self.gateway.stats.warning:
-            warnings.append(self.gateway.stats.warning)
+        if self.gateway.usage.warning:
+            warnings.append(self.gateway.usage.warning)
         # A server not used yet is not a problem; only a failure or a missing login is.
         troubled = [
             name
@@ -178,7 +178,7 @@ class Status:
                 "unsupported": sorted(UNSUPPORTED),
                 "limits": {
                     **self.gateway.config.model.execution.model_dump(),
-                    "max_memory": self.gateway.config.model.session.max_memory_bytes,
+                    "max_memory_bytes": self.gateway.config.model.session.max_memory_bytes,
                 },
             },
             "runtime": {

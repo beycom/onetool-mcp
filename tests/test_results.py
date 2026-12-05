@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
-from test_gateway import connected, execute, stdio
+from test_gateway import connected, execute, runtime_of, stdio
 
 from onetool.results import ResultFiles, encoded
 
@@ -362,7 +362,7 @@ async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -
 
 
 async def test_large_output_lives_beside_the_config_until_exit(tmp_path: Path) -> None:
-    results = tmp_path / "runtime" / "results"
+    results = runtime_of(tmp_path) / "results"
     crashed = results / "1-dead"
     crashed.mkdir(parents=True)
     (crashed / "left.json").write_text("{}")

@@ -67,7 +67,7 @@ async def shared_gateway(
         stdout=asyncio.subprocess.DEVNULL,
         stderr=log,
     )
-    discovery = config.parent / "runtime" / DISCOVERY
+    discovery = config.parent / "runtime" / config.stem / DISCOVERY
 
     async def written() -> bool:
         try:
@@ -88,14 +88,14 @@ async def shared_gateway(
 
 def stop_gateway(folder: Path) -> None:
     """Stop the gateways a test's clients started in the background, if any still runs:
-    the one in the discovery file, and any still starting, which has written none yet."""
-    info = discover(folder / "runtime")
+    each config's discovery file names, and any still starting, which has written none."""
+    found = [discover(runtime) for runtime in (folder / "runtime").glob("*")]
     listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
     pids = {
         int(line.split(None, 1)[0])
         for line in listed.stdout.splitlines()
         if "serve --shared" in line and f"{folder}/" in line
-    } | ({info["pid"]} if info is not None else set())
+    } | {info["pid"] for info in found if info is not None}
     for pid in pids:
         with suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
@@ -117,6 +117,25 @@ def attach(config: Path, project: Path, log: str) -> StdioTransport:
     )
 
 
+async def test_two_configs_in_one_folder_get_two_gateways(tmp_path: Path) -> None:
+    main, staging = tmp_path / "onetool.yaml", tmp_path / "staging.yaml"
+    main.write_text(config_yaml({"servers": {"alpha": stdio()}}, shared=True))
+    staging.write_text(config_yaml({"servers": {"beta": stdio()}}, shared=True))
+    async with shared_gateway(main) as (_, first), shared_gateway(staging) as (_, second):
+        assert first["pid"] != second["pid"] and first["url"] != second["url"]
+        async with (
+            Client(attach(main, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as one,
+            Client(attach(staging, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as two,
+        ):
+            for client, own, other in ((one, "alpha", "beta"), (two, "beta", "alpha")):
+                added = await execute(client, f"return await {own}.add(a=1, b=2)")
+                assert added.data == {"value": 3}
+                missing = await execute(
+                    client, f"return await {other}.add(a=1, b=2)", raise_on_error=False
+                )
+                assert missing.is_error, f"{other} belongs to the other config's gateway"
+
+
 async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     events = tmp_path / "events.jsonl"
@@ -129,7 +148,7 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
 
     async with shared_gateway(config) as (process, info):
         assert info["version"] == __version__ and info["url"].startswith("http://127.0.0.1:")
-        assert (tmp_path / "runtime" / DISCOVERY).stat().st_mode & 0o077 == 0
+        assert (tmp_path / "runtime" / "onetool" / DISCOVERY).stat().st_mode & 0o077 == 0
         one, two = (
             attach(config, tmp_path / "one", "one.log"),
             attach(config, tmp_path / "two", "two.log"),
@@ -223,7 +242,7 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
 
         await refusals(info, tmp_path)
 
-    assert not (tmp_path / "runtime" / DISCOVERY).exists()
+    assert not (tmp_path / "runtime" / "onetool" / DISCOVERY).exists()
     log = (tmp_path / "shared.log").read_text()
     refused = [line for line in log.splitlines() if "request_refused" in line]
     assert {"error_category=authentication", "error_category=origin", "error_category=host"} <= {
@@ -232,7 +251,9 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
     # The attached agent is named as itself, not as the attach process's own client.
     assert any("client=front-one" in line and "project=one" in line for line in log.splitlines())
     assert info["token"] not in log and str(tmp_path / "one") not in log
-    usage = "".join(path.read_text() for path in (tmp_path / "runtime" / "stats").glob("*.jsonl"))
+    usage = "".join(
+        path.read_text() for path in (tmp_path / "runtime" / "onetool" / "stats").glob("*.jsonl")
+    )
     counted = [json.loads(line) for line in usage.splitlines()]
     assert len({line["client_id"] for line in counted}) == 2
     assert {line["client"] for line in counted} >= {"front-one"}
@@ -247,7 +268,7 @@ async def test_a_killed_gateway_leaves_a_stale_file_the_next_start_replaces(
     async with shared_gateway(config) as (process, first):
         process.kill()
         await process.wait()
-    assert (tmp_path / "runtime" / DISCOVERY).exists()
+    assert (tmp_path / "runtime" / "onetool" / DISCOVERY).exists()
     async with (
         shared_gateway(config) as (_, second),
         Client(attach(config, tmp_path / "project", "attach.log"), timeout=20, mode=MODE) as client,
@@ -323,8 +344,8 @@ async def test_a_gateway_that_cannot_start_leaves_the_session_private(tmp_path: 
     exits, and the session serves privately with one notice."""
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {"alpha": stdio()}}, shared=True))
-    (tmp_path / "runtime").mkdir()
-    with log_file(tmp_path / "runtime" / LOCK, "a") as lock:
+    (tmp_path / "runtime" / "onetool").mkdir(parents=True)
+    with log_file(tmp_path / "runtime" / "onetool" / LOCK, "a") as lock:
         assert try_lock(lock)
         async with Client(
             attach(config, tmp_path / "project", "attach.log"), timeout=20, mode=MODE
@@ -350,8 +371,8 @@ async def test_one_client_cannot_change_the_shared_gateways_log_level(tmp_path: 
 
 
 def test_discovery_is_stale_without_its_lock(tmp_path: Path) -> None:
-    runtime = tmp_path / "runtime"
-    runtime.mkdir()
+    runtime = tmp_path / "runtime" / "onetool"
+    runtime.mkdir(parents=True)
     (runtime / DISCOVERY).write_text(json.dumps({"url": "u", "token": "t", "version": "0.0"}))
     assert discover(runtime) is None  # Nobody holds the lock: left from a crash.
     if sys.platform == "win32":
@@ -378,15 +399,15 @@ async def test_an_attach_client_reattaches_to_a_restarted_gateway(tmp_path: Path
         with pytest.raises(ToolError):
             await client.call_tool("execute", {"code": "return 2"})
         assert (await client.call_tool("execute", {"code": "return 3"})).content[-1].text == "3"
-        again = discover(tmp_path / "runtime")
+        again = discover(tmp_path / "runtime" / "onetool")
         assert again is not None and again["auto_started"] and again["token"] != info["token"]
 
 
 def test_a_starting_gateway_waits_out_an_attach_checking_the_lock(tmp_path: Path) -> None:
     if sys.platform == "win32":
         pytest.skip("no file locks on Windows")
-    runtime = tmp_path / "runtime"
-    runtime.mkdir()
+    runtime = tmp_path / "runtime" / "onetool"
+    runtime.mkdir(parents=True)
     checking = log_file(runtime / LOCK, "a")
     assert try_lock(checking)
     threading.Timer(0.05, checking.close).start()  # discover() lets go at once
@@ -395,6 +416,30 @@ def test_a_starting_gateway_waits_out_an_attach_checking_the_lock(tmp_path: Path
         assert discover(runtime) is not None
     finally:
         gateway.close()
+
+
+async def test_a_client_server_without_cwd_works_in_its_own_runtime_folder(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "onetool.yaml"
+    server = stdio(Path("events.jsonl"), share="client")  # Written in its working folder
+    config.write_text(config_yaml({"servers": {"c": server}}, shared=True))
+    work = tmp_path / "runtime" / "onetool" / "work"
+    async with (
+        shared_gateway(config),
+        Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as first,
+        Client(attach(config, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as second,
+    ):
+        for client in (first, second):
+            await execute(client, "return await c.counter()")
+        assert len(list(work.glob("*/events.jsonl"))) == 2, "one folder per client"
+        assert not (tmp_path / "events.jsonl").exists()
+        await first.call_tool("onetool_servers", {"action": "restart", "name": "c"})
+
+        async def one_left() -> bool:  # The restarted instance's folder goes with it
+            return len(list(work.iterdir())) == 1
+
+        await eventually(one_left)
 
 
 async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) -> None:
@@ -408,8 +453,8 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         config_yaml(
             {
                 # Long enough that a loaded test run keeps the instances it still uses.
-                "shared": {"idle_timeout_seconds": 4, "project_roots": [str(tmp_path)]},
-                "session": {"idle_timeout_seconds": 4},
+                "shared": {"instance_idle_seconds": 4, "project_roots": [str(tmp_path)]},
+                "session": {"idle_seconds": 4},
                 "servers": {
                     "g": stdio(share="gateway"),
                     "p": stdio(relative, share="project"),
@@ -458,8 +503,8 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         )
         assert again["count"] == 1 and again["pid"] != client[1]
 
-        # Project and client instances nobody uses close after shared.idle_timeout_seconds,
-        # and Python sessions after session.idle_timeout_seconds, without another execution:
+        # Project and client instances nobody uses close after shared.instance_idle_seconds,
+        # and Python sessions after session.idle_seconds, without another execution:
         # a client that goes away is never announced.
         await first.call_tool("execute", {"code": "return 0"})
         assert await session_active()
@@ -754,8 +799,8 @@ async def test_cli_exit_codes(tmp_path: Path) -> None:
 
     # Sharing on, and a discovery file whose gateway holds the lock but does not answer.
     config.write_text(config_yaml({"servers": {"alpha": stdio()}}, shared=True))
-    runtime = tmp_path / "runtime"
-    runtime.mkdir()
+    runtime = tmp_path / "runtime" / "onetool"
+    runtime.mkdir(parents=True)
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
         port = closed.getsockname()[1]
@@ -838,9 +883,9 @@ async def test_plain_serve_starts_one_gateway_that_exits_when_idle(tmp_path: Pat
     another."""
     config = tmp_path / "onetool.yaml"
     config.write_text(
-        yaml.safe_dump({"version": 4, "shared": {"idle_exit_seconds": 1}, "servers": {}})
+        yaml.safe_dump({"version": 4, "shared": {"gateway_idle_seconds": 1}, "servers": {}})
     )
-    discovery = tmp_path / "runtime" / DISCOVERY
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     try:
         async with AsyncExitStack() as stack:
             transports = [attach(config, tmp_path / name, f"{name}.log") for name in ("one", "two")]
@@ -996,7 +1041,7 @@ def age(discovery: Path) -> None:
 async def test_a_newer_onetool_replaces_an_older_idle_gateway(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {}}, shared=True))
-    discovery = tmp_path / "runtime" / DISCOVERY
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     try:
         async with shared_gateway(config) as (old, _):
             age(discovery)
@@ -1018,7 +1063,7 @@ async def test_an_older_gateway_with_clients_is_left_running(tmp_path: Path) -> 
     config.write_text(config_yaml({"servers": {"agent": closing(out)}}, shared=True))
     async with shared_gateway(config) as (old, info):
         busy = await holder(info, "auto", tmp_path / "busy")
-        age(tmp_path / "runtime" / DISCOVERY)
+        age(tmp_path / "runtime" / "onetool" / DISCOVERY)
         async with Client(
             attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE
         ) as client:
@@ -1033,7 +1078,7 @@ async def test_an_older_gateway_with_clients_is_left_running(tmp_path: Path) -> 
 async def test_cli_starts_the_shared_gateway_and_reuses_it(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {}}, shared=True))
-    discovery = tmp_path / "runtime" / DISCOVERY
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     try:
         assert (await cli(config, "run", "-c", "return 1"))[:2] == (0, "1\n")
         started = json.loads(discovery.read_text())
@@ -1118,7 +1163,7 @@ async def test_sigterm_to_an_attach_client_is_its_departure(tmp_path: Path) -> N
 async def test_a_newer_gateway_is_never_replaced(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {}}, shared=True))
-    discovery = tmp_path / "runtime" / DISCOVERY
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     async with shared_gateway(config) as (newer, _):
         discovery.write_text(json.dumps({**json.loads(discovery.read_text()), "version": "999.0"}))
         async with Client(
@@ -1133,7 +1178,7 @@ async def test_replacing_signals_the_live_gateway_not_the_files_pid(tmp_path: Pa
     """A discovery file can name a crashed gateway's pid, now another process's."""
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {}}, shared=True))
-    discovery = tmp_path / "runtime" / DISCOVERY
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     bystander = await asyncio.create_subprocess_exec(
         sys.executable, "-c", "import time; time.sleep(60)"
     )

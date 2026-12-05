@@ -91,7 +91,7 @@ On a [shared gateway](operations.md#one-gateway-for-every-client), one process s
 
 ## Browser servers
 
-A browser holds one agent's pages, tabs and cookies, so each agent needs its own. These configs are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles. They work the same with sharing on or off:
+A browser holds one agent's pages, tabs and cookies, so each agent needs its own. A `share: client` stdio server also runs in its own temporary folder per agent, under `runtime/<config>/work/`, so screenshots and snapshots it writes there never mix, and the folder goes when the agent's copy closes. Playwright is one process for every agent and writes its output to `.playwright-mcp/` in the folder it runs in; `--output-max-size` caps it. These configs are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles. They work the same with sharing on or off:
 
 ```yaml
 version: 4

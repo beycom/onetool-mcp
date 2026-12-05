@@ -1,11 +1,11 @@
 """The shared gateway: its discovery file and lock, its bearer token, starting it in the
 background, who is connected, and the attach proxy.
 
-`onetool serve --shared` writes `runtime/gateway.json` (owner-only) and holds
-`runtime/gateway.lock` while it runs; a discovery file whose lock is free is stale.
+`onetool serve --shared` writes `runtime/<config>/gateway.json` (owner-only) and holds
+`runtime/<config>/gateway.lock` while it runs; a discovery file whose lock is free is stale.
 With sharing on, `onetool serve` starts that gateway when none runs, reads the file and
 relays one stdio client to it; the gateway exits once no client has been connected for
-`shared.idle_exit_seconds`.
+`shared.gateway_idle_seconds`.
 """
 
 from __future__ import annotations
@@ -159,11 +159,11 @@ class SharedGateway:
     def serve(
         self,
         app: ASGIApp,
-        idle_exit_seconds: float,
+        gateway_idle_seconds: float,
         departed: Callable[[str], Awaitable[None]],
     ) -> None:
         """Serve the app on the bound socket until a signal stops it, or until no request
-        has been open for `idle_exit_seconds`.
+        has been open for `gateway_idle_seconds`.
 
         FastMCP's Host and Origin guard is the app's outermost layer, so no FastMCP
         middleware sees its refusals; this wrapper does, and logs them. It also sees every
@@ -211,7 +211,7 @@ class SharedGateway:
             server.should_exit = True
 
         async def run() -> None:
-            presence.start(idle_exit_seconds, exit_idle, departed)
+            presence.start(gateway_idle_seconds, exit_idle, departed)
             await server.serve(sockets=[self.socket])
 
         asyncio.run(run())
@@ -228,7 +228,7 @@ class Presence:
     An attach process holds one request open while it is attached (the 2026-07-28 `listen`
     stream, or the 2025-11-25 GET stream), so when its count stays at zero for
     DEPARTURE_GRACE the client has gone, by exit or by kill. With no request open at all,
-    the gateway exits after `idle_exit_seconds`; any request cancels that.
+    the gateway exits after `gateway_idle_seconds`; any request cancels that.
     """
 
     def __init__(self, logger: logging.Logger):
@@ -238,18 +238,18 @@ class Presence:
         self.leaving: dict[str, asyncio.Task[None]] = {}
         self.idle: asyncio.Task[None] | None = None
         self.idle_exit_at: float | None = None  # Wall-clock time of the idle exit
-        self.idle_exit_seconds = 0.0
+        self.gateway_idle_seconds = 0.0
         self.exit: Callable[[], None] = lambda: None
         self.departed: Callable[[str], Awaitable[None]] | None = None
 
     def start(
         self,
-        idle_exit_seconds: float,
+        gateway_idle_seconds: float,
         exit: Callable[[], None],
         departed: Callable[[str], Awaitable[None]],
     ) -> None:
         """Start counting, inside the serving loop; the idle timer runs from the start."""
-        self.idle_exit_seconds, self.exit, self.departed = idle_exit_seconds, exit, departed
+        self.gateway_idle_seconds, self.exit, self.departed = gateway_idle_seconds, exit, departed
         self.wait_idle()
 
     @property
@@ -280,11 +280,11 @@ class Presence:
     def wait_idle(self) -> None:
         if self.departed is None:
             return  # Not serving yet.
-        self.idle_exit_at = time.time() + self.idle_exit_seconds
+        self.idle_exit_at = time.time() + self.gateway_idle_seconds
         self.idle = asyncio.create_task(self.exit_when_idle())
 
     async def exit_when_idle(self) -> None:
-        await asyncio.sleep(self.idle_exit_seconds)
+        await asyncio.sleep(self.gateway_idle_seconds)
         self.exit()
 
     async def depart(self, client: str) -> None:

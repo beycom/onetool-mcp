@@ -194,7 +194,7 @@ class Server(StrictModel):
         return value
 
     enabled: bool = True
-    timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 30
+    timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 60
 
 
 # True passes OneTool's whole environment to the server; a list passes just those names,
@@ -290,9 +290,9 @@ ServerEntry = Annotated[
 
 
 class Execution(StrictModel):
-    timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 60
+    timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 300
     max_output_bytes: Annotated[int, Field(ge=1024, le=1048576)] = 65536
-    max_tool_calls: Annotated[int, Field(ge=1, le=1000)] = 50
+    max_tool_calls: Annotated[int, Field(ge=1, le=1000)] = 100
     # How long reload, disable and restart let running calls finish before cancelling them.
     drain_seconds: Annotated[float, Field(ge=0, le=60, allow_inf_nan=False)] = 5
 
@@ -301,7 +301,7 @@ class SessionConfig(StrictModel):
     """Persistent Python sessions: the caller's own, and named ones any caller can reach."""
 
     enabled: bool = True
-    idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
+    idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
     max_memory_bytes: Annotated[int, Field(ge=1_000_000, le=4_000_000_000)] = 100_000_000
     max_host_calls: Annotated[int, Field(ge=1, le=100_000)] = 100_000
     # Live sessions, each holding one Monty worker of about 5 MiB.
@@ -315,11 +315,11 @@ class SharedConfig(StrictModel):
 
     enabled: bool = True
     project_roots: list[str] | None = None
-    idle_timeout_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
-    idle_exit_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 600
+    instance_idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
+    gateway_idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 600
 
 
-class StatsConfig(StrictModel):
+class UsageConfig(StrictModel):
     """Usage counts: one file per UTC day under runtime/stats, kept retention_days days."""
 
     enabled: bool = True
@@ -329,8 +329,8 @@ class StatsConfig(StrictModel):
 class LoggingConfig(StrictModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     # Off by default; a path is relative to the config's folder, such as
-    # runtime/logs/onetool.log. `none` turns off a file an included config set.
-    file: str | None = None
+    # runtime/logs/onetool.log. `false` turns off a file an included config set.
+    file: str | Literal[False] | None = None
     format: Literal["text", "json"] = "text"
 
 
@@ -362,7 +362,7 @@ class GatewayConfig(StrictModel):
     client_hints: bool = True
     mode: Mode = "code"
     # How search hits and server listings show arguments: names, or each one's meaning.
-    search_return_args: Literal["names", "full"] = "names"
+    argument_detail: Literal["names", "full"] = "names"
     # Run a call written with a tool's upstream name, or its server's name twice, with a notice.
     accept_upstream_tool_names: bool = False
     # Answer tool lists and search from a small cache, and start a server on first use.
@@ -372,7 +372,7 @@ class GatewayConfig(StrictModel):
     execution: Execution = Field(default_factory=Execution)
     session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
-    stats: StatsConfig = Field(default_factory=StatsConfig)
+    usage: UsageConfig = Field(default_factory=UsageConfig)
     shared: SharedConfig = Field(default_factory=SharedConfig)
 
     @field_validator("version")
@@ -524,8 +524,10 @@ class LoadedConfig:
 
     @property
     def runtime(self) -> Path:
-        """The folder beside the config that holds cache, results, usage counts and logs."""
-        return self.path.parent / "runtime"
+        """This config's own folder for its gateway, cache, results and usage counts:
+        runtime/<config file name without extension>/ beside it, so two configs in one
+        folder never share a gateway."""
+        return self.path.parent / "runtime" / self.path.stem
 
     def with_server(self, name: str, candidate: LoadedConfig) -> LoadedConfig:
         """This config with one server's definition, and what it needs, from `candidate`.
@@ -778,10 +780,9 @@ def load_config(
             errors[name] = detail
             resolved[name] = server
     logging = model.logging
-    if logging.file in (None, "none"):
+    if logging.file is None or logging.file is False:
         logging = logging.model_copy(update={"file": None})
     else:
-        assert logging.file is not None
         declared = "file" in logging.model_fields_set
         folder = composed.origin(("logging", "file")).parent if declared else path.parent
         where = f"{composed.location(('logging', 'file'))} logging.file"
@@ -820,7 +821,7 @@ _KEYS = {
         Execution,
         SessionConfig,
         SharedConfig,
-        StatsConfig,
+        UsageConfig,
         OAuthConfig,
         BasicAuth,
     )

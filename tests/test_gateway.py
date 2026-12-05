@@ -22,6 +22,11 @@ FIXTURE = Path(__file__).parent / "fixtures/fixture_server.py"
 MODE: Any = os.environ.get("ONETOOL_TEST_MODE", "auto")
 
 
+def runtime_of(directory: Path, config: str = "config with spaces") -> Path:
+    """The runtime folder of a config in `directory`: runtime/<config file stem>/."""
+    return directory / "runtime" / config
+
+
 def config_yaml(data: dict[str, Any], *, shared: bool = False) -> str:
     """A test config with sharing pinned: off unless the test shares, so no test starts a
     background gateway it did not ask for. A `shared.enabled` in `data` wins."""
@@ -439,7 +444,7 @@ async def test_status_imports_and_failures_are_lazy_and_cached(tmp_path: Path) -
         assert first["sandbox"]["imports"] == again["sandbox"]["imports"] == {"json": True}
         assert missing["sandbox"]["imports"] == {"uuid": False}
         assert not events.exists()
-        assert first["config"]["sources"] and first["sandbox"]["limits"]["max_tool_calls"] == 50
+        assert first["config"]["sources"] and first["sandbox"]["limits"]["max_tool_calls"] == 100
         unavailable = await execute(
             client, 'return await call_tool("alpha_add", {})', raise_on_error=False
         )
@@ -480,8 +485,8 @@ def test_each_unknown_outcome_is_logged_counted_and_never_replayed() -> None:
     logger.addHandler(handler := logging.Handler())
     handler.emit = events.append  # type: ignore[method-assign]
     counted: list[tuple[Any, ...]] = []
-    stats = SimpleNamespace(call=lambda *a: counted.append(a))
-    gateway = SimpleNamespace(logger=logger, stats=stats)
+    usage = SimpleNamespace(call=lambda *a: counted.append(a))
+    gateway = SimpleNamespace(logger=logger, usage=usage)
     backend = SimpleNamespace(name="alpha", gateway=gateway, renamed={})
     calls = BackendCalls(backend)  # type: ignore[arg-type]
     context = MiddlewareContext(message=mt.CallToolRequestParams(name="add", arguments={}))

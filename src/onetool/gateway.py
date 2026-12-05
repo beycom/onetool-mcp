@@ -429,7 +429,7 @@ class Gateway:
             owner=identity.caller_id,
         )
         self.operations = Operations(self)
-        self.stats = Usage(self)
+        self.usage = Usage(self)
         self.backends = self.build_backends(config)
         self.protection.refresh()
         self.sandbox = OneToolSandbox(self)
@@ -582,7 +582,7 @@ class Gateway:
         names = [name for name, backend in self.backends.items() if backend.enabled]
         return f"await {names[0] if names else 'github'}.<tool>(arg=value)"
 
-    def usage(self) -> str:
+    def call_form(self) -> str:
         return (
             f"{self.example()}, with the server name, a dot and the tool name as search shows "
             "it; await call_tool(exact_name, arguments) for names that are not Python names"
@@ -643,11 +643,11 @@ class Gateway:
         """Close the project and client instances of servers, and the Python sessions, no
         client has used lately."""
         while True:
-            idle = self.config.model.shared.idle_timeout_seconds
+            idle = self.config.model.shared.instance_idle_seconds
             await asyncio.sleep(min(60, idle / 2))
             for backend in list(self.backends.values()):
                 await backend.expire(idle)
-            await self.sandbox.expire(self.config.model.session.idle_timeout_seconds)
+            await self.sandbox.expire(self.config.model.session.idle_seconds)
 
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))
@@ -770,7 +770,7 @@ def serve(config: LoadedConfig, notice: Unavailable | None = None) -> None:
 
 def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
     """Serve every client over Streamable HTTP on 127.0.0.1, behind a per-start token,
-    until stopped or idle for `shared.idle_exit_seconds`."""
+    until stopped or idle for `shared.gateway_idle_seconds`."""
     # uvicorn shuts down gracefully on SIGTERM, then raises it again; as an exception
     # instead of the default exit, this cleanup still runs.
     stop_on_sigterm()
@@ -786,7 +786,7 @@ def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
             )
             shared.serve(
                 gateway.server.http_app(transport="http", host_origin_protection=True),
-                config.model.shared.idle_exit_seconds,
+                config.model.shared.gateway_idle_seconds,
                 gateway.client_left,
             )
         finally:

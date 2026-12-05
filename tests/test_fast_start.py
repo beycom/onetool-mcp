@@ -9,15 +9,15 @@ from typing import Any
 import pytest
 import yaml
 from mcp.shared.exceptions import MCPError
-from test_gateway import MODE, connected, eventually, execute, plain_secrets, stdio
+from test_gateway import MODE, connected, eventually, execute, plain_secrets, runtime_of, stdio
 
 from onetool.cache import FORMAT
 
 SECRET = "cache-secret-value-0123"
 
 
-def cache_file(directory: Path, server: str = "alpha") -> Path:
-    return directory / "runtime" / "cache" / "tools" / f"{server}.json"
+def cache_file(directory: Path, server: str = "alpha", config: str = "config with spaces") -> Path:
+    return runtime_of(directory, config) / "cache" / "tools" / f"{server}.json"
 
 
 def started(events: Path) -> int:
@@ -190,9 +190,9 @@ async def test_an_unchanged_listing_leaves_the_cache_file_alone(tmp_path: Path) 
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
             await asyncio.gather(*gateway.backends["alpha"].checks)
-            saved = cache_file(tmp_path).stat().st_mtime_ns
+            saved = cache_file(tmp_path, config="onetool").stat().st_mtime_ns
             assert [prompt.name for prompt in await client.list_prompts()] == ["alpha_greeting"]
-            assert cache_file(tmp_path).stat().st_mtime_ns == saved
+            assert cache_file(tmp_path, config="onetool").stat().st_mtime_ns == saved
 
 
 async def test_reentering_an_open_connection_keeps_a_failure(tmp_path: Path) -> None:
@@ -338,7 +338,7 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
     await asyncio.gather(*(agent(index) for index in range(3)))
     for server in ("alpha", "beta"):
         assert json.loads(cache_file(folder, server).read_text())["tools"]
-    days = sorted((folder / "runtime" / "stats").glob("usage-*.jsonl"))
+    days = sorted((runtime_of(folder) / "stats").glob("usage-*.jsonl"))
     records = [json.loads(line) for day in days for line in day.read_text().splitlines()]
     assert sum(record.get("type") == "call" for record in records) == 30
     assert all(record["client"] for record in records if record.get("type") == "call")

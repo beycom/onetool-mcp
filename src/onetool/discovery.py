@@ -273,7 +273,7 @@ class Discovery:
                 }
             )
         notes = written_notes(item, properties)
-        if self.gateway.config.model.search_return_args == "full":
+        if self.gateway.config.model.argument_detail == "full":
             # Every argument with its meaning; a description the user wrote wins.
             notes = {
                 name: argument_line(
@@ -423,7 +423,7 @@ class Discovery:
                 if gateway.shared is None
                 else {"role": "shared", "clients": len(gateway.shared.presence.clients)},
                 "servers": overview(),
-                "usage": gateway.usage(),
+                "usage": gateway.call_form(),
                 "rules": [
                     "return selects the answer; print is for diagnostics, captured and bounded",
                     "ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and "

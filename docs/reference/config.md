@@ -17,11 +17,11 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `fast_start` | `true` | Answer tool lists and search from the [cache](../learn/operations.md#fast-start) |
 | `client_hints` | `true` | See [client hints](#client-hints) |
 | `accept_upstream_tool_names` | `false` | Run a Python call written with a tool's upstream name, or with its server's name twice, when it means exactly one tool, with a notice naming the right call; see [fix awkward names](../learn/servers.md#choose-which-tools-the-model-sees) |
-| `search_return_args` | `names` | `full` lists every argument in search hits and server listings, with its type, whether it is required or its default, and the first sentence of its description; a description you wrote wins. A search reply stays near 4,000 characters, so fewer hits fit: on the fixture servers the median reply is 871 bytes either way and the largest grows from 1,923 to 2,089. See [find a tool](../learn/python.md#find-a-tool) |
+| `argument_detail` | `names` | `full` lists every argument in search hits and server listings, with its type, whether it is required or its default, and the first sentence of its description; a description you wrote wins. A search reply stays near 4,000 characters, so fewer hits fit: on the fixture servers the median reply is 871 bytes either way and the largest grows from 1,923 to 2,089. See [find a tool](../learn/python.md#find-a-tool) |
 | `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server and every started HTTP server. Never masked. |
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
 | `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
-| `execution`, `session`, `logging`, `stats`, `shared` | | See below |
+| `execution`, `session`, `logging`, `usage`, `shared` | | See below |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
@@ -32,7 +32,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Include the server |
-| `timeout_seconds` | `30` | Per-call timeout, up to 3,600; also how long OneTool waits for a started HTTP server to listen |
+| `timeout_seconds` | `60` | Per-call timeout, up to 3,600; also how long OneTool waits for a started HTTP server to listen |
 | `description` | none | One line the model reads first; `check-config` warns when an enabled server has none |
 | `instructions` | none | Usage rules shown under the server's heading |
 | `source` | none | Where the server comes from, for you |
@@ -53,7 +53,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 | --- | --- | --- |
 | `command` | required | Executable name, found on PATH, or a path relative to the folder of the config file that declares it, or starting `~/` |
 | `args` | `[]` | Arguments, passed without a shell |
-| `cwd` | none | The child's working folder, relative to the folder of the config file that declares it, or starting `~/`. On a shared gateway, a `share: client` server with a `cwd` runs in a temporary subfolder of it per client, removed with everything in it when that client's instance closes. An argument that names an existing file or folder in `cwd` is passed as its full path, so it is still found from the subfolder |
+| `cwd` | the config's folder; the project folder for `share: project` | The child's working folder, relative to the folder of the config file that declares it, or starting `~/`. A `share: client` server runs in a temporary folder per client: a subfolder of `cwd`, or without one of `runtime/<config>/work/`, removed with everything in it when that client's instance closes. An argument that names an existing file or folder in `cwd` is passed as its full path, so it is still found from the subfolder |
 | `env` | `{}` | Extra environment variables for the child |
 | `secrets` | none | Names of secrets, such as `[BRAVE_API_KEY]`, each passed to the child under its own name; the same as `env: {NAME: ${NAME}}`, and a name may not also be in `env` |
 | `inherit_env` | `false` | `true` passes OneTool's whole environment to the child; a list of names (letters, digits and underscores, not starting with a digit), such as `[SSH_AUTH_SOCK]`, passes just those that are set, masked like secrets |
@@ -90,24 +90,24 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 
 | Key | Default | Range and meaning |
 | --- | --- | --- |
-| `execution.timeout_seconds` | `60` | Up to 3,600; one deadline for the whole execution |
-| `execution.max_tool_calls` | `50` | 1 to 1,000 calls per execution |
+| `execution.timeout_seconds` | `300` | Up to 3,600; one deadline for the whole execution |
+| `execution.max_tool_calls` | `100` | 1 to 1,000 calls per execution |
 | `execution.max_output_bytes` | `65536` | 1,024 to 1,048,576; larger results become a receipt |
 | `execution.drain_seconds` | `5` | 0 to 60; how long reload, disable and restart let running calls finish |
 | `session.enabled` | `true` | Keep Python sessions between `execute` calls |
-| `session.idle_timeout_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
+| `session.idle_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
 | `session.max_memory_bytes` | `100000000` | 1,000,000 to 4,000,000,000 |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
 | `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), counting every client's, about 5 MiB each; the least recently used idle one is replaced |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `ONETOOL_LOG_LEVEL` overrides it |
-| `logging.file` | none | A log file path relative to the folder of the config file that sets it, or starting `~/`; `none` turns off a file an included config set |
+| `logging.file` | none | A log file path relative to the folder of the config file that sets it, or starting `~/`; `false` turns off a file an included config set, and `none` is an ordinary file name |
 | `logging.format` | `text` | `text` or `json` |
-| `stats.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
-| `stats.retention_days` | `7` | 1 to 366 |
+| `usage.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
+| `usage.retention_days` | `7` | 1 to 366 |
 | `shared.project_roots` | any folder | Folders a shared gateway's clients may work in; a project folder outside them is refused. Relative to the folder of the config file that sets them, or starting `~/` |
 | `shared.enabled` | `true` | `serve` starts or attaches to one [shared gateway](../learn/operations.md#one-gateway-for-every-client); `false` runs a private gateway per client |
-| `shared.idle_timeout_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
-| `shared.idle_exit_seconds` | `600` | Up to 86,400; a shared gateway exits this long after its last request closes |
+| `shared.instance_idle_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
+| `shared.gateway_idle_seconds` | `600` | Up to 86,400; a shared gateway exits this long after its last request closes |
 
 Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format` need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
 
@@ -137,7 +137,7 @@ Two more names are OneTool's own, filled for each server instance:
 - `${ONETOOL_CLIENT}` is the client's ID: on a shared gateway the attach process's, made when it starts, and on a private gateway one per process. It works only in a stdio server's `env`, `args` and `cwd`, and gives that server `share: client` unless it sets `share`; another `share`, or the variable anywhere else, is a config error, because one value belongs to one instance. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
 - `${ONETOOL_PORT}` is a free loopback port, chosen when OneTool [starts an HTTP server](../learn/servers.md#a-local-http-server-onetool-starts). It works only in that server's `url` and `args`.
 
-Like `ONETOOL_PROJECT`, neither may be defined in `env` or the secrets file.
+Like `ONETOOL_PROJECT`, neither may be defined in `env` or the secrets file. None of the three takes a `:-default`, because OneTool sets each one.
 
 ## Includes
 

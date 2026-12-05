@@ -12,10 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from test_gateway import config_yaml, connected, execute, local, stdio
+from test_gateway import config_yaml, connected, execute, local, runtime_of, stdio
 
 from onetool import usage
-from onetool.config import StatsConfig
+from onetool.config import UsageConfig
 from onetool.diagnostics import Identity
 
 SECRET = "usage-secret-value-0123"
@@ -23,12 +23,12 @@ SECRET = "usage-secret-value-0123"
 
 def usage_text(directory: Path) -> str:
     """Every day file's lines, oldest day first."""
-    days = sorted((directory / "runtime" / "stats").glob("usage-*.jsonl"))
+    days = sorted((runtime_of(directory) / "stats").glob("usage-*.jsonl"))
     return "".join(day.read_text() for day in days)
 
 
 def day_file(directory: Path, day: date) -> Path:
-    return directory / "runtime" / "stats" / f"usage-{day.isoformat()}.jsonl"
+    return runtime_of(directory) / "stats" / f"usage-{day.isoformat()}.jsonl"
 
 
 def record(day: date, tool: str = "alpha_add") -> str:
@@ -44,11 +44,11 @@ def record(day: date, tool: str = "alpha_add") -> str:
 
 def stub(directory: Path, **stats: object) -> usage.Usage:
     """Usage on its own, for the disk rules; real-client tests cover the reports."""
-    model = SimpleNamespace(stats=StatsConfig.model_validate(stats))
+    model = SimpleNamespace(usage=UsageConfig.model_validate(stats))
     gateway = SimpleNamespace(
         config=SimpleNamespace(
-            path=directory / "onetool.yaml",
-            runtime=directory / "runtime",
+            path=directory / "config with spaces.yaml",
+            runtime=runtime_of(directory),
             model=model,
             server_sources={},
         ),
@@ -139,7 +139,7 @@ async def test_stats_settings_apply_on_reload(tmp_path: Path) -> None:
 
         async def reload(**stats: object) -> None:
             edited = yaml.safe_load(config.read_text())
-            config.write_text(yaml.safe_dump({**edited, "stats": stats}))
+            config.write_text(yaml.safe_dump({**edited, "usage": stats}))
             assert not (await client.call_tool("onetool_reload", {})).is_error
 
         await reload(retention_days=2)
@@ -150,7 +150,7 @@ async def test_stats_settings_apply_on_reload(tmp_path: Path) -> None:
             "enabled": False
         }
         off = await execute(client, "return await ot.get_usage()", raise_on_error=False)
-        assert off.is_error and "stats.enabled" in str(off.content)
+        assert off.is_error and "usage.enabled" in str(off.content)
         await execute(client, "return await alpha.add(a=1, b=1)")
         assert usage_text(tmp_path) == lines, "recording off writes nothing and deletes nothing"
 
@@ -160,7 +160,7 @@ def test_records_go_to_each_utc_day_and_old_days_are_deleted(
 ) -> None:
     counts = stub(tmp_path)
     midnight = datetime(2026, 12, 3, tzinfo=UTC).timestamp()
-    folder = tmp_path / "runtime" / "stats"
+    folder = runtime_of(tmp_path) / "stats"
     folder.mkdir(parents=True)
     for back in (6, 7, 30):
         day_file(tmp_path, date(2026, 12, 2) - timedelta(days=back)).write_text(

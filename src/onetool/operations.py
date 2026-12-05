@@ -109,7 +109,7 @@ class Operations:
             finally:
                 self.accepting = True
             gateway.apply_log_level()
-            gateway.stats.prune()  # A lower retention_days applies at once.
+            gateway.usage.prune()  # A lower retention_days applies at once.
             log_event(
                 gateway.logger,
                 "config_reloaded",

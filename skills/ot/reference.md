@@ -203,12 +203,12 @@ Defaults; the user's config can change them.
 
 | Setting | Default |
 | --- | --- |
-| `execution.timeout_seconds` | 60 |
+| `execution.timeout_seconds` | 300 |
 | `execution.max_output_bytes` | 65536 |
-| `execution.max_tool_calls` | 50 |
+| `execution.max_tool_calls` | 100 |
 | `execution.drain_seconds` | 5 |
 | `session.enabled` | True |
-| `session.idle_timeout_seconds` | 1800 |
+| `session.idle_seconds` | 1800 |
 | `session.max_memory_bytes` | 100000000 |
 | `session.max_host_calls` | 100000 |
 | `session.max_sessions` | 16 |

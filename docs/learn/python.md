@@ -14,7 +14,7 @@ Each hit has:
 
 - `call`, the exact line to write, with the required arguments, such as `await alpha.add(a=..., b=...)`;
 - `optional`, up to three optional argument names and how many more there are;
-- `arguments`, what an argument means, when you described it in the config. With `search_return_args: full`, every argument is listed instead of `optional`: its type, whether it is required or its default, and the first sentence of its description;
+- `arguments`, what an argument means, when you described it in the config. With `argument_detail: full`, every argument is listed instead of `optional`: its type, whether it is required or its default, and the first sentence of its description;
 - `returns`, what Python receives;
 - the first sentence of the description, or the whole description if you wrote one in the config;
 - `marks`, the server's `read_only` and `destructive` flags.
@@ -81,7 +81,7 @@ return {"gathered": [first["value"], second["value"]], "batch": [i["status"] for
 
 A batch takes `(name, arguments)` pairs, or mappings with `tool` and `arguments`, and runs up to `concurrency` at a time (4 by default, at most 16). Each item comes back in order with `index`, `tool`, `status` and `value` or `error`. `status` is `ok`, `error`, `cancelled` for an item that never started, or `unknown` for one interrupted after it started. One failure doesn't stop the others. With `asyncio.gather`, wrap each call in `try` yourself, because `return_exceptions=True` is not supported.
 
-Every call in one execution counts against `execution.max_tool_calls` (50 by default), and they all share one deadline.
+Every call in one execution counts against `execution.max_tool_calls` (100 by default), and they all share one deadline.
 
 ## Keep state between calls
 
@@ -99,7 +99,7 @@ return totals
 
 The second call returns `{"seen": 1}`. Concurrent executions queue on the one session and share its names.
 
-The session is cleared after a time or memory limit, a cancelled or timed-out execution, `session.max_host_calls` calls, `session.idle_timeout_seconds` of idle time (30 minutes by default) or `onetool_reload`. The next result then starts with a line saying why. Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
+The session is cleared after a time or memory limit, a cancelled or timed-out execution, `session.max_host_calls` calls, `session.idle_seconds` of idle time (30 minutes by default) or `onetool_reload`. The next result then starts with a line saying why. Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
 
 ### Named sessions
 
@@ -115,7 +115,7 @@ Pass `"session": "<name>"` to `execute` to run in a named session instead of you
 
 On a [shared gateway](operations.md#one-gateway-for-every-client), each client has its own session and a named session is shared by every client, so two agents can hand work over the same way. A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once. Each session has its own lock: a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
 
-At most `session.max_sessions` sessions (16 by default) are live at once, each holding a Python worker of about 5 MiB. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs. A session idle for `session.idle_timeout_seconds` frees its worker without waiting for its next call.
+At most `session.max_sessions` sessions (16 by default) are live at once, each holding a Python worker of about 5 MiB. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs. A session idle for `session.idle_seconds` frees its worker without waiting for its next call.
 
 ## The Python subset
 
@@ -147,7 +147,7 @@ return await results.query(saved["handle"], expression="items[0].count")
 
 Its actions (`read`, `grep`, `slice`, `outline`, `query`, `write`, `append`, `list`, `describe`, `delete` and `purge`) are listed in [tools](../reference/tools.md).
 
-None of these reruns the original call. The files live under `runtime/results/` beside the config, one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 256 MiB, drops the oldest files first, and does not keep a single result over 16 MiB. Handles last until the process exits, and an orderly exit deletes the folder.
+None of these reruns the original call. The files live under `runtime/<config>/results/` beside the config (`<config>` is the config file's name without its extension), one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 256 MiB, drops the oldest files first, and does not keep a single result over 16 MiB. Handles last until the process exits, and an orderly exit deletes the folder.
 
 Better still, filter inside the `execute` that fetched the data, and return only the answer.
 
@@ -198,7 +198,7 @@ A local variable or built-in with a server's name hides that server: after `alph
 
 ## Time limits and unknown outcomes
 
-One deadline, `execution.timeout_seconds`, covers the whole execution, including every call it makes; each call gets the smaller of its server's timeout and the time left. Loops that run too long are stopped.
+One deadline, `execution.timeout_seconds` (300 seconds by default), covers the whole execution, including every call it makes; each call gets the smaller of its server's timeout and the time left. Loops that run too long are stopped.
 
 !!! warning "Never repeat a call whose outcome is unknown"
     If a call is cancelled, times out or loses its connection after it was sent, it may have happened. OneTool never retries it, and neither should the model, even for a call that looks read-only. Check the target's state, or ask its owner, before doing anything else.

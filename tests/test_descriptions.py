@@ -56,11 +56,11 @@ async def test_a_hit_is_small_and_the_reply_is_bounded(tmp_path: Path) -> None:
         assert len(json.dumps(wide["tools"])) <= 4000 or len(wide["tools"]) == 1
 
 
-async def test_search_return_args_full_shows_what_each_argument_means(tmp_path: Path) -> None:
-    """`search_return_args: full`: every argument with its type, required or default, and
+async def test_argument_detail_full_shows_what_each_argument_means(tmp_path: Path) -> None:
+    """`argument_detail: full`: every argument with its type, required or default, and
     the server's first sentence; a description the user wrote wins."""
     alpha = stdio(tools={"configure": {"arguments": {"o2": {"description": "Written."}}}})
-    data = {"search_return_args": "full", "servers": {"alpha": alpha}}
+    data = {"argument_detail": "full", "servers": {"alpha": alpha}}
     async with local(tmp_path, data) as (client, _, _):
         hit = (await client.call_tool("search", {"query": "configure setting"})).data["tools"][0]
         assert "optional" not in hit

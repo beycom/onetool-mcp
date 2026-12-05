@@ -299,7 +299,7 @@ class Preflight:
                 kind = "unknown_parameter"
             else:
                 kind = self.gateway.discovery.kind(first.get("tool") or "")
-            self.gateway.stats.stumble(kind, first.get("tool"))
+            self.gateway.usage.stumble(kind, first.get("tool"))
             log_event(self.gateway.logger, "preflight_refused", level=logging.DEBUG, kind=kind)
             raise InvalidCall(
                 f"Preflight line {first['line']}, column {first['column']}: {detail}; "

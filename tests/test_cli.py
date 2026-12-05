@@ -179,7 +179,7 @@ def test_runtime_folder_is_beside_the_config(tmp_path: Path) -> None:
 
     config = tmp_path / "onetool.yaml"
     config.write_text("version: 4\nservers: {}\n")
-    assert load_config(config).runtime == tmp_path / "runtime"
+    assert load_config(config).runtime == tmp_path / "runtime" / config.stem
 
 
 def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(

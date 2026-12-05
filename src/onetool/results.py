@@ -91,7 +91,7 @@ PREVIEW_BYTES = 2048
 
 
 class ResultFiles:
-    """Large results, as files under runtime/results beside the config.
+    """Large results, as files under runtime/<config>/results beside the config.
 
     Each process writes to its own `<pid>-<token>/` folder and holds `<pid>-<token>.lock`
     while it runs, so a later start can delete what a crashed process left behind.

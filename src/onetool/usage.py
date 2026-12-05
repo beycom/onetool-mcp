@@ -1,7 +1,7 @@
 """Usage counts: one JSON line per completed upstream call or call-form mistake.
 
-One file per UTC day, runtime/stats/usage-YYYY-MM-DD.jsonl under the config file's folder,
-kept for `stats.retention_days`. Names and numbers only: never code, arguments, results or
+One file per UTC day, runtime/<config>/stats/usage-YYYY-MM-DD.jsonl under the config file's folder,
+kept for `usage.retention_days`. Names and numbers only: never code, arguments, results or
 secret values. Aggregated on read, off the event loop: a finished day is totalled once per
 process, so a read parses only today's file and any finished day that changed.
 """
@@ -136,7 +136,7 @@ class Usage:
 
     @property
     def settings(self) -> Any:
-        return self.gateway.config.model.stats
+        return self.gateway.config.model.usage
 
     def day_file(self, day: date) -> Path:
         return self.folder / f"usage-{day.isoformat()}.jsonl"
@@ -263,7 +263,7 @@ class Usage:
         """
         if not self.settings.enabled:
             raise ToolError(
-                f"Usage counts are off: stats.enabled is false in {self.gateway.config.path}"
+                f"Usage counts are off: usage.enabled is false in {self.gateway.config.path}"
             )
         if period not in PERIODS:
             raise ValueError("period must be one of: " + ", ".join(PERIODS))

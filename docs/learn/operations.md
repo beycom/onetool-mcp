@@ -38,7 +38,9 @@ When a reload or a server action changes what the client lists, the reply says `
 
 ## Fast start
 
-OneTool keeps a small copy of each server's tool list in `runtime/cache/tools/<server>.json` beside the config. The same file keeps the server's prompts, resources and resource templates. A start answers the client's tool list, every search and every prompt, resource or template listing from those files, and a listing never starts a server. A server starts when one of its tools is first called, or one of its prompts fetched or resources read. A server with no file yet lists no prompts or resources until it has been read once, by a search, a call or `refresh`. On a 12-server config, the first search took 3.2 s without the cache and 21 ms with it ([benchmarks](../results/benchmarks.md)).
+Everything OneTool writes for a config goes in that config's own runtime folder, `runtime/<config>/` beside it, where `<config>` is the file name without its extension: `.onetool/runtime/onetool/` for `.onetool/onetool.yaml`. Two configs in one folder never share a gateway, cache, results or usage counts.
+
+OneTool keeps a small copy of each server's tool list in `runtime/<config>/cache/tools/<server>.json`. The same file keeps the server's prompts, resources and resource templates. A start answers the client's tool list, every search and every prompt, resource or template listing from those files, and a listing never starts a server. A server starts when one of its tools is first called, or one of its prompts fetched or resources read. A server with no file yet lists no prompts or resources until it has been read once, by a search, a call or `refresh`. On a 12-server config, the first search took 3.2 s without the cache and 21 ms with it ([benchmarks](../results/benchmarks.md)).
 
 The files hold each tool's name, description, argument schema, marks and return shape, and each prompt, resource and template entry, as the server sent them, plus the server's name, version, whether it offers prompts and resources, and a fingerprint of how it starts. They never hold config values, credentials, results or logins. Your `rename_tools`, `include_tools`, `exclude_tools`, `proxy_tools` and `listing` rules run on them at every start, so hiding a tool takes effect without contacting the server.
 
@@ -48,7 +50,7 @@ Set `fast_start: false`, at the top level or on one server, to read servers at e
 
 ## Usage counts
 
-Every upstream call adds one line to that UTC day's file, `runtime/stats/usage-YYYY-MM-DD.jsonl` beside the config: the time, server, tool, outcome, duration, whether it came from Python or the client, and which client. A call refused before it was sent, such as a misspelled argument, is recorded as a stumble. Lines hold names and numbers only, never code, arguments, results or secrets. A busy day of 100,000 calls is about 20 MB, and files older than `stats.retention_days` (7) are deleted.
+Every upstream call adds one line to that UTC day's file, `runtime/<config>/stats/usage-YYYY-MM-DD.jsonl`: the time, server, tool, outcome, duration, whether it came from Python or the client, and which client. A call refused before it was sent, such as a misspelled argument, is recorded as a stumble. Lines hold names and numbers only, never code, arguments, results or secrets. A busy day of 100,000 calls is about 20 MB, and files older than `usage.retention_days` (7) are deleted.
 
 Read the counts with `ot.get_usage()` inside `execute`, or in the `usage` section of `onetool_get_status`:
 
@@ -87,9 +89,9 @@ Sharing is on by default. Give every MCP client the same registration, `onetool 
 
 The attach process starts no server and runs no Python. It relays its client to the gateway over one HTTP connection, tool-list changes included. In our measurements it starts in about 0.5 s, uses about 106 MiB and adds about 1.5 ms per call.
 
-While its client runs, the attach process keeps that connection open, which is how the gateway knows who is there. When the client exits or is killed, the connection closes. About 2 seconds later the gateway closes that client's `share: client` instances, running their `on_close`. A client that reconnects within those 2 seconds keeps them. Its Python session stays until `session.idle_timeout_seconds`.
+While its client runs, the attach process keeps that connection open, which is how the gateway knows who is there. When the client exits or is killed, the connection closes. About 2 seconds later the gateway closes that client's `share: client` instances, running their `on_close`. A client that reconnects within those 2 seconds keeps them. Its Python session stays until `session.idle_seconds`.
 
-The gateway exits `shared.idle_exit_seconds` (10 minutes) after its last request closes, and the next client starts a new one. This applies to a gateway you start yourself with `onetool serve --shared` too; set up to 86,400 seconds to keep one running longer. A client that connects by URL with the token, and each `onetool run`, `search` or `help` call, keeps the gateway running only while one of its requests is open. Between requests it does not count as connected, and its instances close after `shared.idle_timeout_seconds`.
+The gateway exits `shared.gateway_idle_seconds` (10 minutes) after its last request closes, and the next client starts a new one. This applies to a gateway you start yourself with `onetool serve --shared` too; set up to 86,400 seconds to keep one running longer. A client that connects by URL with the token, and each `onetool run`, `search` or `help` call, keeps the gateway running only while one of its requests is open. Between requests it does not count as connected, and its instances close after `shared.instance_idle_seconds`.
 
 To run private gateways instead, one per client, set:
 
@@ -106,7 +108,7 @@ If the gateway does not start within 10 seconds, the session serves privately an
 
 The auto-started gateway inherits the environment of the client that started it. Its servers get the usual default set (`PATH`, `HOME` and the rest) plus what `inherit_env` names. `${NAME}` resolves from the config and the secrets file, as in every mode, so which client started the gateway changes no value. A shell can use the gateway too: `onetool run`, `onetool search` and `onetool help` start it when none runs, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
 
-The shared gateway writes `runtime/gateway.json` beside the config, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, when it started, and whether a client started it. The gateway holds `runtime/gateway.lock` while it runs, and a second `--shared` for the same config fails.
+The shared gateway writes `runtime/<config>/gateway.json`, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, when it started, and whether a client started it. The gateway holds `runtime/<config>/gateway.lock` while it runs, and a second `--shared` for the same config fails.
 
 Each server's `share` setting decides how clients split it:
 
@@ -116,7 +118,7 @@ Each server's `share` setting decides how clients split it:
 | `project` (default with `${ONETOOL_PROJECT}`) | One per project folder | its `cwd`, or the project folder |
 | `client` | One per client | `<cwd>/<client ID>/` when `cwd` is set, else the gateway's folder |
 
-For an HTTP server an instance is an MCP session, not a process. Most servers hold no client state, so the default suits them; set `share` only for exceptions, such as a [browser](servers.md#browser-servers). A `project` or `client` instance also closes after `shared.idle_timeout_seconds` (30 minutes) unused. `onetool_servers` actions act on every instance of a server.
+For an HTTP server an instance is an MCP session, not a process. Most servers hold no client state, so the default suits them; set `share` only for exceptions, such as a [browser](servers.md#browser-servers). A `project` or `client` instance also closes after `shared.instance_idle_seconds` (30 minutes) unused. `onetool_servers` actions act on every instance of a server.
 
 What changes in a shared gateway:
 

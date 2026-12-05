@@ -74,7 +74,7 @@ async def test_large_result_and_error_are_retained_once(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     paths = []
     async with connected(
-        tmp_path, {"servers": {"alpha": stdio(events)}, "execution": {"max_output_bytes": 1024}}
+        tmp_path, {"servers": {"alpha": stdio(events)}, "execution": {"max_output_bytes": 2048}}
     ) as (client, _, _):
         for error in [False, True]:
             result = await execute(
@@ -604,7 +604,7 @@ async def test_status_help_and_controls(tmp_path: Path) -> None:
         status = (await client.call_tool("onetool_get_status", {})).data
         assert status["state"] == "ok", "an unused server is not a problem"
         assert status["servers"]["idle"]["state"] == "lazy"
-        assert status["sandbox"]["limits"]["max_memory"] == 50_000_000
+        assert status["sandbox"]["limits"]["max_memory_bytes"] == 50_000_000
         assert status["servers"]["alpha"]["allowed"].startswith("2 of ")
         assert "instructions" not in status["servers"]["alpha"]
         helped = (await client.call_tool("help", {"query": "alpha"})).data

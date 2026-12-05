@@ -451,10 +451,10 @@ class Execution:
             if name not in tools and name in self.aliases:
                 name = self.renamed(name)
             if name not in tools:
-                gateway.stats.stumble(gateway.discovery.kind(name), name)
+                gateway.usage.stumble(gateway.discovery.kind(name), name)
                 raise ToolError(gateway.discovery.unknown(name, tools))
             if gateway.listing.code_blocked(name):
-                gateway.stats.stumble("code_false", name)
+                gateway.usage.stumble("code_false", name)
                 raise ToolError(
                     f"{name} has code: false, so Python cannot call it; call the listed "
                     f"tool {name} directly from the client"
@@ -468,7 +468,7 @@ class Execution:
                 else set()
             )
             if unknown:
-                gateway.stats.stumble("unknown_parameter", name)
+                gateway.usage.stumble("unknown_parameter", name)
                 suggestions = difflib.get_close_matches(sorted(unknown)[0], list(properties), n=3)
                 raise ToolError(
                     f"Unknown parameter {', '.join(sorted(unknown))} for "
@@ -498,7 +498,7 @@ class Execution:
         """`accept_upstream_tool_names`: the one tool a wrong name means, counted as a
         stumble and named in a notice so the next call is written right."""
         discovery, target = self.gateway.discovery, self.aliases[name]
-        self.gateway.stats.stumble(discovery.kind(name), name)
+        self.gateway.usage.stumble(discovery.kind(name), name)
         self.state.capture(
             "notice",
             f"[{discovery.dotted(name)} ran as {discovery.dotted(target)}; "
@@ -519,7 +519,7 @@ class Execution:
                 order = argument_order(self.tools[self.aliases.get(name, name)].parameters)
                 taken = order[: len(args)]
                 if len(args) > len(order) or set(taken) & kwargs.keys():
-                    self.gateway.stats.stumble("argument_order", name)
+                    self.gateway.usage.stumble("argument_order", name)
                     raise ToolError(
                         f"{name} takes at most {len(order)} arguments, in this order: "
                         + ", ".join(order)
@@ -574,7 +574,7 @@ class Execution:
             elif isinstance(item, list | tuple) and len(item) == 2:
                 name, arguments = item
             else:
-                gateway.stats.stumble("batch_shape")
+                gateway.usage.stumble("batch_shape")
                 raise ToolError(
                     'Each call is {"tool": name, "arguments": {...}} or (name, arguments)'
                 )
@@ -679,7 +679,7 @@ class Execution:
             return await gateway.reports.status_report()
 
         async def get_usage(period: str = "all", tool: str = "") -> dict[str, Any]:
-            return await gateway.stats.read(period, discovery.resolve(tool) if tool else "")
+            return await gateway.usage.read(period, discovery.resolve(tool) if tool else "")
 
         return {
             "search": discovery.search,
@@ -899,7 +899,7 @@ class OneToolSandbox:
                         source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                     )
             return await self.session(self.selected.get()).feed(
-                gateway.config.model.session.idle_timeout_seconds,
+                gateway.config.model.session.idle_seconds,
                 lambda session: session.feed_run(
                     source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                 ),
