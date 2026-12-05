@@ -4,7 +4,7 @@
 
 | Command | Does |
 | --- | --- |
-| `onetool init` | Write a starter config and a `.gitignore` for its folder. Never overwrites a file unless you pass `--force`, which keeps a backup and names it. |
+| `onetool init` | Write a starter config and a `.gitignore` for its folder, then print its absolute path and a `claude mcp add` line for it. Never overwrites a file unless you pass `--force`, which keeps a backup and names it. |
 | `onetool check-config` | Validate the config and every `${NAME}` reference, then list each server with the variables and login it needs, and the file it comes from when that is an include. The report goes to stdout, errors and warnings to stderr. Starts no server, opens no connection and reads no keyring. |
 | `onetool serve` | Serve an MCP client over stdio. Give the client this command. With sharing on (the default) it attaches the client to the config's shared gateway, starting one when none runs; with `shared.enabled: false` it runs a private gateway. `--shared` runs the shared gateway itself; see [one gateway for every client](../learn/operations.md#one-gateway-for-every-client). |
 | `onetool status` | Print what is connected and what is running: through the shared gateway when one runs, never starting one; with none, each server is `not started`; see [what is connected](../learn/operations.md#what-is-connected-and-what-is-running) |
@@ -53,7 +53,7 @@ A missing config is an error that names the path. OneTool does not search parent
 | Exit | Meaning |
 | --- | --- |
 | 0 | Normal exit |
-| 1 | Runtime failure, such as a log file that cannot be opened or a second `--shared` gateway for one config; the gateway prints `gateway failed:` with a redacted message |
+| 1 | `init`: the config exists and `--force` was not given. Runtime failure, such as a log file that cannot be opened or a second `--shared` gateway for one config; the gateway prints `gateway failed:` with a redacted message |
 | 2 | Bad arguments or config; `check-config` also exits 2 when a variable is unset |
 | 3 | `stop`: the gateway did not exit in time. `run`, `search`, `help` or `status` cannot reach the running shared gateway, or it refused the request, or a call gave no answer within `execution.timeout_seconds` plus 30 seconds (10 seconds for `status`); a call that may have started has an unknown outcome |
 | 130 | `run`, `search` or `help` was interrupted; the call's outcome is unknown |

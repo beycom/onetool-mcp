@@ -119,12 +119,15 @@ def secrets(args: argparse.Namespace) -> int:
 
 
 def init(args: argparse.Namespace) -> int:
-    from onetool.initialize import InitializationError, initialize
+    from onetool.initialize import ConfigExistsError, InitializationError, initialize
 
     try:
         for message in initialize(chosen_config(args), force=args.force):
             print(message, file=sys.stderr)
         return 0
+    except ConfigExistsError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     except OSError as exc:
         detail = str(exc) if isinstance(exc, InitializationError) else type(exc).__name__
         print(f"cannot initialize config: {detail}", file=sys.stderr)

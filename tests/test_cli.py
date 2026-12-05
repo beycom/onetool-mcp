@@ -92,10 +92,9 @@ def test_init_backups_and_generated_examples(tmp_path: Path) -> None:
     load_config(path)
     assert not (path.parent / ".gitignore").exists(), "only a .onetool folder is ignored whole"
     path.write_text("old configuration")
-    assert (
-        subprocess.run(command, capture_output=True).returncode == 0
-        and path.read_text() == "old configuration"
-    )
+    exists = subprocess.run(command, capture_output=True, text=True)
+    assert exists.returncode == 1 and path.read_text() == "old configuration"
+    assert exists.stderr.startswith(f"Config exists: {path}.")
     Path(str(path) + ".bak").write_text("earlier backup")
     forced = subprocess.run([*command, "--force"], capture_output=True, text=True)
     assert forced.returncode == 0 and str(path) + ".bak1" in forced.stderr
@@ -136,7 +135,9 @@ def test_init_uses_the_default_path(tmp_path: Path) -> None:
     assert result.returncode == 0 and (tmp_path / ".onetool" / "onetool.yaml").is_file()
     ignored = (tmp_path / ".onetool" / ".gitignore").read_text().splitlines()
     assert ignored[-1] == "*"
-    assert "onetool serve --config .onetool/onetool.yaml" in result.stderr
+    config = tmp_path.resolve() / ".onetool" / "onetool.yaml"
+    assert f"Created {config}\n" in result.stderr
+    assert f"claude mcp add ot -- onetool serve --config {config}\n" in result.stderr
     checked = subprocess.run(
         [sys.executable, "-m", "onetool", "check-config"],
         cwd=tmp_path,

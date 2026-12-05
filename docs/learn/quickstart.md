@@ -36,17 +36,20 @@ onetool init
 ```
 
 ```text
-Created .onetool/onetool.yaml
+Created /Users/you/project/.onetool/onetool.yaml
 Next:
-  onetool check-config --config .onetool/onetool.yaml
-  then add OneTool to your MCP client with the command: onetool serve --config .onetool/onetool.yaml
+  onetool check-config --config /Users/you/project/.onetool/onetool.yaml
+  then add OneTool to your MCP client, for example Claude Code:
+  claude mcp add ot -- onetool serve --config /Users/you/project/.onetool/onetool.yaml
 ```
+
+The paths are absolute because an MCP client starts OneTool from a folder of its own choosing.
 
 The starter config has one local server, `time`, and a commented-out GitHub server that shows how a token is stored. `onetool init` also writes `.onetool/.gitignore`, which keeps the whole folder out of git. To share the config with your team, add it anyway with `git add -f .onetool/onetool.yaml`; the secrets and runtime files stay ignored.
 
 Replace the starter servers with your own. Copy each server's command or URL from its documentation; [Add servers](servers.md) shows every form. Give each server a one-line `description`, because that line is what the model reads to decide where to look.
 
-`onetool init` never overwrites a file. Pass `--force` to replace one; it keeps a backup and tells you its name. `--config PATH` writes somewhere else.
+`onetool init` never overwrites a file: when the config exists, it says so and exits with 1. Pass `--force` to replace one; it keeps a backup and tells you its name. `--config PATH` writes somewhere else.
 
 ## 3. Check it
 

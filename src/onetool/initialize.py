@@ -5,7 +5,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-STARTER = """# OneTool config. docs/reference/config.md describes every key.
+STARTER = """# OneTool config. https://onetool.beycom.online/reference/config/ describes every key.
 version: 4
 # Every client running `onetool serve` with this file shares one gateway, started when
 # the first needs it and stopped 10 minutes after the last leaves. For one private
@@ -57,13 +57,21 @@ class InitializationError(OSError):
     """A safe message naming the preserved backup when restoration fails."""
 
 
+class ConfigExistsError(FileExistsError):
+    """The config is there and --force was not given; nothing was written."""
+
+
 def initialize(path: Path, *, force: bool = False) -> list[str]:
-    """Create exclusively; force preserves a regular destination in the first free backup."""
+    """Create exclusively; force preserves a regular destination in the first free backup.
+    Messages name the absolute path: an MCP client starts servers from a folder of its own."""
+    path = path.absolute()
     messages = []
     backup: Path | None = None
     if path.exists() or path.is_symlink():
         if not force:
-            return [f"Config exists: {path}. Use --force to back it up and replace it."]
+            raise ConfigExistsError(
+                f"Config exists: {path}. Use --force to back it up and replace it."
+            )
         if path.is_symlink() or not path.is_file():
             raise OSError("force requires a regular file, not a symlink or directory")
         backup = Path(str(path) + ".bak")
@@ -105,8 +113,8 @@ def initialize(path: Path, *, force: bool = False) -> list[str]:
             f"Created {path}",
             "Next:",
             "  " + shlex.join(["onetool", "check-config", *config]),
-            "  then add OneTool to your MCP client with the command: "
-            + shlex.join(["onetool", "serve", *config]),
+            "  then add OneTool to your MCP client, for example Claude Code:",
+            "  " + shlex.join(["claude", "mcp", "add", "ot", "--", "onetool", "serve", *config]),
         ]
     )
     return messages
