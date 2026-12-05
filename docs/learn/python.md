@@ -147,7 +147,7 @@ return await results.query(saved["handle"], expression="items[0].count")
 
 Its actions (`read`, `grep`, `slice`, `outline`, `query`, `write`, `append`, `list`, `describe`, `delete` and `purge`) are listed in [tools](../reference/tools.md).
 
-None of these reruns the original call. The files live under `runtime/<config>/results/` beside the config (`<config>` is the config file's name without its extension), one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 256 MiB, drops the oldest files first, and does not keep a single result over 16 MiB. Handles last until the process exits, and an orderly exit deletes the folder.
+None of these reruns the original call. The files live under `runtime/<config>/results/` beside the config (`<config>` is the config file's name without its extension), one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 4,096 results and 256 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. It does not keep a single result over 16 MiB. A removed handle says whether it was evicted or deleted; its file goes with it, so never rerun the call to get it back. Handles last until the process exits, and an orderly exit deletes the folder.
 
 Better still, filter inside the `execute` that fetched the data, and return only the answer.
 

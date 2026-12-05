@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any, cast
 
@@ -93,6 +93,18 @@ class ResultEntry:
     created: float
     owner: str | None
 
+
+# Text longer than this is never scanned for YAML: the pure-Python scanner is slow.
+YAML_SCAN_BYTES = 1024 * 1024
+
+# Why a handle has no entry, by its tombstone's reason.
+GONE = {
+    "evicted": "Handle evicted to make room: a gateway process keeps at most 4096 results and "
+    "256 MiB, removing the caller's oldest first, then the oldest of any client. Its file "
+    "was removed with it; a copy saved elsewhere still reads. Do not rerun the call.",
+    "deleted": "Handle deleted by results delete or purge, and its file with it. A copy "
+    "saved elsewhere still reads. Do not rerun the call.",
+}
 
 # A stored result's preview: enough to see its shape, never most of the inline cap.
 PREVIEW_BYTES = 2048
@@ -325,7 +337,9 @@ class ResultFiles:
             return self.entries[handle]
         reason = self.tombstones.get(handle or "")
         raise ToolError(
-            f"{reason} handle" if reason else "unknown handle (expired or never issued)"
+            GONE.get(reason, f"{reason} handle")
+            if reason
+            else "unknown handle (expired or never issued)"
         )
 
     def _snapshot(self, handle: str | None) -> tuple[ResultEntry, dict[str, Any], str]:
@@ -333,7 +347,7 @@ class ResultFiles:
         if self.last is not None and self.last[0] is entry:
             return self.last
         try:
-            envelope = json.loads(entry.path.read_text())
+            envelope = json.loads(entry.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raise ToolError("Stored result unavailable") from None
         text = "\n".join(block["text"] for block in envelope["content"] if block["type"] == "text")
@@ -404,6 +418,8 @@ class ResultFiles:
             if re.search(r"(?m)^#{1,6} ", value):
                 return value, value, "markdown"
             # Explicit write requests format detection; auto-offloaded MCP text is never parsed.
+            if len(value) > YAML_SCAN_BYTES:
+                return value, value, "text"
             try:
                 if not any(
                     isinstance(token, yaml.tokens.AliasToken | yaml.tokens.AnchorToken)
@@ -417,9 +433,9 @@ class ResultFiles:
             return value, value, "text"
         return value, json.dumps(value, ensure_ascii=False), "text"
 
-    async def _write(
-        self, value: Any, source: str | None, *, is_error: bool = False
-    ) -> dict[str, Any]:
+    def _prepare(self, value: Any, source: str | None) -> tuple[Any, str, str, str | None]:
+        """A value to write, checked, masked and formatted: up to 16 MiB of work, so it
+        runs off the event loop."""
         try:
             raw = limited_json(value, self.hard_limit)
             if len(raw) > self.hard_limit:
@@ -429,9 +445,13 @@ class ResultFiles:
             value = json.loads(raw, parse_constant=str)
         except (TypeError, ValueError, RecursionError):
             raise ToolError("Result cannot be retained; do not replay an upstream call") from None
-        value = self.protect(value)
-        source = self.protect(source)
-        native, text, format = self._prepare_value(value)
+        native, text, format = self._prepare_value(self.protect(value))
+        return native, text, format, self.protect(source)
+
+    async def _write(
+        self, value: Any, source: str | None, *, is_error: bool = False
+    ) -> dict[str, Any]:
+        native, text, format, source = await asyncio.to_thread(self._prepare, value, source)
         structured = (
             native
             if isinstance(native, dict)
@@ -662,7 +682,8 @@ class ResultFiles:
             )
             temporary = receipt["handle"]
             # The new file takes the old handle; the old file goes.
-            new_entry = self.entries.pop(temporary)
+            # The handle stays its first owner's, whoever appends to it.
+            new_entry = replace(self.entries.pop(temporary), owner=entry.owner)
             self.total -= new_entry.size
             if handle in self.entries:
                 self._delete(handle)

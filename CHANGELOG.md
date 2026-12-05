@@ -22,7 +22,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - `accept_upstream_tool_names: true` runs a Python call written with a tool's upstream name, or its server's name twice, when it means exactly one tool, with a notice naming the right call.
 - `argument_detail: full` lists every argument in search hits, with its type, whether it is required or its default, and its meaning.
 - The `ot` namespace (`ot.search`, `ot.help`, `ot.list_tools`, `ot.describe_tool`, `ot.list_servers`, `ot.get_status`, `ot.get_usage`) answers lookups inside Python.
-- Results over the inline cap are saved under `runtime/<config>/results/` beside the config and come back as a receipt with a handle, read with `onetool_results` or `results` in Python.
+- Results over the inline cap are saved under `runtime/<config>/results/` beside the config and come back as a receipt with a handle, read with `onetool_results` or `results` in Python. A large `results.write` is prepared off the event loop, an append keeps the handle's owner, and an evicted or deleted handle says which.
 
 ### Shaping what the model sees
 

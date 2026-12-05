@@ -168,7 +168,7 @@ async def test_result_handles_recover_once_and_share_python_store(tmp_path: Path
         deleted = await client.call_tool(
             "onetool_results", {"action": "read", "handle": handle}, raise_on_error=False
         )
-        assert deleted.is_error and "deleted handle" in str(deleted.content)
+        assert deleted.is_error and "Handle deleted" in str(deleted.content)
         crafted = await client.call_tool(
             "onetool_results",
             {"action": "read", "handle": "../../private-file"},
@@ -259,7 +259,7 @@ def test_bounded_handle_index_and_tombstones(tmp_path: Path) -> None:
             first = await store.action("write", value={"first": 1})
             await store.action("write", value={"second": 2})
             await store.action("write", value={"third": 3})
-            with pytest.raises(ToolError, match="evicted handle"):
+            with pytest.raises(ToolError, match="Handle evicted to make room: .* 4096 results"):
                 await store.action("read", first["handle"])
             await store.action("write", value={"fourth": 4})
             with pytest.raises(ToolError, match="unknown handle"):
@@ -475,3 +475,51 @@ async def test_markdown_section_number_is_not_a_heading_substring(tmp_path: Path
             )
         ).data
         assert selected["text"] == "# Actual second\nsecond"
+
+
+def test_a_large_write_leaves_other_callers_running(tmp_path: Path) -> None:
+    """Preparing a write, YAML detection included, runs off the event loop."""
+
+    async def scenario() -> None:
+        caller = ["a"]
+        store = ResultFiles(
+            logging.getLogger("store-test"), 2048, tmp_path, owner=lambda: caller[0]
+        )
+        try:
+            small = await store.action("write", value="small")
+            # About 0.9 MiB of YAML: under the scan limit, and seconds of pure-Python scanning.
+            text = "".join(f"k{i}: value\n" for i in range(70000))
+            large = asyncio.create_task(store.action("write", value=text))
+            await asyncio.sleep(0.2)
+            caller[0] = "b"
+            assert (await store.action("read", small["handle"]))["text"] == "small"
+            assert not large.done()
+            assert (await large)["handle"] in store.entries
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_text_reads_back_intact_and_append_keeps_the_owner(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        caller = ["a"]
+        store = ResultFiles(
+            logging.getLogger("store-test"), 2048, tmp_path, owner=lambda: caller[0]
+        )
+        try:
+            saved = await store.action("write", value="Grüße — 你好")
+            assert (await store.action("read", saved["handle"]))["text"] == "Grüße — 你好"
+            caller[0] = "b"
+            await store.action("append", saved["handle"], value="ünd mehr")
+            assert (await store.action("list"))["results"] == []
+            caller[0] = "a"
+            listed = (await store.action("list"))["results"]
+            assert [item["handle"] for item in listed] == [saved["handle"]]
+            await store.action("delete", saved["handle"])
+            with pytest.raises(ToolError, match="Handle deleted .* Do not rerun the call"):
+                await store.action("read", saved["handle"])
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
