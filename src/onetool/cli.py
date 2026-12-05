@@ -18,6 +18,16 @@ if TYPE_CHECKING:
 
 # Used when no path is given: the project's own OneTool folder in the working directory.
 DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
+CONFIG_HELP = f"default: $ONETOOL_CONFIG, else {DEFAULT_CONFIG}"
+SECRETS_HELP = "default: secrets.yaml beside the config"
+SECRET_ACTIONS = {
+    "init": "create the file's key in the keychain; run once, before set",
+    "set": "encrypt and store one value, read from the prompt or one piped line",
+    "unset": "remove one value",
+    "encrypt": "encrypt plain values written into the file by hand",
+    "audit": "show names, storage form and permissions; never values",
+    "rotate": "re-encrypt under a new key and delete the old one",
+}
 # How long past execution.timeout_seconds a shared-gateway call waits: queueing and the trip.
 CALL_MARGIN = 30
 
@@ -35,9 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("stop", "stop the shared gateway for this config"),
     ]:
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
+        command.add_argument("--config", type=Path, help=CONFIG_HELP)
         if name != "stop":
-            command.add_argument("--secrets", type=Path)
+            command.add_argument("--secrets", type=Path, help=SECRETS_HELP)
         if name == "status":
             command.add_argument(
                 "--detail",
@@ -60,8 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("help", "show servers, or one server or tool"),
     ]:
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
-        command.add_argument("--secrets", type=Path)
+        command.add_argument("--config", type=Path, help=CONFIG_HELP)
+        command.add_argument("--secrets", type=Path, help=SECRETS_HELP)
         command.add_argument(
             "--project", type=Path, help="the project folder; default: the current folder"
         )
@@ -76,18 +86,26 @@ def build_parser() -> argparse.ArgumentParser:
                 "Without one, names are cleared after each call",
             )
         else:
-            command.add_argument("query", nargs=None if name == "search" else "?")
-    init = commands.add_parser("init", help="create a starter config explicitly")
-    init.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
-    init.add_argument("--force", action="store_true")
-    secrets_command = commands.add_parser("secrets", help="manage an explicit secrets file")
+            command.add_argument(
+                "query",
+                nargs=None if name == "search" else "?",
+                help="what the tool should do, in words"
+                if name == "search"
+                else "a server name, a tool name or words; default: the overview",
+            )
+    init = commands.add_parser("init", help="write a starter config and its .gitignore")
+    init.add_argument("--config", type=Path, help=CONFIG_HELP)
+    init.add_argument(
+        "--force", action="store_true", help="replace an existing config, keeping a backup"
+    )
+    secrets_command = commands.add_parser("secrets", help="manage the encrypted secrets file")
     secret_actions = secrets_command.add_subparsers(dest="secret_action", required=True)
-    for action in ("init", "set", "unset", "encrypt", "audit", "rotate"):
-        child = secret_actions.add_parser(action)
-        child.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
-        child.add_argument("--secrets", type=Path, help="default: secrets.yaml beside the config")
+    for action, action_help in SECRET_ACTIONS.items():
+        child = secret_actions.add_parser(action, help=action_help)
+        child.add_argument("--config", type=Path, help=CONFIG_HELP)
+        child.add_argument("--secrets", type=Path, help=SECRETS_HELP)
         if action in {"set", "unset"}:
-            child.add_argument("name")
+            child.add_argument("name", help="the secret's name, as ${NAME} uses it")
     return parser
 
 
@@ -99,6 +117,12 @@ def main() -> int:
     return COMMANDS[args.command](args)
 
 
+def piped_line() -> str:
+    """One line of stdin without its line ending, and nothing else removed."""
+    line = sys.stdin.readline()
+    return line[:-1].removesuffix("\r") if line.endswith("\n") else line
+
+
 def secrets(args: argparse.Namespace) -> int:
     import getpass
 
@@ -108,11 +132,8 @@ def secrets(args: argparse.Namespace) -> int:
         value = None
         if args.secret_action == "set":
             # Piped input is read quietly; getpass warns when it cannot hide a terminal.
-            value = (
-                getpass.getpass("Secret value: ")
-                if sys.stdin.isatty()
-                else sys.stdin.readline().rstrip("\r\n")
-            )
+            # Only the line ending is removed: spaces may be part of a secret.
+            value = getpass.getpass("Secret value: ") if sys.stdin.isatty() else piped_line()
         path = args.secrets or chosen_config(args).parent / "secrets.yaml"
         report = SecretManager(path).run(args.secret_action, getattr(args, "name", None), value)
         print(json.dumps(report), file=sys.stderr)

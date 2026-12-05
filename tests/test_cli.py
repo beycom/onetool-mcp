@@ -1,6 +1,8 @@
 """V14 and config-only stdout hygiene through the installed entry point."""
 
+import argparse
 import asyncio
+import io
 import json
 import os
 import subprocess
@@ -234,3 +236,39 @@ def test_run_prints_compact_json_and_a_large_result_previews_its_value(tmp_path:
     receipt = json.loads(large.stdout)
     assert large.returncode == 0 and receipt["preview"].startswith('{"rows": ["xxx')
     assert "content" not in receipt["preview"] and "Python session" not in large.stdout
+
+
+def test_every_option_argument_and_action_has_help() -> None:
+    def undescribed(parser: argparse.ArgumentParser, path: str) -> list[str]:
+        found = []
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                helped = {choice.dest for choice in action._choices_actions if choice.help}
+                for name, child in action.choices.items():
+                    found += [] if name in helped else [f"{path} {name}"]
+                    found += undescribed(child, f"{path} {name}")
+            elif not action.help:
+                found.append(f"{path} {'/'.join(action.option_strings) or action.dest}")
+        return found
+
+    assert undescribed(cli.build_parser(), "onetool") == []
+    shown = subprocess.run(
+        [sys.executable, "-m", "onetool", "status", "--help"], capture_output=True, text=True
+    ).stdout
+    assert "default: $ONETOOL_CONFIG, else .onetool/onetool.yaml" in shown
+    assert "explicit" not in cli.build_parser().format_help()
+
+
+@pytest.mark.parametrize(
+    ("piped", "value"),
+    [
+        ("key with space \n", "key with space "),
+        ("tab\t\r\n", "tab\t"),
+        ("no newline ", "no newline "),
+    ],
+)
+def test_a_piped_secret_loses_only_its_line_ending(
+    monkeypatch: pytest.MonkeyPatch, piped: str, value: str
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(piped))
+    assert cli.piped_line() == value

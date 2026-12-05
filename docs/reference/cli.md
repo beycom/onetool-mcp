@@ -12,7 +12,7 @@
 | `onetool run` | Run Python as `execute` does and print the result; see [calls from a shell](#calls-from-a-shell) |
 | `onetool search QUERY` | Find tools by task, as the `search` tool does |
 | `onetool help [QUERY]` | Show servers, or one server or tool, as the `help` tool does |
-| `onetool secrets` | Manage the encrypted secrets file: `init`, `set NAME`, `unset NAME`, `encrypt`, `audit` and `rotate`. See [Security](../learn/security.md#secrets). |
+| `onetool secrets` | Manage the encrypted secrets file: `init`, `set NAME`, `unset NAME`, `encrypt`, `audit` and `rotate`. `onetool secrets ACTION --help` describes each. See [Security](../learn/security.md#secrets). |
 
 `onetool --version` prints the version and `onetool --help` the commands; neither reads a config.
 

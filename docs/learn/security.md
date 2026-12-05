@@ -30,7 +30,7 @@ The secrets file is a flat YAML mapping of names to values, kept as `secrets.yam
 | Command | Does |
 | --- | --- |
 | `onetool secrets init` | Create the file's identity in the keyring and write its ID into the file. Run once, before `set`. |
-| `onetool secrets set NAME` | Encrypt and store a value. Prompts without echo, or reads one line from a pipe. Never pass a value as an argument. |
+| `onetool secrets set NAME` | Encrypt and store a value. Prompts without echo, or reads one line from a pipe and removes only its line ending, so spaces are kept. Never pass a value as an argument. |
 | `onetool secrets unset NAME` | Remove a value. Needs no identity. |
 | `onetool secrets encrypt` | Encrypt plain values you wrote into the file by hand. |
 | `onetool secrets audit` | Show names, storage form, file permissions, whether the identity is present and any plain values too short to be masked. Never values. |
