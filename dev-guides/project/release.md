@@ -2,7 +2,7 @@
 
 Building does not publish. No recipe tags, commits, pushes, merges main or uploads artifacts. Those actions require the owner's authorization.
 
-Set the version with `just version 4.0.0rc1`. Update the README/changelog examples when changing the candidate name. Run the full source check, commit the reviewed tree and place a local `v4.0.0rc1` tag on that commit.
+Set the version with `just version-set 4.0.0rc1`. Update the README/changelog examples when changing the candidate name. Run the full source check, commit the reviewed tree and place a local `v4.0.0rc1` tag on that commit.
 
 Build and collect artifacts:
 
