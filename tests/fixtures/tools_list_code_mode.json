@@ -141,6 +141,7 @@
         },
         "case_sensitive": {
           "default": false,
+          "description": "grep: match case exactly",
           "type": "boolean"
         },
         "context": {
@@ -169,14 +170,17 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "The receipt's handle; not needed for write, list or purge"
         },
         "limit": {
           "default": 100,
+          "description": "read: lines; grep: matches; 1 to 500",
           "type": "integer"
         },
         "offset": {
           "default": 0,
+          "description": "read: lines to skip",
           "type": "integer"
         },
         "pattern": {
@@ -217,10 +221,12 @@
         },
         "tail": {
           "default": false,
+          "description": "read: count lines from the end",
           "type": "boolean"
         },
         "timeout_seconds": {
           "default": 1,
+          "description": "grep: stop a slow pattern after this many seconds",
           "type": "number"
         },
         "value": {

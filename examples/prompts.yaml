@@ -1,4 +1,5 @@
-# OneTool's built-in prompts. Include this file and edit what you want to change:
+# OneTool's built-in prompts. This is an include file, not a config of its own, so
+# check-config on it alone fails. Include it and edit what you want to change:
 #   include: [prompts.yaml]
 # {example} becomes a call line with one of your server names.
 instructions: |-

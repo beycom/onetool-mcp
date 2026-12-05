@@ -4,7 +4,9 @@ servers:
     command: python
     args: [tests/fixtures/fixture_server.py]
     cwd: ..
+    description: The test fixture server, first copy
   beta:
     command: python
     args: [tests/fixtures/fixture_server.py]
     cwd: ..
+    description: The test fixture server, second copy

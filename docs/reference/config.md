@@ -38,7 +38,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 | `source` | none | Where the server comes from, for you |
 | `fast_start` | top level | Override the top-level `fast_start` |
 | `mode` | top level | `code` or `proxy` |
-| `proxy_tools` | all kept | Tools to list to the client, by name or `*` pattern; implies `mode: proxy`, so `check-config` warns when both are set |
+| `proxy_tools` | all kept | Tools to list to the client, by name or `*` pattern; implies `mode: proxy`, so `check-config` warns when both are set. When the client lists tools, each proxy-mode server has at most 10 seconds, or its `timeout_seconds` if shorter, to answer; a slower one is left out of that listing with a warning in status |
 | `listing` | `compact` | How listed tools look: `compact`, `full` or `name` |
 | `rename_tools` | `{}` | Published name or pattern to new name, before cleaning; first match wins and `*` carries the match. At most one `*` on each side, a `*` in the new name needs one in the pattern, and new names must be Python names that are not keywords |
 | `include_tools` | all | Tools to keep, by name or `*` pattern |
@@ -119,7 +119,7 @@ OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them l
 
 An unquoted number in arguments, `on_close` arguments, `env` values and header values is its text: `--port, 8080` passes `"8080"`. A `true` or `false` there is refused; write it in quotes, because YAML has several spellings of a boolean.
 
-`${NAME}` and `${NAME:-default}` work in arguments, `on_close` arguments, `env` values, header values, auth values and URLs. Keys and the rest of the YAML are taken literally, and a reference in `command` is a config error. A reference resolves from the secrets file, then the top-level `env`, then the default; a top-level `env` value may itself use references, and a cycle is a config error; OneTool's environment is never read, so the config and its secrets file say everything. A missing variable fails by name, never showing a value, and `check-config` lists it. For a value bound to the login session or computer, list its name in the server's `inherit_env`. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
+`${NAME}` and `${NAME:-default}` work in arguments, `on_close` arguments, `env` values, header values, auth values and URLs. Keys and the rest of the YAML are taken literally, and a reference in `command` is a config error. `${` cannot be escaped, so a value cannot hold a literal `${`; pass such text through the secrets file or the top-level `env` with a reference to it. A reference resolves from the secrets file, then the top-level `env`, then the default; a top-level `env` value may itself use references, and a cycle is a config error; OneTool's environment is never read, so the config and its secrets file say everything. A missing variable fails by name, never showing a value, and `check-config` lists it. For a value bound to the login session or computer, list its name in the server's `inherit_env`. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
 
 `${ONETOOL_PROJECT}` is OneTool's own: the folder the client works in. It works in a stdio server's arguments, `env` values and `cwd` (at the start of the `cwd`), for servers that take their root folder as an argument:
 

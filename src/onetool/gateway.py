@@ -717,17 +717,22 @@ class Gateway:
     async def manage_results(
         self,
         action: Annotated[str, Field(json_schema_extra={"enum": list(ACTIONS)})],
-        handle: str | None = None,
+        handle: Annotated[
+            str | None,
+            Field(description="The receipt's handle; not needed for write, list or purge"),
+        ] = None,
         *,
         value: Annotated[Any, Field(description="write, append: what to store")] = None,
         source: Annotated[str | None, Field(description="write: a label for the result")] = None,
-        offset: int = 0,
-        limit: int = 100,
-        tail: bool = False,
+        offset: Annotated[int, Field(description="read: lines to skip")] = 0,
+        limit: Annotated[int, Field(description="read: lines; grep: matches; 1 to 500")] = 100,
+        tail: Annotated[bool, Field(description="read: count lines from the end")] = False,
         pattern: Annotated[str | None, Field(description="grep: a regular expression")] = None,
         context: Annotated[int, Field(description="grep: lines around each match")] = 0,
-        case_sensitive: bool = False,
-        timeout_seconds: float = 1,
+        case_sensitive: Annotated[bool, Field(description="grep: match case exactly")] = False,
+        timeout_seconds: Annotated[
+            float, Field(description="grep: stop a slow pattern after this many seconds")
+        ] = 1,
         expression: Annotated[str | None, Field(description="query: a JMESPath expression")] = None,
         select: Annotated[
             str | None, Field(description='slice: "N:M" lines, "#N" section, or heading text')

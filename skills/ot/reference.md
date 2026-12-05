@@ -59,16 +59,16 @@ Read, search or manage results stored by this gateway process, by handle. A resu
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `action` | one of `write`, `read`, `grep`, `slice`, `outline`, `query`, `append`, `list`, `describe`, `delete`, `purge` | required |  |
-| `handle` | string | `None` |  |
+| `handle` | string | `None` | The receipt's handle; not needed for write, list or purge |
 | `value` | any | `None` | write, append: what to store |
 | `source` | string | `None` | write: a label for the result |
-| `offset` | integer | `0` |  |
-| `limit` | integer | `100` |  |
-| `tail` | boolean | `False` |  |
+| `offset` | integer | `0` | read: lines to skip |
+| `limit` | integer | `100` | read: lines; grep: matches; 1 to 500 |
+| `tail` | boolean | `False` | read: count lines from the end |
 | `pattern` | string | `None` | grep: a regular expression |
 | `context` | integer | `0` | grep: lines around each match |
-| `case_sensitive` | boolean | `False` |  |
-| `timeout_seconds` | number | `1` |  |
+| `case_sensitive` | boolean | `False` | grep: match case exactly |
+| `timeout_seconds` | number | `1` | grep: stop a slow pattern after this many seconds |
 | `expression` | string | `None` | query: a JMESPath expression |
 | `select` | string | `None` | slice: "N:M" lines, "#N" section, or heading text |
 
