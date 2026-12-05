@@ -589,6 +589,13 @@ if TYPE_CHECKING:
     from onetool.secrets import Variables
 
 
+def runtime_folder(path: Path) -> Path:
+    """A config's own folder for its gateway, cache, results and usage counts:
+    runtime/<config file name without extension>/ beside it, so two configs in one folder
+    never share a gateway."""
+    return path.absolute().parent / "runtime" / path.stem
+
+
 @dataclass(frozen=True)
 class LoadedConfig:
     path: Path
@@ -604,10 +611,7 @@ class LoadedConfig:
 
     @property
     def runtime(self) -> Path:
-        """This config's own folder for its gateway, cache, results and usage counts:
-        runtime/<config file name without extension>/ beside it, so two configs in one
-        folder never share a gateway."""
-        return self.path.parent / "runtime" / self.path.stem
+        return runtime_folder(self.path)
 
     def with_server(self, name: str, candidate: LoadedConfig) -> LoadedConfig:
         """This config with one server's definition, and what it needs, from `candidate`.

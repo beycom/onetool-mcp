@@ -11,6 +11,7 @@ relays one stdio client to it; the gateway exits once no client has been connect
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -117,7 +118,14 @@ class SharedToken(TokenVerifier):
 class SharedGateway:
     """The serving side: the held lock, the listening socket and the discovery file."""
 
-    def __init__(self, runtime: Path, logger: logging.Logger, *, auto_started: bool = False):
+    def __init__(
+        self,
+        runtime: Path,
+        logger: logging.Logger,
+        *,
+        auto_started: bool = False,
+        config_hash: str = "",
+    ):
         self.runtime = runtime
         self.auth = SharedToken(logger)
         self.auto_started = auto_started
@@ -143,7 +151,7 @@ class SharedGateway:
         self.socket = socket.create_server(("127.0.0.1", 0))
         port = self.socket.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}/mcp"
-        info = {
+        self.info = {
             "url": self.url,
             "token": self.auth.token,
             "pid": os.getpid(),
@@ -151,10 +159,15 @@ class SharedGateway:
             "started": self.started,
             "auto_started": auto_started,
         }
-        fd, name = tempfile.mkstemp(dir=runtime, prefix=".gateway-", suffix=".json")
+        self.record(config_hash)
+
+    def record(self, config_hash: str) -> None:
+        """Write the discovery file, with the hash of the config this gateway now serves."""
+        self.config_hash = self.info["config"] = config_hash
+        fd, name = tempfile.mkstemp(dir=self.runtime, prefix=".gateway-", suffix=".json")
         with os.fdopen(fd, "w") as stream:
-            json.dump(info, stream)
-        os.replace(name, runtime / DISCOVERY)
+            json.dump(self.info, stream)
+        os.replace(name, self.runtime / DISCOVERY)
 
     def serve(
         self,
@@ -367,13 +380,40 @@ def launch(config: LoadedConfig) -> subprocess.Popen[bytes]:
     )
 
 
+STALE_CONFIG = (
+    "the config changed since the gateway started; call onetool_reload, or stop the gateway "
+    "with onetool stop"
+)
+
+
+def config_hash(config: LoadedConfig) -> str:
+    """One hash of the config file, every file it includes and the secrets file."""
+    digest = hashlib.sha256()
+    paths = [*config.sources, *([config.secrets_path] if config.secrets_path else [])]
+    for path in paths:
+        digest.update(str(path).encode() + b"\0")
+        try:
+            digest.update(path.read_bytes())
+        except OSError:
+            digest.update(b"\0missing")
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def stale(info: dict[str, Any], config: LoadedConfig) -> bool:
+    """The running gateway serves a config other than the one on disk now."""
+    return info.get("config") != config_hash(config)
+
+
 def ensure(config: LoadedConfig) -> dict[str, Any]:
     """The running shared gateway of this OneTool version, started when none runs.
 
     Several clients starting at once each launch one; the lock keeps the first and the
     rest exit, so every client attaches to the same gateway. An older gateway with no
     client connected is stopped and replaced; one with clients, or a newer one, raises
-    Unavailable("version"), so two versions never take turns replacing each other.
+    Unavailable("version"), so two versions never take turns replacing each other. A
+    gateway serving an edited config is replaced when no client is connected, and kept
+    otherwise; `stale` tells the caller to warn.
     """
     if fcntl is None:
         raise Unavailable("unsupported", "a shared gateway needs file locks")
@@ -382,6 +422,8 @@ def ensure(config: LoadedConfig) -> dict[str, Any]:
     info = discover(runtime)
     if info is not None and info.get("version") != __version__:
         replace_older(runtime, info)
+        info = None
+    if info is not None and stale(info, config) and stop_idle(runtime, info):
         info = None
     if info is not None:
         return info
@@ -421,28 +463,41 @@ def replace_older(runtime: Path, info: dict[str, Any]) -> None:
             "serving privately while it runs",
             str(old),
         )
-    busy = Unavailable(
-        "version",
-        f"the shared gateway runs OneTool {old} and this is {__version__}, and it has "
-        "clients connected; serving privately until it exits",
-        str(old),
-    )
+    if not stop_idle(runtime, info):
+        raise Unavailable(
+            "version",
+            f"the shared gateway runs OneTool {old} and this is {__version__}, and it has "
+            "clients connected; serving privately until it exits",
+            str(old),
+        )
+
+
+def stop_idle(runtime: Path, info: dict[str, Any]) -> bool:
+    """Stop a gateway that reports no connected client and wait for it to go; False when
+    it has clients, cannot say, or does not exit in time."""
     try:
         status = asyncio.run(call(info, "onetool_get_status", {}, "replace", ""))
         gateway = (status.structured_content or {})["gateway"]
         clients, pid = gateway["clients"], int(gateway["pid"])
     except Exception:
-        raise busy from None  # It cannot say it is idle, so it is treated as busy.
+        return False  # It cannot say it is idle, so it is treated as busy.
     if clients:
-        raise busy
+        return False
     # The pid the live gateway gave over its token; the file's may be a crashed one's.
+    return stop(runtime, pid, START_SECONDS)
+
+
+def stop(runtime: Path, pid: int, seconds: float) -> bool:
+    """SIGTERM the gateway and wait for it to release the lock; False if it outlives
+    `seconds`. Its servers close and run `on_close` first."""
     with suppress(ProcessLookupError):
         os.kill(pid, signal.SIGTERM)
-    deadline = time.monotonic() + START_SECONDS
+    deadline = time.monotonic() + seconds
     while running(runtime):
         if time.monotonic() > deadline:
-            raise busy
+            return False
         time.sleep(0.05)
+    return True
 
 
 def headers(

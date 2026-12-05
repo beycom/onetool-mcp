@@ -20,6 +20,7 @@ from onetool.config import HttpServer
 from onetool.discovery import compact
 from onetool.names import matches, unprefixed
 from onetool.sandbox import UNSUPPORTED
+from onetool.shared import STALE_CONFIG, config_hash
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -158,6 +159,9 @@ class Status:
             warnings.append("the listed tools changed; reconnect the client to see them")
         if self.gateway.usage.warning:
             warnings.append(self.gateway.usage.warning)
+        shared = self.gateway.shared
+        if shared is not None and shared.config_hash != config_hash(self.gateway.config):
+            warnings.append(STALE_CONFIG)
         # A server not used yet is not a problem; only a failure or a missing login is.
         troubled = [
             name

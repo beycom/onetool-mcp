@@ -16,6 +16,7 @@ from fastmcp.exceptions import ToolError
 from onetool.backend import Backend, drain
 from onetool.config import ConfigError, LoadedConfig, load_config
 from onetool.diagnostics import log_event
+from onetool.shared import config_hash
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -77,12 +78,19 @@ class Operations:
         async with self.lock:
             gateway = self.gateway
             candidate = await self.load_candidate()
-            restart = restart_only(gateway.config.model, candidate.model)
+            restart = restart_only(
+                gateway.config.model, candidate.model, shared=gateway.shared is not None
+            )
             if restart:
+                how = (
+                    "Stop the shared gateway with onetool stop; the next client starts a new one."
+                    if gateway.shared is not None
+                    else "Restart the client's OneTool process."
+                )
                 raise ToolError(
                     "These settings need a gateway process restart, not a reload: "
                     + ", ".join(restart)
-                    + ". Nothing was changed."
+                    + f". Nothing was changed. {how}"
                 )
             old, new = gateway.config.model.servers, candidate.model.servers
             changes = {
@@ -110,6 +118,8 @@ class Operations:
                 self.accepting = True
             gateway.apply_log_level()
             gateway.usage.prune()  # A lower retention_days applies at once.
+            if gateway.shared is not None:  # The discovery file names the config served now.
+                gateway.shared.record(config_hash(candidate))
             log_event(
                 gateway.logger,
                 "config_reloaded",
@@ -214,7 +224,9 @@ class Operations:
                 if n != name
                 and candidate.model.servers.get(n) != gateway.config.model.servers.get(n)
             ]
-            restart_required = restart_only(gateway.config.model, candidate.model)
+            restart_required = restart_only(
+                gateway.config.model, candidate.model, shared=gateway.shared is not None
+            )
             gateway.config = gateway.config.with_server(name, candidate)
             backend = Backend(gateway, name, candidate.model.servers[name], candidate)
             gateway.backends[name] = backend
@@ -253,17 +265,19 @@ class Operations:
         }
 
 
-def restart_only(old: Any, new: Any) -> list[str]:
-    """Changed settings a reload cannot apply, by name. logging.level is applied by reload."""
-    changed = [
-        key
-        for key in ("execution", "session", "client_hints")
-        if getattr(old, key) != getattr(new, key)
-    ]
+def restart_only(old: Any, new: Any, *, shared: bool) -> list[str]:
+    """Changed settings a reload cannot apply, by name. logging.level is applied by reload.
+    `shared.*` is read once by a shared gateway, and not at all by a private one."""
+    keys = (
+        ("execution", "session", "shared", "client_hints")
+        if shared
+        else ("execution", "session", "client_hints")
+    )
+    changed = [key for key in keys if getattr(old, key) != getattr(new, key)]
     for key in ("file", "format"):
         if getattr(old.logging, key) != getattr(new.logging, key):
             changed.append(f"logging.{key}")
-    sections = {"execution", "session"}
+    sections = {"execution", "session", "shared"}
     detailed = []
     for key in changed:
         if key in sections:

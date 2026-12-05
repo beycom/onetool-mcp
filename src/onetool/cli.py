@@ -31,10 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("serve", "serve MCP over stdio"),
         ("check-config", "validate config locally"),
         ("status", "show what is connected and running"),
+        ("stop", "stop the shared gateway for this config"),
     ]:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
-        command.add_argument("--secrets", type=Path)
+        if name != "stop":
+            command.add_argument("--secrets", type=Path)
         if name == "serve":
             command.add_argument(
                 "--shared",
@@ -278,6 +280,35 @@ def status(args: argparse.Namespace) -> int:
     return 0
 
 
+# Each server's on_close may take up to 10 seconds, after in-flight calls drain.
+STOP_SECONDS = 30.0
+
+
+def stop(args: argparse.Namespace) -> int:
+    """SIGTERM the shared gateway and wait for it to exit; its servers close and run
+    on_close first. Reads only the config's path, so it works on a config with errors."""
+    from onetool import shared
+    from onetool.config import runtime_folder
+
+    path = config_path(args)
+    if path is None:
+        return 2
+    runtime = runtime_folder(path)
+    info = shared.discover(runtime)
+    if info is None or not isinstance(info.get("pid"), int):
+        print("no shared gateway runs for this config", file=sys.stderr)
+        return 0
+    if not shared.stop(runtime, info["pid"], STOP_SECONDS):
+        print(
+            f"the shared gateway (process {info['pid']}) did not exit within "
+            f"{STOP_SECONDS:g} seconds",
+            file=sys.stderr,
+        )
+        return 3
+    print(f"stopped the shared gateway (process {info['pid']})", file=sys.stderr)
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     if args.code is not None:
         code = args.code
@@ -337,6 +368,8 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
             info = shared.ensure(config)
         except shared.Unavailable as exc:
             print(f"{exc}; running this call in its own process", file=sys.stderr)
+        if info is not None and shared.stale(info, config):
+            print(shared.STALE_CONFIG, file=sys.stderr)
     try:
         if info is not None:
             # One client ID per project folder, so its `client`-shared servers stay warm.
@@ -406,6 +439,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check-config": check_config,
     "serve": serve,
     "status": status,
+    "stop": stop,
     "run": run,
     "search": search,
     "help": help_command,

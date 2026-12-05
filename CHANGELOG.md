@@ -39,6 +39,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - A `share: client` stdio server runs in its own temporary folder per client, under `runtime/<config>/work/` unless it sets `cwd`. `${ONETOOL_CLIENT}` names the client in a `share: client` server's `env`, `args` or `cwd`, and `on_close` runs a command when an instance closes: one agent-browser session per agent, closed with it. The docs give tested configs for Playwright, agent-browser and Chrome DevTools.
 - A private `onetool serve` and an attached one stop cleanly on SIGTERM, running each server's `on_close`.
 - `onetool run`, `onetool search` and `onetool help` make the same calls from a shell, for subagents and scripts, starting the shared gateway when none runs.
+- A shared gateway records a hash of its config files. An idle one serving an edited config is replaced on the next call; one with clients connected warns. `onetool stop` stops it, running each server's `on_close`.
 - `onetool status` and `onetool_get_status` show what is connected and what is running: this process's role, the shared gateway, its clients, and each server's instances.
 - `onetool_get_status`, `onetool_servers` (list, describe, enable, disable, restart, refresh) and `onetool_reload` operate the gateway without editing the config.
 - Fast start keeps a cache of each server's tool list, so a start contacts no server until a tool is called.

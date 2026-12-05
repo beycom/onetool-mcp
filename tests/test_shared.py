@@ -1246,3 +1246,66 @@ async def test_status_without_a_gateway_says_nothing_is_started(tmp_path: Path) 
     config.write_text(config_yaml({"servers": {"alpha": stdio()}}, shared=True))
     code, out, _ = await cli(config, "status")
     assert code == 0 and json.loads(out)["servers"]["alpha"]["state"] == "not started"
+
+
+async def test_an_edited_config_gets_a_new_idle_gateway_or_a_warning(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    data = {"servers": {"alpha": stdio(description="first")}}
+    config.write_text(config_yaml(data, shared=True))
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
+    try:
+        assert (await cli(config, "run", "-c", "return 1"))[0] == 0
+        first = json.loads(discovery.read_text())["pid"]
+        data["servers"]["alpha"]["description"] = "second"
+        config.write_text(config_yaml(data, shared=True))
+        code, _, err = await cli(config, "run", "-c", "return 1")
+        second = json.loads(discovery.read_text())["pid"]
+        assert code == 0 and second != first and gone(first), "no client: replaced"
+        assert "config changed" not in err
+        async with Client(
+            attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE
+        ) as client:
+            await execute(client, "return await alpha.counter()")
+            data["servers"]["alpha"]["description"] = "third"
+            config.write_text(config_yaml(data, shared=True))
+            code, _, err = await cli(config, "run", "-c", "return 1")
+            assert code == 0 and "the config changed since the gateway started" in err
+            assert json.loads(discovery.read_text())["pid"] == second, "a client: kept"
+            code, out, _ = await cli(config, "status")
+            assert any("onetool stop" in warning for warning in json.loads(out)["warnings"])
+            await client.call_tool("onetool_reload", {})
+            code, out, _ = await cli(config, "status")
+            assert not any("onetool stop" in w for w in json.loads(out)["warnings"])
+    finally:
+        stop_gateway(tmp_path)
+
+
+async def test_onetool_stop_ends_the_gateway_and_runs_on_close(tmp_path: Path) -> None:
+    out = tmp_path / "closed.txt"
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {"agent": closing(out)}}, shared=True))
+    try:
+        assert (await cli(config, "run", "-c", "return await agent.counter()"))[0] == 0
+        pid = json.loads((tmp_path / "runtime" / "onetool" / DISCOVERY).read_text())["pid"]
+        code, _, err = await cli(config, "stop")
+        assert code == 0 and f"process {pid}" in err and gone(pid) and out.exists()
+        code, _, err = await cli(config, "stop")
+        assert code == 0 and "no shared gateway runs" in err
+    finally:
+        stop_gateway(tmp_path)
+
+
+async def test_a_reload_refuses_a_shared_setting_by_name(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    data: dict[str, Any] = {"servers": {}, "shared": {"gateway_idle_seconds": 600}}
+    config.write_text(config_yaml(data, shared=True))
+    async with (
+        shared_gateway(config),
+        Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as client,
+    ):
+        data["shared"]["gateway_idle_seconds"] = 60
+        config.write_text(config_yaml(data, shared=True))
+        failed = await client.call_tool("onetool_reload", {}, raise_on_error=False)
+        message = str(failed.content)
+        assert failed.is_error and "shared.gateway_idle_seconds" in message
+        assert "onetool stop" in message

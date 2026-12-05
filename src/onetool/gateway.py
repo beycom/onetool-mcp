@@ -66,10 +66,13 @@ from onetool.shared import (
     CLIENT_HEADER,
     CLIENT_ID,
     PROJECT_HEADER,
+    STALE_CONFIG,
     SharedGateway,
     Unavailable,
     attach_proxy,
+    config_hash,
     ensure,
+    stale,
 )
 from onetool.status import Status
 from onetool.usage import Usage
@@ -775,7 +778,9 @@ def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
     # instead of the default exit, this cleanup still runs.
     stop_on_sigterm()
     with configure_logging(config) as (logger, redact, identity):
-        shared = SharedGateway(config.runtime, logger, auto_started=auto_started)
+        shared = SharedGateway(
+            config.runtime, logger, auto_started=auto_started, config_hash=config_hash(config)
+        )
         try:
             gateway = Gateway(config, logger, redact, identity, shared)
             log_event(
@@ -803,6 +808,8 @@ def serve_attached(config: LoadedConfig) -> None:
         return
     stop_on_sigterm()
     with configure_logging(config) as (logger, _, _):
+        if stale(info, config):
+            log_event(logger, "gateway_config_stale", level=logging.WARNING, detail=STALE_CONFIG)
         attach_proxy(config, info, logger).run(
             transport="stdio", show_banner=False, log_level="CRITICAL"
         )

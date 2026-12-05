@@ -32,7 +32,7 @@ Disable and restart let that server's running calls finish for up to `execution.
 
 `onetool_reload` rereads the config file and applies it. It validates the whole file first, so an invalid file changes nothing. Then it drains running work the same way, replaces every server connection and clears the Python session and the session's server toggles. The reply lists the servers added, removed, changed and in error.
 
-A changed `logging.level` applies at once. Changed `execution`, `session`, `client_hints`, `logging.file` and `logging.format` settings need a process restart, and reload refuses them by name. To restart the process, reconnect OneTool from your client.
+A changed `logging.level` applies at once. Changed `execution`, `session`, `client_hints`, `logging.file` and `logging.format` settings, and `shared` settings on a shared gateway, need a process restart, and reload refuses them by name. To restart a private gateway, reconnect OneTool from your client. A shared gateway outlives its clients: stop it with `onetool stop`, and the next client starts a new one.
 
 When a reload or a server action changes what the client lists, the reply says `client_reconnect_required: true` and OneTool notifies the client. Clients differ in whether they reread the list, so reconnect to be sure. The same applies to changed server lines or `instructions`.
 
@@ -116,13 +116,14 @@ Each server's `share` setting decides how clients split it:
 | --- | --- | --- |
 | `gateway` (default) | One, for every client | its `cwd`, or the gateway's folder |
 | `project` (default with `${ONETOOL_PROJECT}`) | One per project folder | its `cwd`, or the project folder |
-| `client` | One per client | `<cwd>/<client ID>/` when `cwd` is set, else the gateway's folder |
+| `client` | One per client | `<cwd>/<client ID>/` when `cwd` is set, else `runtime/<config>/work/<client ID>/` |
 
 For an HTTP server an instance is an MCP session, not a process. Most servers hold no client state, so the default suits them; set `share` only for exceptions, such as a [browser](servers.md#browser-servers). A `project` or `client` instance also closes after `shared.instance_idle_seconds` (30 minutes) unused. `onetool_servers` actions act on every instance of a server.
 
 What changes in a shared gateway:
 
 - Servers, their logins and the tool-list cache are shared. A reload or a server control acts for every client.
+- The gateway keeps the config it started with. When the config, a file it includes or the secrets file changes, the next `serve`, `run`, `search` or `help` replaces a gateway with no client connected. With clients connected it keeps running, and status and each new client warn: call `onetool_reload`, or stop it with `onetool stop`.
 - Servers run in the shared gateway's working folder, the config's folder when a client started it. `inherit_env` passes values from the gateway's environment, not the client's. Put per-project values in the config or the secrets file.
 - Each client lists and purges only its own stored results. The limits (256 MiB and 4,096 results) are the gateway's: a new result makes room by dropping the client's own oldest results first, then the oldest of any client, so a client that has gone frees its share in time. A handle still reads from any client, so an agent can hand a result to another.
 - Each client has its own Python session, and never waits for another client's. A [named session](python.md#named-sessions) is shared: any client passing its name reaches it, and `session.max_sessions` counts every client's sessions and every named one together.
