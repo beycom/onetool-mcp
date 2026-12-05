@@ -59,6 +59,8 @@ except ImportError:  # Windows: no lock, so a discovery file is never proved sta
     fcntl = None  # type: ignore[assignment]
 
 DISCOVERY = "gateway.json"
+# An auto-started gateway's stderr until it serves: why it failed to start, if it did.
+START_LOG = "gateway-start.log"
 LOCK = "gateway.lock"
 CLIENT_HEADER = "x-onetool-client"
 PROJECT_HEADER = "x-onetool-project"
@@ -146,6 +148,11 @@ class SharedGateway:
             raise RuntimeError(
                 f"a shared gateway is already running for this config (process {pid})"
             )
+        # Ours now: a discovery file here is a crashed gateway's, naming a dead URL and
+        # token, and a temporary one was left by a crash mid-write.
+        (runtime / DISCOVERY).unlink(missing_ok=True)
+        for left in runtime.glob(".gateway-*.json"):
+            left.unlink(missing_ok=True)
         # Bound and listening before the discovery file names it, so an attach never
         # finds a port that refuses the connection.
         self.socket = socket.create_server(("127.0.0.1", 0))
@@ -370,14 +377,23 @@ def launch(config: LoadedConfig) -> subprocess.Popen[bytes]:
     command += ["serve", "--shared", "--auto-started", "--config", str(config.path)]
     if config.secrets_path is not None:
         command += ["--secrets", str(config.secrets_path)]
-    return subprocess.Popen(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=config.path.parent,  # Not the starter's folder, which may be removed first
-        start_new_session=True,
-    )
+    with open(config.runtime / START_LOG, "wb") as log:
+        return subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log,  # Until it serves; see quiet_stderr
+            cwd=config.path.parent,  # Not the starter's folder, which may be removed first
+            start_new_session=True,
+        )
+
+
+def quiet_stderr() -> None:
+    """An auto-started gateway that serves stops writing to its start-up log: it logs to
+    stderr for its whole life, which would grow the file without bound."""
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, 2)
+    os.close(devnull)
 
 
 STALE_CONFIG = (
@@ -440,7 +456,7 @@ def ensure(config: LoadedConfig) -> dict[str, Any]:
         if exited is not None and (not running(runtime) or time.monotonic() - exited > 1):
             break
         time.sleep(0.05)
-    raise Unavailable("start", "the shared gateway did not start")
+    raise Unavailable("start", f"the shared gateway did not start; see {runtime / START_LOG}")
 
 
 def older(version: Any) -> bool:

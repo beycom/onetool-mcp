@@ -1309,3 +1309,31 @@ async def test_a_reload_refuses_a_shared_setting_by_name(tmp_path: Path) -> None
         message = str(failed.content)
         assert failed.is_error and "shared.gateway_idle_seconds" in message
         assert "onetool stop" in message
+
+
+async def test_a_gateway_that_cannot_start_says_why_in_its_start_up_log(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("")
+    config = tmp_path / "onetool.yaml"
+    data = {"servers": {}, "logging": {"file": "file/onetool.log"}}  # Under a file
+    config.write_text(config_yaml(data, shared=True))
+    began = time.monotonic()
+    code, _, err = await cli(config, "run", "-c", "return 1")
+    log = tmp_path / "runtime" / "onetool" / "gateway-start.log"
+    assert code != 0 and f"see {log}" in err
+    assert time.monotonic() - began < START_SECONDS, "the early exit is seen at once"
+    assert "gateway failed" in log.read_text()
+
+
+def test_a_new_gateway_clears_a_crashed_ones_files(tmp_path: Path) -> None:
+    runtime = tmp_path / "runtime" / "onetool"
+    runtime.mkdir(parents=True)
+    stale = {"url": "http://127.0.0.1:9/mcp", "token": "dead", "pid": 1}
+    (runtime / DISCOVERY).write_text(json.dumps(stale))
+    (runtime / ".gateway-left.json").write_text(json.dumps(stale))
+    gateway = SharedGateway(runtime, logging.getLogger("test"))
+    try:
+        found = discover(runtime)
+        assert found is not None and found["url"] == gateway.url and found["token"] != "dead"
+        assert not list(runtime.glob(".gateway-*.json"))
+    finally:
+        gateway.close()

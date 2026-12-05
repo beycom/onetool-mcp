@@ -108,7 +108,7 @@ If the gateway does not start within 10 seconds, the session serves privately an
 
 The auto-started gateway inherits the environment of the client that started it. Its servers get the usual default set (`PATH`, `HOME` and the rest) plus what `inherit_env` names. `${NAME}` resolves from the config and the secrets file, as in every mode, so which client started the gateway changes no value. A shell can use the gateway too: `onetool run`, `onetool search` and `onetool help` start it when none runs, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
 
-The shared gateway writes `runtime/<config>/gateway.json`, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, when it started, and whether a client started it. The gateway holds `runtime/<config>/gateway.lock` while it runs, and a second `--shared` for the same config fails.
+The shared gateway writes `runtime/<config>/gateway.json`, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, when it started, and whether a client started it. The gateway holds `runtime/<config>/gateway.lock` while it runs, and a second `--shared` for the same config fails. A gateway a client starts writes its error output to `runtime/<config>/gateway-start.log` until it serves, so when it fails to start, the client's message names that file and the file says why.
 
 Each server's `share` setting decides how clients split it:
 

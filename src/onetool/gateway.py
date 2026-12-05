@@ -72,6 +72,7 @@ from onetool.shared import (
     attach_proxy,
     config_hash,
     ensure,
+    quiet_stderr,
     stale,
 )
 from onetool.status import Status
@@ -789,6 +790,8 @@ def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
                 transport="http",
                 kind="auto_started" if auto_started else "started",
             )
+            if auto_started:
+                quiet_stderr()
             shared.serve(
                 gateway.server.http_app(transport="http", host_origin_protection=True),
                 config.model.shared.gateway_idle_seconds,
