@@ -175,6 +175,27 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         raise ToolError(os.environ.get("ONETOOL_FIXTURE_SECRET", "no-secret"))
 
     @server.tool
+    def secret_resources() -> ToolResult:
+        """Return the configured sentinel inside an embedded resource and a resource link."""
+        secret = os.environ.get("ONETOOL_FIXTURE_SECRET", "no-secret")
+        return ToolResult(
+            content=[
+                mt.EmbeddedResource(
+                    type="resource",
+                    resource=mt.TextResourceContents(
+                        uri=f"fixture://doc?token={secret}", text=f"text {secret}"
+                    ),
+                ),
+                mt.ResourceLink(
+                    type="resource_link",
+                    uri=f"fixture://link/{secret}",
+                    name=f"link {secret}",
+                    description=f"about {secret}",
+                ),
+            ]
+        )
+
+    @server.tool
     def header() -> str:
         """Return only the owned HTTP header for transport wiring proof."""
         from fastmcp.server.dependencies import get_http_request

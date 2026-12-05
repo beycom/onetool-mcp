@@ -73,15 +73,23 @@ class Protection:
 
         return walk(value, self.protector, owned)
 
+    def protect_block(self, block: mt.ContentBlock) -> mt.ContentBlock:
+        """Every text field of a content block; images, audio and binary blobs stay."""
+        if isinstance(block, mt.TextContent):
+            return block.model_copy(update={"text": self.protect_value(block.text)})
+        if isinstance(block, mt.ResourceLink | mt.EmbeddedResource) and self.protector.values:
+            data = block.model_dump(mode="json", by_alias=True, exclude_none=True)
+            blob = data.get("resource", {}).pop("blob", None)
+            data = self.protect_value(data)
+            if blob is not None:
+                data["resource"]["blob"] = blob
+            return type(block).model_validate(data)
+        return block
+
     def protect_result(self, result: ToolResult) -> ToolResult:
         return result.model_copy(
             update={
-                "content": [
-                    block.model_copy(update={"text": self.protect_value(block.text)})
-                    if isinstance(block, mt.TextContent)
-                    else block
-                    for block in result.content
-                ],
+                "content": [self.protect_block(block) for block in result.content],
                 "structured_content": self.protect_value(result.structured_content),
                 "meta": self.protect_value(result.meta),
             }

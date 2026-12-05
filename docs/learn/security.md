@@ -50,7 +50,7 @@ OneTool removes credential values from logs, errors and status. A value is maske
 - a query value in a server's URL;
 - a Basic auth header OneTool builds.
 
-Values from the secrets file are also removed from tool results, both returned and stored. Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either, so keep ordinary settings such as a site address there and credentials in the secrets file.
+Values from the secrets file are also removed from tool results, both returned and stored: from text, structured content and metadata, and from embedded text resources and resource links, including their URI, name, title and description. Images, audio and binary resources pass unchanged. Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either, so keep ordinary settings such as a site address there and credentials in the secrets file.
 
 ## A shared gateway
 

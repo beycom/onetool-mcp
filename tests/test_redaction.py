@@ -73,6 +73,35 @@ def test_protection_refresh_is_the_one_writer_of_both_value_sets() -> None:
     assert failed.structured_content == {"[redacted]": "y"}
 
 
+async def test_secrets_are_masked_in_embedded_resources_and_resource_links(
+    tmp_path: Path,
+) -> None:
+    secret = "resource-file-secret"
+    alpha = stdio(
+        env={"ONETOOL_FIXTURE_SECRET": "${RESOURCE_SECRET}"},
+        mode="proxy",
+        proxy_tools=["secret_resources"],
+    )
+    data = {"servers": {"alpha": alpha}, "execution": {"max_output_bytes": 1024}}
+    plain_secrets(tmp_path, RESOURCE_SECRET=secret)
+    async with connected(tmp_path, data) as (client, _, _):
+        direct = await client.call_tool("alpha_secret_resources", {})
+        embedded, link = direct.content
+        assert embedded.resource.text == "text [redacted]"  # type: ignore[union-attr]
+        assert "[redacted]" in str(embedded.resource.uri)  # type: ignore[union-attr]
+        assert link.name == "link [redacted]"  # type: ignore[union-attr]
+        assert link.description == "about [redacted]"  # type: ignore[union-attr]
+        assert "[redacted]" in str(link.uri)  # type: ignore[union-attr]
+        inline = await execute(client, "return await alpha.secret_resources()")
+        stored = await execute(
+            client, 'return {"value": await alpha.secret_resources(), "pad": "x" * 3000}'
+        )
+        path = Path(stored.data["path"])
+        assert path.is_file()
+        for sink in [direct.content, inline.content, path.read_text()]:
+            assert secret not in str(sink) and "[redacted]" in str(sink)
+
+
 async def test_a_secrets_list_passes_each_secret_under_its_own_name(tmp_path: Path) -> None:
     secret = "listed-secret-value"
     data = {"servers": {"alpha": stdio(secrets=["ONETOOL_FIXTURE_SECRET"])}}
