@@ -67,7 +67,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 | `headers` | `{}` | Header values |
 | `auth` | none | `oauth`, or `{type: oauth, scopes: [...]}` to choose scopes, or `{type: basic, username, password}`; not beside an `Authorization` header |
 | `command` | none | Start this [local server](../learn/servers.md#a-local-http-server-onetool-starts) on first use and stop it with OneTool; `url` must then be `localhost`, `127.0.0.1` or `::1` |
-| `args`, `cwd`, `env`, `secrets`, `inherit_env` | as for stdio | How `command` starts; only with `command`. `on_close` is for stdio servers only |
+| `args`, `cwd`, `env`, `secrets`, `inherit_env` | as for stdio | How `command` starts; only with `command`. Without `cwd`, the one process runs in `runtime/<config>/started/<server>/`, removed when it stops. `on_close` is for stdio servers only |
 
 A tool's name is its published name after `rename_tools`, with hyphens as underscores and capitals in snake case. Patterns in `include_tools`, `exclude_tools`, `tools` and `proxy_tools` match that final name only. `proxy_tools` never shows a tool a filter hides. A rule or pattern that matches nothing is a status warning.
 

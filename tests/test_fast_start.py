@@ -338,7 +338,7 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
     await asyncio.gather(*(agent(index) for index in range(3)))
     for server in ("alpha", "beta"):
         assert json.loads(cache_file(folder, server).read_text())["tools"]
-    days = sorted((runtime_of(folder) / "stats").glob("usage-*.jsonl"))
+    days = sorted((runtime_of(folder) / "usage").glob("usage-*.jsonl"))
     records = [json.loads(line) for day in days for line in day.read_text().splitlines()]
     assert sum(record.get("type") == "call" for record in records) == 30
     assert all(record["client"] for record in records if record.get("type") == "call")

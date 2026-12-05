@@ -50,7 +50,7 @@ Set `fast_start: false`, at the top level or on one server, to read servers at e
 
 ## Usage counts
 
-Every upstream call adds one line to that UTC day's file, `runtime/<config>/stats/usage-YYYY-MM-DD.jsonl`: the time, server, tool, outcome, duration, whether it came from Python or the client, and which client. A call refused before it was sent, such as a misspelled argument, is recorded as a stumble. Lines hold names and numbers only, never code, arguments, results or secrets. A busy day of 100,000 calls is about 20 MB, and files older than `usage.retention_days` (7) are deleted.
+Every upstream call adds one line to that UTC day's file, `runtime/<config>/usage/usage-YYYY-MM-DD.jsonl`: the time, server, tool, outcome, duration, whether it came from Python or the client, and which client. A call refused before it was sent, such as a misspelled argument, is recorded as a stumble. Lines hold names and numbers only, never code, arguments, results or secrets. A busy day of 100,000 calls is about 20 MB, and files older than `usage.retention_days` (7) are deleted.
 
 Read the counts with `ot.get_usage()` inside `execute`, or in the `usage` section of `onetool_get_status`:
 

@@ -23,12 +23,12 @@ SECRET = "usage-secret-value-0123"
 
 def usage_text(directory: Path) -> str:
     """Every day file's lines, oldest day first."""
-    days = sorted((runtime_of(directory) / "stats").glob("usage-*.jsonl"))
+    days = sorted((runtime_of(directory) / "usage").glob("usage-*.jsonl"))
     return "".join(day.read_text() for day in days)
 
 
 def day_file(directory: Path, day: date) -> Path:
-    return runtime_of(directory) / "stats" / f"usage-{day.isoformat()}.jsonl"
+    return runtime_of(directory) / "usage" / f"usage-{day.isoformat()}.jsonl"
 
 
 def record(day: date, tool: str = "alpha_add") -> str:
@@ -160,7 +160,7 @@ def test_records_go_to_each_utc_day_and_old_days_are_deleted(
 ) -> None:
     counts = stub(tmp_path)
     midnight = datetime(2026, 12, 3, tzinfo=UTC).timestamp()
-    folder = runtime_of(tmp_path) / "stats"
+    folder = runtime_of(tmp_path) / "usage"
     folder.mkdir(parents=True)
     for back in (6, 7, 30):
         day_file(tmp_path, date(2026, 12, 2) - timedelta(days=back)).write_text(

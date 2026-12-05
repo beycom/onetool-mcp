@@ -1,6 +1,6 @@
 """Usage counts: one JSON line per completed upstream call or call-form mistake.
 
-One file per UTC day, runtime/<config>/stats/usage-YYYY-MM-DD.jsonl under the config file's folder,
+One file per UTC day, runtime/<config>/usage/usage-YYYY-MM-DD.jsonl under the config file's folder,
 kept for `usage.retention_days`. Names and numbers only: never code, arguments, results or
 secret values. Aggregated on read, off the event loop: a finished day is totalled once per
 process, so a read parses only today's file and any finished day that changed.
@@ -126,7 +126,7 @@ def tally(path: Path, since: float = 0) -> Tally | None:
 class Usage:
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
-        self.folder = gateway.config.runtime / "stats"
+        self.folder = gateway.config.runtime / "usage"
         self.warning: str | None = None
         self.pruned: date | None = None  # The UTC day this process last deleted old files
         # Finished days, totalled once: path -> (mtime_ns, size, counts). Bounded by the

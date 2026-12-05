@@ -359,6 +359,9 @@ class StartedServer:
         self.process: asyncio.subprocess.Process | None = None
         self.lock = asyncio.Lock()
         self.chosen: int | None = None
+        # With no cwd, the process runs in runtime/<config>/started/<server>/, so the files
+        # it writes stay in the runtime folder; removed when it stops.
+        self.folder: Path | None = None
 
     def port(self) -> int:
         """${ONETOOL_PORT}: a free loopback port, chosen once, so every instance's url and
@@ -388,13 +391,18 @@ class StartedServer:
                     "stop what listens there or change the port"
                 )
             env = child_env(config)
+            cwd = config.cwd
+            if cwd is None:
+                self.folder = self.backend.loaded_config.runtime / "started" / name
+                self.folder.mkdir(parents=True, exist_ok=True)
+                cwd = str(self.folder)
             self.process = process = await asyncio.create_subprocess_exec(
                 "/bin/sh",
                 *("-c", GUARD, "guard", config.command, *config.args),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
-                cwd=config.cwd,
+                cwd=cwd,
                 env={**get_default_environment(), **env},
                 start_new_session=True,  # Its own group, so a stuck stop can end it all
             )
@@ -421,16 +429,20 @@ class StartedServer:
             return
         assert process.stdin is not None
         process.stdin.close()  # Even after the guard exited: its stdin reader ends too
-        if process.returncode is not None:
-            return
-        try:
-            async with asyncio.timeout(3):
+        if process.returncode is None:
+            try:
+                async with asyncio.timeout(3):
+                    await process.wait()
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
                 await process.wait()
-        except TimeoutError:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-        log_event(self.backend.gateway.logger, "server_process_stopped", server=self.backend.name)
+            log_event(
+                self.backend.gateway.logger, "server_process_stopped", server=self.backend.name
+            )
+        folder, self.folder = self.folder, None
+        if folder is not None:
+            await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
 class BackendServer(FastMCP[Any]):

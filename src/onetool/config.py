@@ -354,7 +354,7 @@ class SharedConfig(StrictModel):
 
 
 class UsageConfig(StrictModel):
-    """Usage counts: one file per UTC day under runtime/stats, kept retention_days days."""
+    """Usage counts: one file per UTC day under runtime/<config>/usage, kept retention_days days."""
 
     enabled: bool = True
     retention_days: Annotated[int, Field(ge=1, le=366)] = 7

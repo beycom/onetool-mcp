@@ -252,7 +252,7 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
     assert any("client=front-one" in line and "project=one" in line for line in log.splitlines())
     assert info["token"] not in log and str(tmp_path / "one") not in log
     usage = "".join(
-        path.read_text() for path in (tmp_path / "runtime" / "onetool" / "stats").glob("*.jsonl")
+        path.read_text() for path in (tmp_path / "runtime" / "onetool" / "usage").glob("*.jsonl")
     )
     counted = [json.loads(line) for line in usage.splitlines()]
     assert len({line["client_id"] for line in counted}) == 2
@@ -1196,3 +1196,13 @@ async def test_replacing_signals_the_live_gateway_not_the_files_pid(tmp_path: Pa
         bystander.kill()
         await bystander.wait()
         stop_gateway(tmp_path)
+
+
+async def test_a_started_server_without_cwd_runs_in_its_runtime_folder(tmp_path: Path) -> None:
+    port = free_port()
+    server = started(port, Path("events.jsonl"), share="client")  # Written in its folder
+    folder = tmp_path / "runtime" / "config with spaces" / "started" / "remote"
+    async with connected(tmp_path, {"servers": {"remote": server}}) as (client, _, _):
+        await execute(client, "return await remote.counter()")
+        assert (folder / "events.jsonl").exists() and not (tmp_path / "events.jsonl").exists()
+    assert not folder.exists(), "removed when the server stops"
