@@ -4,6 +4,7 @@ OneTool is one MCP server that stands in front of the others you use. The model 
 
 It is built on [FastMCP](https://gofastmcp.com) and runs the model's Python in [Monty](https://github.com/pydantic/monty), a sandboxed interpreter for a subset of Python.
 
+- [Roadmap](roadmap.md)
 - [Changelog](changelog.md)
 - [GitHub repository](https://github.com/beycom/onetool-mcp)
 - License: see `LICENSE.txt` in the repository.

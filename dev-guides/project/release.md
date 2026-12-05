@@ -18,7 +18,7 @@ Then add pytest/pytest-asyncio to that environment and run copied tests outside 
 
 Supported 4.0 artifact formats are the pure Python wheel with the uv installer route, and a self-contained PyInstaller one-folder executable for macOS arm64. `just package` builds this platform's folder from `packaging/onetool.spec` and archives it in `dist/`; `just test-package` runs it with no Python or uv on PATH. The spec bundles the Monty worker into `_internal/`, where `monty_binary()` in `src/onetool/sandbox.py` finds it when frozen.
 
-Only the macOS arm64 executable is built and tested, by hand with those two recipes. There is no release workflow yet: the Linux and Windows builds, `.deb` and `.rpm` packages and the Scoop manifest wait for CI. `uv run python scripts/release.py manifests dist --base-url URL` writes the Homebrew formula, pinned to the archive's SHA-256.
+4.0 targets macOS only; Windows and Linux come after the 4.0 release ([roadmap](../../docs/about/roadmap.md)). Only the macOS arm64 executable is built and tested, by hand with those two recipes. There is no release workflow: the Linux and Windows builds, `.deb` and `.rpm` packages, the Scoop manifest and CI all wait until after 4.0. `uv run python scripts/release.py manifests dist --base-url URL` writes the Homebrew formula, pinned to the archive's SHA-256.
 
 Signing is free-only: PyInstaller's ad-hoc signature on macOS, no notarization, and unsigned Windows builds until SignPath accepts the project. Hardened runtime with an ad-hoc signature breaks library loading, so do not add `--options runtime` without a real Developer ID.
 

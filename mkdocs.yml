@@ -103,4 +103,5 @@ nav:
       - Benchmarks: results/benchmarks.md
   - About:
       - about/index.md
+      - Roadmap: about/roadmap.md
       - Changelog: about/changelog.md

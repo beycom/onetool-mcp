@@ -24,6 +24,10 @@ The plan is the source of truth. Read it before changing anything:
 - `planning/features/done/[gateway]-v4/reviews/stress-test-review.md` explains why the plan is small. Approved scope revisions in `planning/plans/v4-follow-ups.md` supersede its removal decisions for the promoted iter-1 records.
 - Work ready to build lives in `planning/features/ready/`; the rest waits in `planning/features/backlog/` (`on-hold`, `ideas`, `parking-lot`). Log evidence in each record's `evidence.md`. Keep POC scripts in ignored `planning/tmp/`.
 
+4.0 targets macOS only. Windows and Linux come after the 4.0 release ([roadmap](docs/about/roadmap.md)): do not build, test or fix for them before then, and do not treat them as release gates.
+
+Record decisions in the project, not in agent memory: this file, `dev-guides`, the roadmap, or the planning record that owns the work.
+
 T03 removed the V3 source, tests, docs and OpenSpec. The preserved V3 source is readable at `archive/pre-v4-main`; do not restore it into V4.
 
 Developer guidance: [dev-guides/index.md](dev-guides/index.md).
@@ -65,6 +69,6 @@ just lint     # linters
 
 - Never use `example.com` in tests or examples. Use the fixture servers or omit URLs.
 - Develop, test, evaluate and run POCs against the Python package (`uv run onetool`). The self-contained executable is for a release and its final testing only: `just package`, then `just test-package`.
-- Tests run on macOS until release testing. Run only the tests a change needs, not the whole suite after every edit. Do not add or trigger CI.
+- Tests run on macOS, including 4.0 release testing. Run only the tests a change needs, not the whole suite after every edit. Do not add or trigger CI.
 - Ask before release-only proofs: the executable, the installed wheel, both protocol eras, another platform or the skill evaluation. A small change never needs them. The approval list and harness choice are in `dev-guides/practices/testing.md`.
 - Test through a real MCP client against the fixture servers when the contract crosses MCP; rules decided without MCP stay in plain tests. Test what OneTool owns, not FastMCP's behavior.
