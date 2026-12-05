@@ -66,7 +66,7 @@ def test_includes_merge_and_winning_source_paths(tmp_path: Path) -> None:
     )
     assert result.returncode == 0 and result.stdout == ""
     assert all(str(path) in result.stderr for path in loaded.sources)
-    assert f"Server beta: {nested}" in result.stderr and not (nested.parent / "logs").exists()
+    assert f"(from {nested})" in result.stderr and not (nested.parent / "logs").exists()
 
 
 def test_with_server_takes_one_server_from_the_candidate(tmp_path: Path) -> None:

@@ -4,7 +4,7 @@ Start from what you see. For anything about servers, the first move is the same:
 
 ## OneTool won't start
 
-Run `onetool check-config`. It reports every problem in one run: invalid keys (with the nearest valid key or the allowed values), unset variables, and what each server needs. It never prints a rejected value.
+Run `onetool check-config`. It reports every problem in one run, each with its file, line and key: unknown keys (with the nearest valid key), wrong values (with the type, bound or allowed values), bad server names, unset variables, and what each server needs. It warns about a command it cannot find here and a server named like a Python builtin. A client's `mcpServers` file is named as one; copy its servers into [`servers:`](servers.md). It never prints a rejected value.
 
 When the gateway itself fails, it prints `gateway failed:` with the error type and a redacted message. The [exit code](../reference/cli.md#exit-codes) says whether it was the config (2) or something at run time (1).
 

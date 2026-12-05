@@ -23,7 +23,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
 | `execution`, `session`, `logging`, `usage`, `shared` | | See below |
 
-Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. Two tools that end up with one `server_tool` name fail with both sources in the message.
+Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
 ## Servers
 
@@ -51,7 +51,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `command` | required | Executable name, found on PATH, or a path relative to the folder of the config file that declares it, or starting `~/` |
+| `command` | required | Executable name, found on PATH, or a path relative to the folder of the config file that declares it, or starting `~/`. `check-config` warns when it is not found, because the MCP client's PATH may differ |
 | `args` | `[]` | Arguments, passed without a shell |
 | `cwd` | the config's folder; the project folder for `share: project` | The child's working folder, relative to the folder of the config file that declares it, or starting `~/`. A `share: client` server runs in a temporary folder per client: a subfolder of `cwd`, or without one of `runtime/<config>/work/`, removed with everything in it when that client's instance closes. An argument that names an existing file or folder in `cwd` is passed as its full path, so it is still found from the subfolder |
 | `env` | `{}` | Extra environment variables for the child |
@@ -99,12 +99,12 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `session.max_memory_bytes` | `100000000` | 1,000,000 to 4,000,000,000 |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
 | `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), counting every client's, about 5 MiB each; the least recently used idle one is replaced |
-| `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `ONETOOL_LOG_LEVEL` overrides it |
+| `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in any case; `ONETOOL_LOG_LEVEL` overrides it |
 | `logging.file` | none | A log file path relative to the folder of the config file that sets it, or starting `~/`; `false` turns off a file an included config set, and `none` is an ordinary file name |
 | `logging.format` | `text` | `text` or `json` |
 | `usage.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
 | `usage.retention_days` | `7` | 1 to 366 |
-| `shared.project_roots` | any folder | Folders a shared gateway's clients may work in; a project folder outside them is refused. Relative to the folder of the config file that sets them, or starting `~/` |
+| `shared.project_roots` | any folder | Folders a shared gateway's clients may work in; a project folder outside them is refused, and an empty list is a config error. Relative to the folder of the config file that sets them, or starting `~/` |
 | `shared.enabled` | `true` | `serve` starts or attaches to one [shared gateway](../learn/operations.md#one-gateway-for-every-client); `false` runs a private gateway per client |
 | `shared.instance_idle_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
 | `shared.gateway_idle_seconds` | `600` | Up to 86,400; a shared gateway exits this long after its last request closes |
@@ -116,6 +116,8 @@ Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.f
 OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded rather than deferred behind Claude Code's tool search, and proxy-listed tools carry it too. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` matches `execution.max_output_bytes` (up to 500,000), so a result OneTool has already bounded stays inline. `search`, `help`, `check` and `onetool_get_status` are marked read-only. Set `client_hints: false` to leave the hints out; a client's own `alwaysLoad` setting still wins.
 
 ## Environment references
+
+An unquoted number in arguments, `on_close` arguments, `env` values and header values is its text: `--port, 8080` passes `"8080"`. A `true` or `false` there is refused; write it in quotes, because YAML has several spellings of a boolean.
 
 `${NAME}` and `${NAME:-default}` work in arguments, `on_close` arguments, `env` values, header values, auth values and URLs. Keys and the rest of the YAML are taken literally, and a reference in `command` is a config error. A reference resolves from the secrets file, then the top-level `env`, then the default; a top-level `env` value may itself use references, and a cycle is a config error; OneTool's environment is never read, so the config and its secrets file say everything. A missing variable fails by name, never showing a value, and `check-config` lists it. For a value bound to the login session or computer, list its name in the server's `inherit_env`. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
 

@@ -136,10 +136,14 @@ def chosen_config(args: argparse.Namespace) -> Path:
 def config_path(args: argparse.Namespace) -> Path | None:
     """The --config path, else $ONETOOL_CONFIG, else the default if it exists; None, with
     a message, otherwise."""
-    if args.config is not None:
-        return cast(Path, args.config)
-    if os.environ.get("ONETOOL_CONFIG"):
-        return Path(os.environ["ONETOOL_CONFIG"])
+    chosen = args.config or os.environ.get("ONETOOL_CONFIG")
+    if chosen and not Path(chosen).exists():
+        print(
+            f"No config at {Path(chosen).absolute()}; create it with onetool init", file=sys.stderr
+        )
+        return None
+    if chosen:
+        return Path(chosen)
     if not DEFAULT_CONFIG.is_file():
         print(
             f"No --config given and no config at {DEFAULT_CONFIG.absolute()}; "
@@ -157,7 +161,7 @@ def load(args: argparse.Namespace) -> LoadedConfig | None:
     try:
         return load_for_serve(path, args.secrets)
     except ConfigError as exc:
-        print(str(exc), file=sys.stderr)
+        print(f"Invalid config: {exc}", file=sys.stderr)
         return None
 
 
@@ -173,8 +177,9 @@ def check_config(args: argparse.Namespace) -> int:
     if config.secrets_path:
         print(f"Secrets: {config.secrets_path}", file=sys.stderr)
     for name, line in requirements(config).items():
-        print(f"Server {name}: {config.server_sources[name]}", file=sys.stderr)
-        print(f"  {line}", file=sys.stderr)
+        source = config.server_sources[name]
+        where = "" if source == config.path else f" (from {source})"
+        print(f"Server {name}: {line}{where}", file=sys.stderr)
     for message in config.server_errors.values():
         print(message, file=sys.stderr)
     for message in warnings(config.model):

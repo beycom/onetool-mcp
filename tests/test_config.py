@@ -1,5 +1,6 @@
 """V11–V13: boundary validation without starting any upstream machinery."""
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import stdio
+from test_gateway import connected, execute, stdio
 
 from onetool.config import (
     ConfigError,
@@ -101,8 +102,8 @@ def test_usage_settings_are_strict(tmp_path: Path, usage: dict, field: str) -> N
         {"description": "neither a url nor a command"},
         {"command": " "},
         {"command": "${COMMAND}"},
-        {"command": "python", "args": [2]},
-        {"command": "python", "env": {"X": 2}},
+        {"command": "python", "args": [True]},
+        {"command": "python", "env": {"X": False}},
         {"command": "python", "enabled": 1},
         {"command": "python", "timeout_seconds": True},
         {"url": "http://remote.invalid/mcp"},
@@ -462,7 +463,7 @@ def test_onetool_names_resolve_per_instance(
     "server,hint",
     [
         ({"command": "x", "include_tool": []}, "did you mean include_tools?"),
-        ({"command": "x", "tools": {"a": {"enabled": False}}}, "not a known"),
+        ({"command": "x", "tools": {"a": {"enabled": False}}}, "tools.a.enabled: unknown key"),
         ({"description": "d"}, "give a url (HTTP) or a command (stdio)"),
     ],
 )
@@ -476,7 +477,7 @@ def test_shared_and_stats_keys_get_a_hint(tmp_path: Path) -> None:
     for data, hint in (
         ({"shared": {"instance_idle": 5}}, "did you mean instance_idle_seconds?"),
         ({"usage": {"retention": 5}}, "did you mean retention_days?"),
-        ({"fuzzy_rename": True}, "fuzzy_rename: extra_forbidden"),
+        ({"fuzzy_rename": True}, "fuzzy_rename: unknown key"),
     ):
         with pytest.raises(ConfigError, match=re.escape(hint)):
             load_config(write(tmp_path, {"version": 4, **data}))
@@ -566,7 +567,7 @@ def test_renamed_settings_load_and_the_old_names_fail(tmp_path: Path) -> None:
         {"shared": {"idle_timeout_seconds": 60}},
         {"shared": {"idle_exit_seconds": 60}},
     ]:
-        with pytest.raises(ConfigError, match="extra_forbidden"):
+        with pytest.raises(ConfigError, match="unknown key"):
             load_config(write(tmp_path, {"version": 4, "servers": {}, **old}))
 
 
@@ -579,3 +580,149 @@ def test_logging_file_false_turns_off_an_included_file(tmp_path: Path) -> None:
     assert load_config(write(tmp_path, off)).model.logging.file is None
     named = {**data, "logging": {"file": "none"}}
     assert load_config(write(tmp_path, named)).model.logging.file == str(tmp_path / "none")
+
+
+async def test_unquoted_numbers_reach_the_server_as_text(tmp_path: Path) -> None:
+    server = stdio(env={"PORT": 8080, "RATIO": 0.5})
+    server["args"] += ["--port", 8080]
+    async with connected(tmp_path, {"servers": {"alpha": server}}) as (client, _, _):
+        code = 'return await alpha.env_digests(keys=["PORT", "RATIO"])'
+        digests = (await execute(client, code)).data
+    assert digests == {
+        "PORT": hashlib.sha256(b"8080").hexdigest(),
+        "RATIO": hashlib.sha256(b"0.5").hexdigest(),
+    }
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"command": "x", "args": [True]},
+        {"command": "x", "env": {"FLAG": False}},
+        {"command": "x", "on_close": ["stop", True]},
+        {"url": "http://127.0.0.1:8765/mcp", "headers": {"X-Flag": True}},
+    ],
+)
+def test_an_unquoted_boolean_is_refused_with_the_quoted_form(tmp_path: Path, server: dict) -> None:
+    with pytest.raises(ConfigError) as error:
+        load_config(write(tmp_path, {"version": 4, "servers": {"alpha": server}}))
+    assert re.search(r"write it in quotes: '(true|false)'", str(error.value))
+
+
+def test_log_level_in_any_case(tmp_path: Path) -> None:
+    data = {"version": 4, "servers": {}, "logging": {"level": "info"}}
+    assert load_config(write(tmp_path, data)).model.logging.level == "INFO"
+
+
+def test_warnings_for_a_missing_command_and_a_builtin_server_name(tmp_path: Path) -> None:
+    servers = {
+        "alpha": {"command": "definitely-not-a-command", "description": "d"},
+        "beta": {"command": str(tmp_path / "missing" / "server"), "description": "d"},
+        "open": stdio(description="d"),
+        "gamma": stdio(description="d"),
+    }
+    model = load_config(write(tmp_path, {"version": 4, "servers": servers})).model
+    found = warnings(model)
+    assert any(w.startswith("servers.alpha.command: definitely-not-a-command") for w in found)
+    assert any(w.startswith("servers.beta.command:") for w in found)
+    assert any(w.startswith("servers.open: named like a Python builtin") for w in found)
+    assert 'call_tool("open_<tool>"' in "\n".join(found)
+    assert not any(w.startswith("servers.gamma") for w in found)
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (
+            {"servers": {"alpha": stdio(args=["${ONETOOL_PROJECT:-/tmp}"], share="project")}},
+            "${ONETOOL_PROJECT} takes no default",
+        ),
+        (
+            {"servers": {"alpha": stdio(env={"ID": "${ONETOOL_CLIENT:-x}"})}},
+            "${ONETOOL_CLIENT} takes no default",
+        ),
+        ({"shared": {"project_roots": []}}, "project_roots"),
+    ],
+)
+def test_settings_that_cannot_work_are_refused(tmp_path: Path, data: dict, message: str) -> None:
+    with pytest.raises(ConfigError) as error:
+        load_config(write(tmp_path, {"version": 4, "servers": {}, **data}))
+    assert message in str(error.value)
+
+
+PYDANTIC_CODES = re.compile(
+    r"\b[a-z]+_(type|error|forbidden|parsing|than|invalid|kind)\b|\.(stdio|http)\."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (
+            "execution: {timeout: 5}",
+            "execution.timeout: unknown key (did you mean timeout_seconds?)",
+        ),
+        ("logging: {format: xml}", "logging.format: must be 'text' or 'json'"),
+        ("servers: {a: {command: [x]}}", "servers.a.command: must be a string"),
+        ("execution: {timeout_seconds: abc}", "execution.timeout_seconds: must be a number"),
+        ("execution: {max_tool_calls: 1.5}", "execution.max_tool_calls: must be a whole number"),
+        ("execution: {timeout_seconds: 0}", "execution.timeout_seconds: must be greater than 0"),
+        ("servers: {a: {command: x, timeout: 5}}", "servers.a.timeout: unknown key"),
+        ("servers: {a: {description: d}}", "servers.a: give a url (HTTP) or a command (stdio)"),
+        (
+            "servers: {a: {url: 'http://127.0.0.1/mcp', auth: {type: basic, username: u}}}",
+            "servers.a.auth.password: required",
+        ),
+        (
+            "servers: {my-server: {command: x}, b: {command: x, timeout: 1}}",
+            "servers.my-server: names are lowercase letters, digits and _ "
+            "([a-z][a-z0-9_]*), such as my_server",
+        ),
+        ("servers: {ot: {command: x}}", "servers.ot: reserved; the reserved names are onetool, ot"),
+        ("servers: {a: {command: x, include_tools: [*_x]}}", "YAML anchors and aliases"),
+    ],
+)
+def test_config_errors_are_plain_words(tmp_path: Path, text: str, message: str) -> None:
+    path = tmp_path / "onetool.yaml"
+    servers = "" if text.startswith("servers:") else "servers: {}\n"
+    path.write_text("version: 4\n" + servers + text + "\n")
+    with pytest.raises(ConfigError) as error:
+        load_config(path)
+    assert message in str(error.value)
+    assert not PYDANTIC_CODES.search(str(error.value))
+
+
+def test_a_bad_server_name_is_reported_with_other_errors(tmp_path: Path) -> None:
+    path = tmp_path / "onetool.yaml"
+    path.write_text("version: 4\nservers: {My: {command: x}, b: {command: x, timeout: 1}}\n")
+    with pytest.raises(ConfigError) as error:
+        load_config(path)
+    assert "servers.My: names are lowercase" in str(error.value)
+    assert "servers.b.timeout: unknown key" in str(error.value)
+
+
+def test_an_alias_error_gives_the_line_and_says_to_quote(tmp_path: Path) -> None:
+    path = tmp_path / "onetool.yaml"
+    path.write_text("version: 4\nservers:\n  a:\n    command: x\n    include_tools: [*_x]\n")
+    with pytest.raises(ConfigError, match=re.escape(f"{path}:5 ")) as error:
+        load_config(path)
+    assert "quote values that start with *" in str(error.value)
+
+
+def test_a_client_config_is_named_as_one(tmp_path: Path) -> None:
+    path = tmp_path / "onetool.yaml"
+    path.write_text('{"mcpServers": {"a": {"command": "x"}}}\n')
+    with pytest.raises(ConfigError, match="an MCP client's config.*Add servers"):
+        load_config(path)
+
+
+def test_a_missing_or_folder_config_says_what_to_do(tmp_path: Path) -> None:
+    def check(path: Path) -> str:
+        command = [sys.executable, "-m", "onetool", "check-config", "--config", str(path)]
+        result = subprocess.run(command, capture_output=True, text=True)
+        assert result.returncode == 2 and "Error" not in result.stderr
+        return result.stderr
+
+    missing = tmp_path / "nope.yaml"
+    assert check(missing) == f"No config at {missing}; create it with onetool init\n"
+    assert check(tmp_path) == f"Invalid config: {tmp_path}: a folder, not a file\n"

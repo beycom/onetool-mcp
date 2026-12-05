@@ -23,8 +23,6 @@ class Composition:
         return self.sources[-1]
 
     def location(self, location: tuple[str, ...]) -> str:
-        if len(location) > 2 and location[0] == "servers" and location[2] in {"stdio", "http"}:
-            location = (*location[:2], *location[3:])
         source = self.origin(location)
         lines = self.lines[source]
         for length in range(len(location), -1, -1):
@@ -57,6 +55,11 @@ def compose(path: Path) -> Composition:
         if total > 1048576:
             raise ConfigError(f"{current}:1 include: combined size exceeds 1 MiB")
         lines[current] = metadata["lines"]
+        if not stack and "mcpServers" in data:
+            raise ConfigError(
+                f"{current}:1 an MCP client's config (mcpServers), not OneTool's; OneTool lists "
+                "servers under servers: with version: 4, as Add servers in the docs shows"
+            )
         if (not stack or "version" in data) and (
             type(data.get("version")) is not int or data["version"] != 4
         ):

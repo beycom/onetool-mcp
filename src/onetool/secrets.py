@@ -92,13 +92,12 @@ def read_secrets(path: Path | None) -> tuple[str | None, dict[str, str]]:
         not isinstance(file_id, str) or not re.fullmatch(r"[0-9a-f]{32}", file_id)
     ):
         raise ConfigError(f"Secrets {FILE_ID} must be the ID written by onetool secrets init")
-    if any(
-        not isinstance(k, str)
-        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
-        or not isinstance(v, str)
-        for k, v in data.items()
-    ):
-        raise ConfigError("Secrets must be a flat mapping of variable names to strings")
+    for key, value in data.items():
+        # The key names the problem; the value may be a credential, so it is never shown.
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            raise ConfigError(f"{path}: {key!r} is not a variable name ([A-Za-z_][A-Za-z0-9_]*)")
+        if not isinstance(value, str):
+            raise ConfigError(f"{path} {key}: must be a string; write it in quotes")
     return file_id, data
 
 

@@ -13,6 +13,7 @@ import yaml
 from fixtures.keyring_backend import MemoryKeyring
 from test_gateway import MODE, config_yaml, execute, stdio
 
+from onetool.config import ConfigError
 from onetool.secrets import (
     FILE_ID,
     SERVICE,
@@ -22,6 +23,7 @@ from onetool.secrets import (
     account,
     decrypt,
     encrypt,
+    read_secrets,
 )
 
 FIXED_ID = "0" * 32
@@ -449,3 +451,21 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
     assert [line["error_category"] for line in probes if line["event"] == "probe"] == [
         "field [redacted]"
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("API_KEY: 5\n", "API_KEY: must be a string; write it in quotes"),
+        ("API_KEY: [owned-secret]\n", "API_KEY: must be a string"),
+        ("bad-name: owned-secret\n", "'bad-name' is not a variable name"),
+    ],
+)
+def test_secrets_file_errors_name_the_key_not_the_value(
+    tmp_path: Path, text: str, message: str
+) -> None:
+    path = tmp_path / "secrets.yaml"
+    path.write_text(text)
+    with pytest.raises(ConfigError) as error:
+        read_secrets(path)
+    assert message in str(error.value) and "owned-secret" not in str(error.value)

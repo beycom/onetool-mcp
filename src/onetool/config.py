@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import builtins
 import difflib
 import ipaddress
 import json
 import keyword
 import os
 import re
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -17,7 +19,9 @@ from urllib.parse import urlsplit
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
@@ -93,6 +97,7 @@ def own_reference(name: str) -> re.Pattern[str]:
 PROJECT_REFERENCE = own_reference(PROJECT)
 CLIENT_REFERENCE = own_reference(CLIENT)
 PORT_REFERENCE = own_reference(PORT)
+OWN_DEFAULT = re.compile(r"\$\{(" + "|".join(OWN_VARIABLES) + r"):-")
 SECRET_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Where OneTool's own variables resolve in a server entry.
 LAUNCH_KEYS = ("args", "env", "cwd", "on_close")
@@ -197,6 +202,18 @@ class Server(StrictModel):
     timeout_seconds: Annotated[float, Field(gt=0, le=3600, allow_inf_nan=False)] = 60
 
 
+def number_text(value: Any) -> Any:
+    """A process only receives strings, so an unquoted port such as 8080 is its text. YAML's
+    booleans have several spellings (yes, on, true), so one stays refused."""
+    if isinstance(value, bool):
+        raise ValueError(f"write it in quotes: '{str(value).lower()}'")
+    return str(value) if isinstance(value, int | float) else value
+
+
+# The text of an argument, env value or header: an unquoted number becomes its string form.
+Text = Annotated[str, BeforeValidator(number_text)]
+
+
 # True passes OneTool's whole environment to the server; a list passes just those names,
 # for values bound to the login session or machine (SSH_AUTH_SOCK, AWS_PROFILE).
 InheritEnv = bool | list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]]
@@ -205,12 +222,12 @@ InheritEnv = bool | list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$
 class StdioServer(Server):
     transport: ClassVar[str] = "stdio"  # Inferred: a command and no url.
     command: Annotated[str, Field(min_length=1)]
-    args: list[str] = Field(default_factory=list)
+    args: list[Text] = Field(default_factory=list)
     cwd: str | None = None
-    env: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, Text] = Field(default_factory=dict)
     inherit_env: InheritEnv = False
     # Arguments for the server's own command, run when OneTool closes an instance normally.
-    on_close: list[str] | None = None
+    on_close: list[Text] | None = None
 
     @field_validator("command")
     @classmethod
@@ -235,13 +252,13 @@ def literal_command(value: str) -> str:
 class HttpServer(Server):
     transport: ClassVar[str] = "http"  # Inferred: a url, with or without a command.
     url: str
-    headers: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, Text] = Field(default_factory=dict)
     auth: Annotated[OAuthConfig | BasicAuth, Field(discriminator="type")] | None = None
     # A local server OneTool starts on first use and stops with itself, then reaches at `url`.
     command: str | None = None
-    args: list[str] = Field(default_factory=list)
+    args: list[Text] = Field(default_factory=list)
     cwd: str | None = None
-    env: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, Text] = Field(default_factory=dict)
     inherit_env: InheritEnv = False
 
     @field_validator("command")
@@ -279,6 +296,23 @@ class HttpServer(Server):
         return self
 
 
+RESERVED_NAMES = ("onetool", "ot", "call_tool", "call_tools", "set_format", "results")
+
+
+def server_name(name: str) -> str:
+    if name in RESERVED_NAMES:
+        raise ValueError("reserved; the reserved names are " + ", ".join(RESERVED_NAMES))
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        example = re.sub(r"[^a-z0-9_]", "_", name.lower()).lstrip("0123456789_") or "my_server"
+        raise ValueError(
+            f"names are lowercase letters, digits and _ ([a-z][a-z0-9_]*), such as {example}"
+        )
+    return name
+
+
+ServerName = Annotated[str, AfterValidator(server_name)]
+
+
 ServerEntry = Annotated[
     Annotated[StdioServer, Tag("stdio")] | Annotated[HttpServer, Tag("http")],
     Discriminator(
@@ -314,7 +348,7 @@ class SharedConfig(StrictModel):
     how long the gateway runs after its last client leaves."""
 
     enabled: bool = True
-    project_roots: list[str] | None = None
+    project_roots: Annotated[list[str], Field(min_length=1)] | None = None
     instance_idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
     gateway_idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 600
 
@@ -327,7 +361,10 @@ class UsageConfig(StrictModel):
 
 
 class LoggingConfig(StrictModel):
-    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    level: Annotated[
+        Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        BeforeValidator(lambda value: value.upper() if isinstance(value, str) else value),
+    ] = "INFO"
     # Off by default; a path is relative to the config's folder, such as
     # runtime/logs/onetool.log. `false` turns off a file an included config set.
     file: str | Literal[False] | None = None
@@ -348,7 +385,7 @@ OWN_TOOLS = (
 
 
 class GatewayConfig(StrictModel):
-    env: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, Text] = Field(default_factory=dict)
     instructions: str = (
         "The configured MCP servers' tools are not listed; call them from Python in execute "
         "as {example}: the server name, a dot, then the tool name as search shows it. One "
@@ -368,7 +405,7 @@ class GatewayConfig(StrictModel):
     # Answer tool lists and search from a small cache, and start a server on first use.
     fast_start: bool = True
     version: int
-    servers: dict[str, ServerEntry]
+    servers: dict[ServerName, ServerEntry]
     execution: Execution = Field(default_factory=Execution)
     session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -402,22 +439,13 @@ class GatewayConfig(StrictModel):
             raise ValueError("descriptions: only " + ", ".join(OWN_TOOLS))
         return value
 
-    @field_validator("servers")
-    @classmethod
-    def server_names(
-        cls, values: dict[str, StdioServer | HttpServer]
-    ) -> dict[str, StdioServer | HttpServer]:
-        for name in values:
-            if name in {
-                "onetool",
-                "ot",
-                "call_tool",
-                "call_tools",
-                "set_format",
-                "results",
-            } or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-                raise ValueError("invalid or reserved server name")
-        return values
+
+class YamlProblem(ConfigError):
+    """A problem at one line of a YAML file, which the reader prefixes with the path."""
+
+    def __init__(self, line: int, message: str) -> None:
+        super().__init__(message)
+        self.line = line
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -429,41 +457,93 @@ class UniqueLoader(yaml.SafeLoader):
             key = self.construct_object(key_node, deep=deep)
             try:
                 if key in keys:
-                    raise ConfigError(f"duplicate YAML key at line {key_node.start_mark.line + 1}")
+                    raise YamlProblem(key_node.start_mark.line + 1, "duplicate YAML key")
                 keys.add(key)
             except TypeError:
                 raise ConfigError("YAML mapping keys must be scalar") from None
         return super().construct_mapping(node, deep=deep)
 
 
+# Pydantic's error types in words. Its own messages are not used: some hold the input.
+PLAIN = {
+    "missing": "required",
+    "string_type": "must be a string",
+    "int_type": "must be a whole number",
+    "int_parsing": "must be a whole number",
+    "int_from_float": "must be a whole number",
+    "float_type": "must be a number",
+    "float_parsing": "must be a number",
+    "finite_number": "must be a finite number",
+    "bool_type": "must be true or false",
+    "bool_parsing": "must be true or false",
+    "list_type": "must be a list",
+    "dict_type": "must be a mapping",
+    "model_type": "must be a mapping",
+    "model_attributes_type": "must be a mapping",
+    "string_too_short": "must not be empty",
+    "greater_than": "must be greater than {gt}",
+    "greater_than_equal": "must be at least {ge}",
+    "less_than": "must be less than {lt}",
+    "less_than_equal": "must be at most {le}",
+    "too_short": "needs at least {min_length} item",
+    "string_pattern_mismatch": "must match {pattern}",
+    "literal_error": "must be {expected}",
+    "union_tag_invalid": "{discriminator} must be {expected_tags}",
+    "union_tag_not_found": "needs {discriminator}",
+    "server_kind": "give a url (HTTP) or a command (stdio)",
+}
+UNION_TAGS = {"servers": ("stdio", "http"), "auth": ("oauth", "basic")}
+
+
+def plain_location(loc: tuple[Any, ...]) -> tuple[str, ...]:
+    """The keys as written: without Pydantic's union tags or its [key] marker."""
+    parts: list[str] = []
+    for part in map(str, loc):
+        if part == "[key]":
+            continue
+        if len(parts) >= 1 and parts[-1] == "auth" and part in UNION_TAGS["auth"]:
+            continue
+        if len(parts) == 2 and parts[0] == "servers" and part in UNION_TAGS["servers"]:
+            continue
+        parts.append(part)
+    return tuple(parts)
+
+
 def _schema_error(
     exc: ValidationError, source: Callable[[tuple[str, ...]], str] | None = None
 ) -> ConfigError:
     # Pydantic's usual string form includes rejected values. Never emit it. The context
-    # used below holds only the schema's own allowed values, never the input.
+    # used below holds only the schema's own bounds and allowed values, never the input.
     failures = []
     for item in exc.errors(include_input=False, include_url=False):
-        location = ".".join(str(part) for part in item["loc"])
-        origin = source(tuple(str(part) for part in item["loc"])) + " " if source else ""
-        failures.append(f"{origin}{location or 'config'}: {item['type']}{_hint(item)}")
-    return ConfigError("invalid config: " + "; ".join(failures))
+        location = plain_location(item["loc"])
+        origin = source(location) + " " if source else ""
+        failures.append(f"{origin}{'.'.join(location) or 'config'}: {plain_message(item)}")
+    return ConfigError("; ".join(failures))
 
 
-def _hint(item: Any) -> str:
-    """What to write instead: the nearest key, the allowed values, or a url or command."""
+def plain_value(value: Any) -> str:
+    """A bound as written: 0, not 0.0."""
+    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+
+def plain_message(item: Any) -> str:
+    """What is wrong and what to write instead: the nearest key or the allowed values."""
     kind, context = item["type"], item.get("ctx") or {}
-    if kind == "extra_forbidden" and item["loc"]:
-        name = str(item["loc"][-1])
+    if kind == "extra_forbidden":
+        name = str(item["loc"][-1]) if item["loc"] else ""
         near = difflib.get_close_matches(name, sorted(_KEYS - {name}), n=1)
-        return f" (did you mean {near[0]}?)" if near else " (not a known key)"
-    if kind == "literal_error" and "expected" in context:
-        return f" (use {context['expected']})"
+        return f"unknown key (did you mean {near[0]}?)" if near else "unknown key"
     if kind == "value_error" and "error" in context:
         # Only OneTool's own validators raise these, with messages that hold no input.
-        return f" ({context['error']})"
-    if kind == "server_kind":
-        return " (give a url (HTTP) or a command (stdio))"
-    return ""
+        return str(context["error"])
+    template = PLAIN.get(kind)
+    if template is None:
+        return "invalid value"
+    try:
+        return template.format(**{key: plain_value(value) for key, value in context.items()})
+    except KeyError:
+        return template.split(" {")[0]
 
 
 def _validate_url(value: str) -> None:
@@ -582,15 +662,28 @@ def read_document(path: Path, *, metadata: dict[str, Any] | None = None) -> dict
     try:
         with path.open("rb") as stream:
             raw = stream.read(1048577)
-    except OSError as exc:
-        raise ConfigError(f"{path}:1 cannot read config: {type(exc).__name__}") from None
+    except FileNotFoundError:
+        raise ConfigError(f"{path}: no such file") from None
+    except IsADirectoryError:
+        raise ConfigError(f"{path}: a folder, not a file") from None
+    except PermissionError:
+        raise ConfigError(f"{path}: cannot read it (permission denied)") from None
+    except OSError:
+        raise ConfigError(f"{path}: cannot read it") from None
     if len(raw) > 1048576:
         raise ConfigError(f"{path}:1 config exceeds 1 MiB")
     try:
         text = raw.decode("utf-8")
-        if any(isinstance(token, AliasToken | AnchorToken) for token in yaml.scan(text)):
-            raise ConfigError("YAML anchors and aliases are not supported")
+        for token in yaml.scan(text):
+            if isinstance(token, AliasToken | AnchorToken):
+                raise YamlProblem(
+                    token.start_mark.line + 1,
+                    "YAML anchors and aliases are not supported; quote values that start "
+                    "with * or &",
+                )
         document = yaml.load(text, Loader=UniqueLoader)
+    except YamlProblem as exc:
+        raise ConfigError(f"{path}:{exc.line} {exc}") from None
     except ConfigError as exc:
         raise ConfigError(f"{path}: {exc}") from None
     except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
@@ -693,6 +786,8 @@ def resolve_values(
 
 def own_scoped(server: StdioServer | HttpServer) -> None:
     """OneTool's own references only where each instance has one value for them."""
+    if own := OWN_DEFAULT.search(server.model_dump_json()):
+        raise ConfigError(f"${{{own.group(1)}}} takes no default; OneTool sets it")
     if CLIENT_REFERENCE.search(server.model_dump_json()):
         outside = server.model_copy(update={"env": {}, "args": [], "cwd": None})
         if isinstance(server, HttpServer) or CLIENT_REFERENCE.search(outside.model_dump_json()):
@@ -865,6 +960,13 @@ def requirements(config: LoadedConfig) -> dict[str, str]:
     return report
 
 
+def runnable(command: str) -> bool:
+    """An executable path, or a name on OneTool's PATH."""
+    if os.sep in command:
+        return os.access(command, os.X_OK) and not os.path.isdir(command)
+    return shutil.which(command) is not None
+
+
 def warnings(model: GatewayConfig) -> list[str]:
     """Settings that load but will not do what they seem to: for check-config."""
     found = []
@@ -873,6 +975,16 @@ def warnings(model: GatewayConfig) -> list[str]:
     for name, server in model.servers.items():
         if server.enabled and not server.description:
             found.append(f"servers.{name}: no description; the model sees only the name")
+        if hasattr(builtins, name):
+            found.append(
+                f"servers.{name}: named like a Python builtin, so its tools are called with "
+                f'call_tool("{name}_<tool>", {{...}}), not {name}.<tool>()'
+            )
+        if server.command is not None and not runnable(server.command):
+            found.append(
+                f"servers.{name}.command: {server.command} is not found here; "
+                "the MCP client's PATH may differ"
+            )
         if server.mode == "proxy" and server.proxy_tools is not None:
             found.append(f"servers.{name}.mode: proxy is implied by proxy_tools; remove it")
         if server.mode == "code" and server.proxy_tools is not None:

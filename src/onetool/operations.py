@@ -71,7 +71,7 @@ class Operations:
         try:
             return load_config(config.path, secrets_path=config.secrets_path, defer_errors=True)
         except ConfigError as exc:
-            raise ToolError(str(exc)) from None
+            raise ToolError(f"Invalid config: {exc}") from None
 
     async def reload(self) -> dict[str, object]:
         async with self.lock:

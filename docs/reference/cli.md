@@ -5,7 +5,7 @@
 | Command | Does |
 | --- | --- |
 | `onetool init` | Write a starter config and a `.gitignore` for its folder. Never overwrites a file unless you pass `--force`, which keeps a backup and names it. |
-| `onetool check-config` | Validate the config and every `${NAME}` reference, then list each server with the variables and login it needs. Starts no server, opens no connection and reads no keyring. |
+| `onetool check-config` | Validate the config and every `${NAME}` reference, then list each server with the variables and login it needs, and the file it comes from when that is an include. Starts no server, opens no connection and reads no keyring. |
 | `onetool serve` | Serve an MCP client over stdio. Give the client this command. With sharing on (the default) it attaches the client to the config's shared gateway, starting one when none runs; with `shared.enabled: false` it runs a private gateway. `--shared` runs the shared gateway itself; see [one gateway for every client](../learn/operations.md#one-gateway-for-every-client). |
 | `onetool status` | Print what is connected and what is running: through the shared gateway when one runs, never starting one; see [what is connected](../learn/operations.md#what-is-connected-and-what-is-running) |
 | `onetool run` | Run Python as `execute` does and print the result; see [calls from a shell](#calls-from-a-shell) |
