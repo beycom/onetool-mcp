@@ -355,11 +355,13 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
             for _ in range(2):  # Fresh tokens, then expired ones
                 assert (await execute(first, ping)).data == {"result": "pong"}
                 assert (await execute(second, ping)).data == {"result": "pong"}
-                await asyncio.sleep(expiry + 0.2)  # The fixture's own token lifetime
+                # The client refreshes by its own clock once the lifetime it was told has
+                # passed; the server still accepts the old token, so no margin is needed.
+                await asyncio.sleep(expiry)
             assert grants() and set(grants()) == {"accepted"}, "no refresh token sent twice"
 
             await execute(first, "return await remote.forget()")
-            await asyncio.sleep(expiry + 0.2)
+            await asyncio.sleep(expiry)
             # The refusal ends the session mid-call, so that call's outcome is unknown; the
             # next asks for a login.
             assert (await execute(second, ping, raise_on_error=False)).is_error

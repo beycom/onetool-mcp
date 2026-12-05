@@ -1,5 +1,11 @@
 """Test-only MCP server that is its own OAuth server. It rotates refresh tokens: an
-exchanged one is revoked. Each refresh grant is appended to --events, never a token."""
+exchanged one is revoked. Each refresh grant is appended to --events, never a token.
+
+The client is told an access token lasts --expiry seconds, so it refreshes by its own
+clock, while the server accepts the token for the provider's default hour. A server-side
+expiry as short as the client's is a race: the provider truncates it to whole seconds, so
+a refreshed token can lapse within milliseconds, and the MCP SDK answers that 401 with a
+full browser login rather than a refresh."""
 
 import argparse
 import json
@@ -12,10 +18,9 @@ from mcp.server.auth.settings import ClientRegistrationOptions
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, required=True)
-parser.add_argument("--expiry", type=int, required=True, help="access token seconds")
+parser.add_argument("--expiry", type=int, required=True, help="seconds told to the client")
 parser.add_argument("--events", type=Path, required=True)
 args = parser.parse_args()
-in_memory.DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS = args.expiry
 
 
 class Provider(in_memory.InMemoryOAuthProvider):
@@ -24,6 +29,14 @@ class Provider(in_memory.InMemoryOAuthProvider):
         with args.events.open("a") as events:
             events.write(json.dumps({"refresh": "accepted" if found else "rejected"}) + "\n")
         return found
+
+    async def exchange_authorization_code(self, client, authorization_code):  # type: ignore[no-untyped-def]
+        token = await super().exchange_authorization_code(client, authorization_code)
+        return token.model_copy(update={"expires_in": args.expiry})
+
+    async def exchange_refresh_token(self, client, refresh_token, scopes):  # type: ignore[no-untyped-def]
+        token = await super().exchange_refresh_token(client, refresh_token, scopes)
+        return token.model_copy(update={"expires_in": args.expiry})
 
 
 provider = Provider(
