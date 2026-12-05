@@ -80,7 +80,9 @@ async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path:
         assert "alpha_add" in {tool.name for tool in await client.list_tools()}
         found = (await client.call_tool("search", {"query": "add", "detail": "names"})).data
         assert "alpha_add" in found["tools"]
-        status = (await client.call_tool("onetool_get_status", {})).data["servers"]["alpha"]
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["servers"][
+            "alpha"
+        ]
         assert status["tools_from"] == "cache" and status["cache_saved"]
         assert started(events) == before, "no upstream process started"
         assert (await client.call_tool("alpha_add", {"a": 1, "b": 2})).data == {"value": 3}
@@ -288,7 +290,7 @@ async def test_closing_a_server_stops_its_background_reread(tmp_path: Path) -> N
         await execute(client, "return await alpha.add(a=1, b=1)")  # Starts the re-read.
         await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
         handshakes = events.read_text().count("handshake")
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         assert status["last_failure"] is None, "an interrupted re-read is not a failure"
         assert status["servers"]["alpha"]["state"] == "disabled"
     assert events.read_text().count("handshake") == handshakes, "nothing reconnected"

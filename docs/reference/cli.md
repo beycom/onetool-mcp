@@ -7,7 +7,7 @@
 | `onetool init` | Write a starter config and a `.gitignore` for its folder, then print its absolute path and a `claude mcp add` line for it. Never overwrites a file unless you pass `--force`, which keeps a backup and names it. |
 | `onetool check-config` | Validate the config and every `${NAME}` reference, then list each server with the variables and login it needs, and the file it comes from when that is an include. The report goes to stdout, errors and warnings to stderr. Starts no server, opens no connection and reads no keyring. |
 | `onetool serve` | Serve an MCP client over stdio. Give the client this command. With sharing on (the default) it attaches the client to the config's shared gateway, starting one when none runs; with `shared.enabled: false` it runs a private gateway. `--shared` runs the shared gateway itself; see [one gateway for every client](../learn/operations.md#one-gateway-for-every-client). |
-| `onetool status` | Print what is connected and what is running: through the shared gateway when one runs, never starting one; with none, each server is `not started`; see [what is connected](../learn/operations.md#what-is-connected-and-what-is-running) |
+| `onetool status` | Print what is connected and what is running, or with `--detail full` the whole status report: through the shared gateway when one runs, never starting one; with none, each server is `not started`; see [what is connected](../learn/operations.md#what-is-connected-and-what-is-running) |
 | `onetool stop` | Stop the config's shared gateway and wait up to 30 seconds for it to exit; its servers close and run `on_close` first. With none running it says so. |
 | `onetool run` | Run Python as `execute` does and print the result; see [calls from a shell](#calls-from-a-shell) |
 | `onetool search QUERY` | Find tools by task, as the `search` tool does |
@@ -25,6 +25,7 @@
 | `--secrets PATH` | `secrets` commands | `secrets.yaml` beside the config |
 | `--shared` | `serve` | Off. Run the shared gateway, serving every client over HTTP on `127.0.0.1`; one per config. Plain `serve` starts it when sharing is on. |
 | `--force` | `init` | Off |
+| `--detail summary\|full` | `status` | `summary` |
 | `-c CODE`, `-f FILE` | `run` | The code on stdin |
 | `--session NAME` | `run` | `$ONETOOL_SESSION`, else none: each call runs in a session of its own, starts with no names and keeps none, and calls run side by side |
 | `--project DIR` | `run`, `search`, `help` | The current folder |

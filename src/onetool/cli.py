@@ -38,6 +38,13 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
         if name != "stop":
             command.add_argument("--secrets", type=Path)
+        if name == "status":
+            command.add_argument(
+                "--detail",
+                choices=["summary", "full"],
+                default="summary",
+                help="full adds limits, versions, config and usage from the shared gateway",
+            )
         if name == "serve":
             command.add_argument(
                 "--shared",
@@ -219,11 +226,6 @@ def serve(args: argparse.Namespace) -> int:
     return 0
 
 
-# The part of onetool_get_status that answers "what is connected and what is running".
-RUNNING = ("role", "gateway", "state", "warnings", "last_failure")
-SERVER_RUNNING = ("share", "state", "instances", "last_on_close", "last_error")
-
-
 # A status call reads state and connects no server, so it answers at once or not at all.
 STATUS_TIMEOUT = 10.0
 
@@ -256,7 +258,7 @@ def status(args: argparse.Namespace) -> int:
             },
         }
     else:
-        call = shared.call(info, "onetool_get_status", {}, "cli-status", "")
+        call = shared.call(info, "onetool_get_status", {"detail": args.detail}, "cli-status", "")
         try:
             result = asyncio.run(asyncio.wait_for(call, STATUS_TIMEOUT))
         except TimeoutError:
@@ -274,12 +276,7 @@ def status(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 3
-        data = result.structured_content or {}
-        view = {key: data[key] for key in RUNNING if key in data}
-        view["servers"] = {
-            name: {key: server[key] for key in SERVER_RUNNING if key in server}
-            for name, server in data.get("servers", {}).items()
-        }
+        view = result.structured_content or {}
     print(as_json(view))
     return 0
 

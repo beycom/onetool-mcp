@@ -260,7 +260,9 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
 
             status = await client.session.send_request(
                 mt.CallToolRequest(
-                    params=mt.CallToolRequestParams(name="onetool_get_status", arguments={})
+                    params=mt.CallToolRequestParams(
+                        name="onetool_get_status", arguments={"detail": "full"}
+                    )
                 ),
                 mt.CallToolResult,
             )
@@ -338,7 +340,7 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
         async with Client(transport, mode=MODE) as client:
             assert (await execute(client, "return await alpha.add(a=1,b=2)")).data == {"value": 3}
             await execute(client, "return await bad.add(a=1,b=2)", raise_on_error=False)
-            status = (await client.call_tool("onetool_get_status", {})).data
+            status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
             assert status["servers"]["bad"]["state"] == "error"
             expected = "config" if problem == "unresolved" else "authentication"
             assert status["servers"]["bad"]["failure"]["category"] == expected

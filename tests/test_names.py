@@ -52,7 +52,7 @@ async def test_names_are_the_published_name_cleaned_after_rename_tools(tmp_path:
         assert (await execute(client, "return await raw.items()")).data["tool"] == (
             "acme_list-items"
         )
-        status = await client.call_tool("onetool_get_status", {})
+        status = await client.call_tool("onetool_get_status", {"detail": "full"})
         assert "renamed" not in status.data["servers"]["acme"], "renames are in the detail"
         for rule in ["acme_get_page", "acme-*"]:
             assert f"raw: rename_tools matches nothing: {rule}" in status.data["warnings"]
@@ -139,7 +139,9 @@ async def test_names_that_collide_fail_with_both_originals(tmp_path: Path) -> No
     async with local(tmp_path, {"servers": servers}) as (client, _, _):
         result = await execute(client, "return await acme.get_page()", raise_on_error=False)
         text = str(result.content) + str(
-            (await client.call_tool("onetool_get_status", {})).data["servers"]["acme"]
+            (await client.call_tool("onetool_get_status", {"detail": "full"})).data["servers"][
+                "acme"
+            ]
         )
         assert result.is_error
         assert "acme_getPage" in text and "acme_search" in text
@@ -189,7 +191,7 @@ async def test_include_and_exclude_tools_and_no_dispatch_when_hidden(tmp_path: P
             return not extra.is_error and extra.data["tool"] == "acme_get_extra"
 
         await eventually(exposed)
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         # A pattern matches the final name only; the published `acme_announce` matches nothing.
         for rule in ["nothing_*", "acme_announce"]:
             assert f"acme: include_tools matches nothing: {rule}" in status["warnings"]
@@ -254,7 +256,7 @@ async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
         assert (await execute(client, 'return await ot.help("acme_search")')).data == helped
         servers = await execute(client, 'return await ot.list_servers("ac*")')
         assert list(servers.data) == ["acme"]
-        status = await execute(client, 'return (await ot.get_status())["state"]')
+        status = await execute(client, 'return (await ot.get_status("full"))["state"]')
         assert status.content[0].text == "ok"
         missing = await execute(
             client, 'return await ot.describe_tool("acme.nope")', raise_on_error=False

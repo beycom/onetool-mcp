@@ -217,7 +217,7 @@ async def test_auth_storage_unavailable_does_not_break_healthy_server(tmp_path: 
         ).data == {"value": 5}
         # Only code that names a server contacts it.
         await execute(client, 'return await call_tool("auth_any", {})', raise_on_error=False)
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         assert status["servers"]["auth"]["state"] == "error"
         error = status["servers"]["auth"]["last_error"]
         assert "storage unavailable" in error and "plaintext" in error
@@ -317,7 +317,7 @@ async def test_client_cancellation_has_no_result_and_next_request_works(tmp_path
             pass
         else:
             raise AssertionError("client cancellation became a result")
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         assert status["last_failure"]["category"] == "cancelled"
         assert (await execute(client, "return 42")).content[-1].text == "42"
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
@@ -339,7 +339,7 @@ async def test_status_retains_redacted_error_text(tmp_path: Path) -> None:
         },
     ) as (client, _, _):
         await client.call_tool("search", {"query": "add"})
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         error = status["servers"]["down"]["last_error"]
         assert "down:" in error and "No such file" in error
         assert secret not in error and "redacted" in error and len(error) <= 300
@@ -601,7 +601,7 @@ async def test_status_help_and_controls(tmp_path: Path) -> None:
     async with local(tmp_path, data) as (client, config, _):
         listed = {tool.name for tool in await client.list_tools()}
         assert "alpha_add" in listed, "a proxy list implies proxy mode"
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         assert status["state"] == "ok", "an unused server is not a problem"
         assert status["servers"]["idle"]["state"] == "lazy"
         assert status["sandbox"]["limits"]["max_memory_bytes"] == 50_000_000

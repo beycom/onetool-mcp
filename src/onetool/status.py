@@ -22,6 +22,11 @@ from onetool.names import matches, unprefixed
 from onetool.sandbox import UNSUPPORTED
 from onetool.shared import STALE_CONFIG, config_hash
 
+# The status summary: what is connected and what is running. `full` adds sandbox limits,
+# runtime versions, config settings and usage.
+SUMMARY = ("role", "gateway", "state", "warnings", "last_failure", "servers")
+SERVER_SUMMARY = ("share", "state", "instances", "last_on_close", "last_error")
+
 if TYPE_CHECKING:
     from onetool.backend import Backend
     from onetool.gateway import Gateway
@@ -49,9 +54,22 @@ class Status:
                     warnings.append(f"{backend.name}: proxy_tools matches no kept tool: {rule}")
         return warnings
 
-    async def status_report(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:
-        """The status snapshot with its usage section, which reads the usage file."""
+    async def status_report(
+        self, imports: dict[str, bool] | None = None, detail: str = "summary"
+    ) -> dict[str, Any]:
+        """The summary: what is connected and running. Full: the whole snapshot with its
+        usage section, which reads the usage file."""
         data = self.status_snapshot(imports)
+        if detail == "summary":
+            view = {key: data[key] for key in SUMMARY if key in data}
+            view["servers"] = {
+                name: {key: server[key] for key in SERVER_SUMMARY if key in server}
+                for name, server in data["servers"].items()
+            }
+            view["session"] = data["sandbox"]["session"]
+            if imports:
+                view["imports"] = imports
+            return view
         data["usage"] = self.gateway.protection.protect_value(await self.gateway.usage.summary())
         return data
 

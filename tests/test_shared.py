@@ -185,7 +185,9 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
 
             await sessions(first, second)
 
-            status = (await second.call_tool("onetool_get_status", {})).structured_content
+            status = (
+                await second.call_tool("onetool_get_status", {"detail": "full"})
+            ).structured_content
             clients = status["gateway"]["clients"]
             assert {client["project"] for client in clients} == {"one", "two"}
             assert str(tmp_path) not in json.dumps(clients)
@@ -274,7 +276,7 @@ async def test_a_killed_gateway_leaves_a_stale_file_the_next_start_replaces(
         Client(attach(config, tmp_path / "project", "attach.log"), timeout=20, mode=MODE) as client,
     ):
         assert second["token"] != first["token"]
-        assert await client.call_tool("onetool_get_status", {})
+        assert await client.call_tool("onetool_get_status", {"detail": "full"})
     assert "gateway_attached" in (tmp_path / "attach.log").read_text()
 
 
@@ -366,7 +368,7 @@ async def test_one_client_cannot_change_the_shared_gateways_log_level(tmp_path: 
         # logging/setLevel exists only in the 2025-11-25 era.
         async with Client(direct, timeout=20, mode="legacy") as client:
             await client.set_logging_level("debug")
-            status = (await client.call_tool("onetool_get_status", {})).data
+            status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
     assert status["config"]["logging"]["current_level"] == "INFO"
 
 
@@ -484,11 +486,15 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         assert len(list((tmp_path / "work").glob("*/events.jsonl"))) == 2
 
         async def instances(name: str) -> int:
-            status = (await first.call_tool("onetool_get_status", {})).structured_content
+            status = (
+                await first.call_tool("onetool_get_status", {"detail": "full"})
+            ).structured_content
             return len(status["servers"][name].get("instances", []))
 
         async def session_active() -> bool:
-            status = (await first.call_tool("onetool_get_status", {})).structured_content
+            status = (
+                await first.call_tool("onetool_get_status", {"detail": "full"})
+            ).structured_content
             return bool(status["sandbox"]["session"]["active"])
 
         assert await instances("c") == 2 and await instances("g") == 1
@@ -698,7 +704,9 @@ async def test_the_project_folder_reference_is_each_clients_folder(tmp_path: Pat
         async with Client(direct, timeout=20, mode=MODE) as url_client:
             failed = await url_client.call_tool("execute", {"code": code}, raise_on_error=False)
             assert failed.is_error and "project folder" in failed.content[0].text
-            status = (await first.call_tool("onetool_get_status", {})).structured_content
+            status = (
+                await first.call_tool("onetool_get_status", {"detail": "full"})
+            ).structured_content
             owners = {item["owner"] for item in status["servers"]["files"]["instances"]}
             assert owners == {"one", "two"}, "a project folder's base name, never its path"
     assert str(tmp_path / "one") not in (tmp_path / "shared.log").read_text()
@@ -901,7 +909,9 @@ async def test_plain_serve_starts_one_gateway_that_exits_when_idle(tmp_path: Pat
             info = json.loads(discovery.read_text())
             assert info["auto_started"]
             for client in (first, second):
-                status = (await client.call_tool("onetool_get_status", {})).structured_content
+                status = (
+                    await client.call_tool("onetool_get_status", {"detail": "full"})
+                ).structured_content
                 assert status["gateway"]["pid"] == info["pid"]
             assert len(status["gateway"]["clients"]) == 2
 
@@ -911,7 +921,7 @@ async def test_plain_serve_starts_one_gateway_that_exits_when_idle(tmp_path: Pat
         await eventually(exited, 10)
         three = attach(config, tmp_path / "three", "three.log")
         async with Client(three, timeout=20, mode=MODE) as client:
-            await client.call_tool("onetool_get_status", {})
+            await client.call_tool("onetool_get_status", {"detail": "full"})
             assert json.loads(discovery.read_text())["pid"] != info["pid"]
         await three.close()
     finally:
@@ -1047,7 +1057,9 @@ async def test_a_newer_onetool_replaces_an_older_idle_gateway(tmp_path: Path) ->
             age(discovery)
             front = attach(config, tmp_path / "one", "one.log")
             async with Client(front, timeout=20, mode=MODE) as client:
-                status = (await client.call_tool("onetool_get_status", {})).structured_content
+                status = (
+                    await client.call_tool("onetool_get_status", {"detail": "full"})
+                ).structured_content
                 assert old.returncode is not None, "the old gateway was asked to stop"
                 assert status["gateway"]["version"] == __version__
                 assert status["gateway"]["pid"] != old.pid and status["gateway"]["auto_started"]
@@ -1067,7 +1079,9 @@ async def test_an_older_gateway_with_clients_is_left_running(tmp_path: Path) -> 
         async with Client(
             attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE
         ) as client:
-            status = (await client.call_tool("onetool_get_status", {})).structured_content
+            status = (
+                await client.call_tool("onetool_get_status", {"detail": "full"})
+            ).structured_content
             assert status["role"] == "private" and old.returncode is None
         await leave(busy, "exit")
     log = (tmp_path / "one.log").read_text()
@@ -1093,9 +1107,9 @@ async def test_sigterm_to_a_private_gateway_runs_on_close(tmp_path: Path) -> Non
     out = tmp_path / "closed.txt"
     async with connected(tmp_path, {"servers": {"agent": closing(out)}}) as (client, _, _):
         await execute(client, "return await agent.counter()")
-        pid = (await client.call_tool("onetool_get_status", {})).structured_content["runtime"][
-            "pid"
-        ]
+        pid = (await client.call_tool("onetool_get_status", {"detail": "full"})).structured_content[
+            "runtime"
+        ]["pid"]
         os.kill(pid, signal.SIGTERM)
         await eventually(lambda: asyncio.sleep(0, out.exists()), 10)
 
@@ -1116,7 +1130,9 @@ async def test_status_shows_what_is_connected_and_running(tmp_path: Path) -> Non
     ):
         for client in (first, second):
             await client.call_tool("execute", {"code": code})
-        status = (await first.call_tool("onetool_get_status", {})).structured_content
+        status = (
+            await first.call_tool("onetool_get_status", {"detail": "full"})
+        ).structured_content
         assert status["role"] == "attached" and status["attach"]["pid"] != process.pid
         mine = status["attach"]["client_id"]
         gateway = status["gateway"]
@@ -1136,10 +1152,15 @@ async def test_status_shows_what_is_connected_and_running(tmp_path: Path) -> Non
         assert code_ == 0 and shell["role"] == "shared" and len(shell["gateway"]["clients"]) == 2
         assert len(shell["servers"]["agent"]["instances"]) == 2
         assert info["token"] not in out_
+        assert "sandbox" not in shell and "session" in shell
+        code_, out_, _ = await cli(config, "status", "--detail", "full")
+        assert code_ == 0 and {"sandbox", "usage"} <= set(json.loads(out_))
 
     async with connected(tmp_path / "private", {"servers": servers}) as (client, _, _):
         await execute(client, code)
-        status = (await client.call_tool("onetool_get_status", {})).structured_content
+        status = (
+            await client.call_tool("onetool_get_status", {"detail": "full"})
+        ).structured_content
         assert status["role"] == "private" and "gateway" not in status
         assert [item.get("owner") for item in status["servers"]["agent"]["instances"]] == [None]
     code_, out_, _ = await cli(config, "status")
@@ -1155,7 +1176,9 @@ async def test_sigterm_to_an_attach_client_is_its_departure(tmp_path: Path) -> N
         Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as client,
     ):
         await execute(client, "return await agent.counter()")
-        status = (await client.call_tool("onetool_get_status", {})).structured_content
+        status = (
+            await client.call_tool("onetool_get_status", {"detail": "full"})
+        ).structured_content
         os.kill(status["attach"]["pid"], signal.SIGTERM)
         await eventually(lambda: asyncio.sleep(0, out.exists()), 10)
 
@@ -1169,7 +1192,9 @@ async def test_a_newer_gateway_is_never_replaced(tmp_path: Path) -> None:
         async with Client(
             attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE
         ) as client:
-            status = (await client.call_tool("onetool_get_status", {})).structured_content
+            status = (
+                await client.call_tool("onetool_get_status", {"detail": "full"})
+            ).structured_content
             assert status["role"] == "private" and newer.returncode is None
     assert "gateway_version=999.0" in (tmp_path / "one.log").read_text()
 
@@ -1188,7 +1213,9 @@ async def test_replacing_signals_the_live_gateway_not_the_files_pid(tmp_path: Pa
             discovery.write_text(json.dumps(stale))
             front = attach(config, tmp_path / "one", "one.log")
             async with Client(front, timeout=20, mode=MODE) as client:
-                status = (await client.call_tool("onetool_get_status", {})).structured_content
+                status = (
+                    await client.call_tool("onetool_get_status", {"detail": "full"})
+                ).structured_content
                 assert status["role"] == "attached" and old.returncode is not None
             await front.close()
         assert bystander.returncode is None
@@ -1359,7 +1386,7 @@ async def test_session_less_runs_are_throwaway_and_run_side_by_side(tmp_path: Pa
         assert (await cli(config, "run", "--session", "kept", "-c", "y = 2"))[0] == 0
         code, out, _ = await cli(config, "run", "--session", "kept", "-c", "return y")
         assert code == 0 and out.strip() == "2", "a named session keeps its names"
-        status = "return (await ot.get_status())['sandbox']['session']"
+        status = "return (await ot.get_status('full'))['sandbox']['session']"
         code, out, _ = await cli(config, "run", "-c", status)
         assert code == 0 and json.loads(out)["active"] is False, "no client session was made"
     finally:

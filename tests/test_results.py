@@ -348,7 +348,7 @@ async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -
                 raise_on_error=False,
             )
         )
-        status = await client.call_tool("onetool_get_status", {})
+        status = await client.call_tool("onetool_get_status", {"detail": "full"})
         assert not status.is_error
         timeout = await work
         assert timeout.is_error and "timed out" in str(timeout.content)

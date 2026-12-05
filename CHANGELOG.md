@@ -40,6 +40,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - A private `onetool serve` and an attached one stop cleanly on SIGTERM, running each server's `on_close`.
 - `onetool run`, `onetool search` and `onetool help` make the same calls from a shell, for subagents and scripts, starting the shared gateway when none runs. Without `--session`, each `onetool run` gets a Python session of its own that ends with the call, so parallel calls run side by side. JSON output is indented at a terminal and one line in a pipe, a large result's preview starts with the returned value, and `check-config` writes its report to stdout and problems to stderr.
 - A shared gateway records a hash of its config files. An idle one serving an edited config is replaced on the next call; one with clients connected warns. `onetool stop` stops it, running each server's `on_close`.
+- `onetool_get_status` returns a short summary by default: role, clients, server states, the Python session and the last failure. `detail: "full"`, `ot.get_status("full")` and `onetool status --detail full` give the whole report.
 - `onetool status` and `onetool_get_status` show what is connected and what is running: this process's role, the shared gateway, its clients, and each server's instances.
 - `onetool_get_status`, `onetool_servers` (list, describe, enable, disable, restart, refresh) and `onetool_reload` operate the gateway without editing the config.
 - Fast start keeps a cache of each server's tool list, so a start contacts no server until a tool is called.

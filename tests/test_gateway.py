@@ -158,6 +158,27 @@ async def eventually(check: Any, seconds: float = 5) -> Any:
     raise AssertionError(f"condition not reached in {seconds:g} s")
 
 
+async def test_status_summary_is_the_default_and_full_keeps_the_report(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {"alpha": stdio(), "beta": stdio()}}) as (
+        client,
+        _,
+        _,
+    ):
+        summary = (await client.call_tool("onetool_get_status", {})).structured_content
+        full = (await client.call_tool("onetool_get_status", {"detail": "full"})).structured_content
+        checked = await client.call_tool("onetool_get_status", {"check": "json"})
+        lookups = await execute(
+            client, 'return [sorted(await ot.get_status()), "usage" in await ot.get_status("full")]'
+        )
+    assert summary is not None and full is not None
+    assert set(summary) == {"role", "state", "warnings", "last_failure", "servers", "session"}
+    assert summary["servers"]["alpha"] == {"share": "gateway", "state": "lazy"}
+    assert {"sandbox", "runtime", "config", "usage"} <= set(full)
+    assert len(json.dumps(summary)) * 4 < len(json.dumps(full))
+    assert checked.structured_content["imports"] == {"json": True}
+    assert json.loads(lookups.content[0].text) == [sorted(summary), True]
+
+
 async def test_status_is_lazy_and_secret_free(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     async with connected(
@@ -171,7 +192,9 @@ async def test_status_is_lazy_and_secret_free(tmp_path: Path) -> None:
     ) as (client, _, stderr):
         result = await client.session.send_request(
             mt.CallToolRequest(
-                params=mt.CallToolRequestParams(name="onetool_get_status", arguments={})
+                params=mt.CallToolRequestParams(
+                    name="onetool_get_status", arguments={"detail": "full"}
+                )
             ),
             mt.CallToolResult,
         )
@@ -277,7 +300,7 @@ async def test_availability(tmp_path: Path) -> None:
             client, 'return await call_tool("down_add", {})', raise_on_error=False
         )
         assert failure.is_error and "down" in str(failure.content)
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         down = status["servers"]["down"]
         # Status alone diagnoses it: what failed, and the action that recovers it.
         assert down["state"] == "error" and down["failure"]["category"] == "unavailable"
@@ -431,7 +454,7 @@ async def test_status_imports_and_failures_are_lazy_and_cached(tmp_path: Path) -
                 mt.CallToolRequest(
                     params=mt.CallToolRequestParams(
                         name="onetool_get_status",
-                        arguments={"check": check},
+                        arguments={"check": check, "detail": "full"},
                     )
                 ),
                 mt.CallToolResult,

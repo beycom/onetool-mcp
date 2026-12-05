@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -673,14 +673,22 @@ class Gateway:
         check: Annotated[
             str | None, Field(description="A module name to test importing in the sandbox")
         ] = None,
+        detail: Annotated[
+            Literal["summary", "full"],
+            Field(
+                description="summary: role, clients, server states, session and last failure; "
+                "full adds sandbox limits and imports, versions, config and usage"
+            ),
+        ] = "summary",
     ) -> dict[str, Any]:
-        """Role, shared gateway and clients, server state and instances, last failure, sandbox
-        limits and which modules import.
+        """Role, shared gateway and clients, server state and instances, last failure and
+        the Python session; detail="full" adds limits, imports, versions, config and usage.
 
         Connects to no server.
         """
-        imports = await self.sandbox.probe_imports([check] if check else PROBED)
-        return await self.reports.status_report(imports)
+        probe = [check] if check else PROBED if detail == "full" else []
+        imports = await self.sandbox.probe_imports(probe) if probe else None
+        return await self.reports.status_report(imports, detail)
 
     async def reload(self) -> dict[str, object]:
         """Reread the config file, then reset every server and the Python session.

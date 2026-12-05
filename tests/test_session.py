@@ -77,7 +77,9 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
         assert set(everything.data["servers"]) == {"alpha"}
         assert (await execute(client, "return w")).content[-1].text == "1"
 
-        status = (await client.call_tool("onetool_get_status", {})).data["sandbox"]["session"]
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["sandbox"][
+            "session"
+        ]
         assert status["enabled"] and status["active"] and status["age_seconds"] >= 0
         assert set(status) == {"enabled", "active", "age_seconds", "idle_seconds"}
         tools = {tool.name: tool for tool in await client.list_tools()}
@@ -114,7 +116,9 @@ async def test_disabled_session_keeps_each_execution_fresh(tmp_path: Path) -> No
 async def test_pool_is_reused_replaced_and_cleaned_up(tmp_path: Path) -> None:
     data = {"servers": {}, "session": {"enabled": False}}
     async with connected(tmp_path, data) as (client, _, _):
-        pid = (await client.call_tool("onetool_get_status", {})).data["runtime"]["pid"]
+        pid = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["runtime"][
+            "pid"
+        ]
         await execute(client, "return 1")
         before = monty_workers(pid)
         for value in range(5):
@@ -264,7 +268,9 @@ async def test_named_sessions_share_names_by_name_and_report_once(tmp_path: Path
             assert refused.is_error and "session must be" in str(refused.content)
         assert (await execute(client, "return x")).content[-1].text == "own"
 
-        status = (await client.call_tool("onetool_get_status", {})).data["sandbox"]["session"]
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["sandbox"][
+            "session"
+        ]
         assert status["active"] and status["named"]["w1"]["active"]
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert "session" in tools["execute"].input_schema["properties"]
@@ -284,7 +290,9 @@ async def test_max_sessions_replaces_the_least_recently_used_idle_session(
         assert "[Python session a reset: it was replaced; session.max_sessions is 2." in str(
             replaced.content
         )
-        pid = (await client.call_tool("onetool_get_status", {})).data["runtime"]["pid"]
+        pid = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["runtime"][
+            "pid"
+        ]
         assert len(monty_workers(pid)) <= 3  # Two sessions and one spare.
 
         # Every live session running: a new one fails, naming the cap, and nothing runs.

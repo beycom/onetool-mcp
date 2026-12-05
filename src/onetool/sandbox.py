@@ -675,8 +675,10 @@ class Execution:
         gateway = self.gateway
         discovery = gateway.discovery
 
-        async def get_status() -> dict[str, Any]:
-            return await gateway.reports.status_report()
+        async def get_status(detail: str = "summary") -> dict[str, Any]:
+            if detail not in {"summary", "full"}:
+                raise ValueError('detail must be "summary" or "full"')
+            return await gateway.reports.status_report(detail=detail)
 
         async def get_usage(period: str = "all", tool: str = "") -> dict[str, Any]:
             return await gateway.usage.read(period, discovery.resolve(tool) if tool else "")

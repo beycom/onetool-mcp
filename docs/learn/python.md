@@ -132,7 +132,7 @@ The Python runs in Monty, a sandboxed interpreter for a subset of Python. Functi
 | collections.OrderedDict | A plain `dict`, which keeps insertion order |
 | files, environment variables, network, subprocesses | Call a server tool that has that access |
 
-These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`. These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package. The lists were measured with pydantic-monty 1.7.0; `onetool_get_status` measures your installed version, and `onetool_get_status(check="name")` tests one module.
+These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`. These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package. The lists were measured with pydantic-monty 1.7.0; `onetool_get_status(detail="full")` measures your installed version, and `onetool_get_status(check="name")` tests one module.
 
 ## Large results
 
@@ -167,7 +167,7 @@ return hit["call"]
 | `await ot.list_tools(pattern, detail)` | Tools whose name matches a `*` pattern, such as `alpha.*`, or one server's tools by its name, such as `alpha` |
 | `await ot.describe_tool(name)` | One tool in full detail |
 | `await ot.list_servers(pattern)` | Servers with their state and tool counts |
-| `await ot.get_status()` | The gateway status |
+| `await ot.get_status(detail)` | The gateway status: `"summary"` by default, or `"full"` |
 | `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
 
 ## Check before running

@@ -29,7 +29,9 @@ async def test_log_file_is_readable_and_follows_a_session(tmp_path: Path) -> Non
         await client.call_tool("search", {"query": "add two numbers"})
         await execute(client, "return await alpha.add(a=1, b=2)")
         await client.call_tool("alpha_add", {"a": 1, "b": 1})
-        status = (await client.call_tool("onetool_get_status", {})).data["config"]["logging"]
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["config"][
+            "logging"
+        ]
     log = default_log(tmp_path)
     assert status["file"] == str(log) and status["current_level"] == "INFO"
     lines = log.read_text().splitlines()
@@ -124,5 +126,5 @@ async def test_a_clients_set_level_applies_to_the_private_log(tmp_path: Path) ->
         # logging/setLevel exists only in the 2025-11-25 era.
         async with Client(gateway.server, timeout=20, mode="legacy") as client:
             await client.set_logging_level("debug")
-            status = (await client.call_tool("onetool_get_status", {})).data
+            status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
     assert status["config"]["logging"]["current_level"] == "DEBUG"

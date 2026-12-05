@@ -75,13 +75,13 @@ def test_check_config_reports_every_missing_variable(tmp_path: Path) -> None:
     assert result.returncode == 2, result.stderr
     for name in ["FIRST_UNSET", "SECOND_UNSET", "THIRD_UNSET"]:
         assert name in result.stderr
-    assert "needs A" not in result.stderr
-    assert "FIRST_UNSET (missing), SECOND_UNSET (missing)" in result.stderr
-    assert "PRESENT (set)" in result.stderr
-    assert "ONLY_IN_ENVIRONMENT (missing)" in result.stderr
+    assert "needs A" not in result.stdout
+    assert "FIRST_UNSET (missing), SECOND_UNSET (missing)" in result.stdout
+    assert "PRESENT (set)" in result.stdout
+    assert "ONLY_IN_ENVIRONMENT (missing)" in result.stdout
     assert "or in the config's `env`" in result.stderr and "environment" not in result.stderr
-    assert "inherits NOT_SET_HERE (not set)" in result.stderr
-    assert "Basic auth" in result.stderr and "browser login (OAuth)" in result.stderr
+    assert "inherits NOT_SET_HERE (not set)" in result.stdout
+    assert "Basic auth" in result.stdout and "browser login (OAuth)" in result.stdout
 
 
 def test_default_paths_are_the_project_onetool_folder(tmp_path: Path) -> None:
@@ -96,10 +96,10 @@ def test_default_paths_are_the_project_onetool_folder(tmp_path: Path) -> None:
     (folder / "secrets.yaml").write_text(yaml.safe_dump({"KEY": "plain-file-value"}))
     found = onetool("check-config", cwd=tmp_path)
     assert found.returncode == 0, found.stderr
-    assert "Secrets: " in found.stderr and "KEY (set)" in found.stderr
+    assert "Secrets: " in found.stdout and "KEY (set)" in found.stdout
     # Any --config uses a secrets.yaml beside it.
     explicit = onetool("check-config", "--config", str(folder / "onetool.yaml"), cwd=tmp_path)
-    assert explicit.returncode == 0 and "KEY (set)" in explicit.stderr
+    assert explicit.returncode == 0 and "KEY (set)" in explicit.stdout
     (folder / "secrets.yaml").unlink()
     unset = onetool("check-config", "--config", str(folder / "onetool.yaml"), cwd=tmp_path)
     assert unset.returncode == 2 and "onetool secrets set NAME" in unset.stderr
@@ -247,7 +247,7 @@ async def test_an_oauth_server_without_a_login_is_never_opened_by_search(tmp_pat
         assert "alpha_add" in str(found["tools"])
         listed = {tool.name for tool in await client.list_tools()}
         assert not any(name.startswith("wiki_") for name in listed)
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         assert status["servers"]["wiki"]["state"] == "needs_login"
         assert (
             'onetool_servers(action="enable", name="wiki")'

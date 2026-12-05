@@ -121,7 +121,7 @@ If the user needs either, say so and suggest they connect that server to the cli
 
 OneTool keeps each server's tool list after reading it. If a server added a tool and search does not show it, `{"action": "refresh", "name": "beta"}` reads the list again.
 
-`ot.get_usage()` inside `execute`, or the `usage` section of `onetool_get_status`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
+`ot.get_usage()` inside `execute`, or the `usage` section of `onetool_get_status(detail="full")`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
 
 A server in state `needs_login` has no stored browser login. Search skips it and nothing opens a browser until `onetool_servers` enables it; ask the user before you do, since they must finish the login.
 

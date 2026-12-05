@@ -24,7 +24,7 @@ async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: 
         assert failed.is_error and "[redacted]" in str(failed.content)
         broken = await execute(client, "x = 1\nreturn 1 / 0", raise_on_error=False)
         assert "line 2" in str(broken.content) and "[redacted]" not in str(broken.content)
-        status = await client.call_tool("onetool_get_status", {})
+        status = await client.call_tool("onetool_get_status", {"detail": "full"})
     lines = log.read_text().splitlines()
     assert lines and all(json.loads(line) for line in lines)
     assert not any("[redacted]" in json.loads(line)["timestamp"] for line in lines)
@@ -108,7 +108,7 @@ async def test_a_secrets_list_passes_each_secret_under_its_own_name(tmp_path: Pa
     plain_secrets(tmp_path, ONETOOL_FIXTURE_SECRET=secret)
     async with connected(tmp_path, data) as (client, _, stderr):
         failed = await execute(client, "return await alpha.fail_secret()", raise_on_error=False)
-        status = await client.call_tool("onetool_get_status", {})
+        status = await client.call_tool("onetool_get_status", {"detail": "full"})
     text = str(failed.content)
     assert failed.is_error and "[redacted]" in text and "no-secret" not in text, "it arrived"
     for sink in [text, str(status), stderr.read_text()]:

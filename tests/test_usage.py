@@ -77,7 +77,7 @@ async def test_counts_split_by_path_and_survive_a_restart(tmp_path: Path) -> Non
     handshakes = events.read_text().count("handshake")
     async with connected(tmp_path, code_only) as (client, _, _):
         stats = json.loads((await execute(client, "return await ot.get_usage()")).content[0].text)
-        status = (await client.call_tool("onetool_get_status", {})).data["usage"]
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["usage"]
     assert events.read_text().count("handshake") == handshakes, "reading counts connects nothing"
     add, fail = stats["tools"]["alpha_add"], stats["tools"]["alpha_fail"]
     assert (add["calls"], add["failures"], add["python"], add["direct"]) == (3, 0, 2, 1)
@@ -97,9 +97,9 @@ async def test_suggestions_name_the_tool_file_and_lines(tmp_path: Path) -> None:
         await execute(client, "for i in range(20):\n    await alpha.add(a=i, b=1)")
         await client.call_tool("beta_add", {"a": 1, "b": 1})
         before = config.read_text()
-        suggestions = (await client.call_tool("onetool_get_status", {})).data["usage"][
-            "suggestions"
-        ]
+        suggestions = (await client.call_tool("onetool_get_status", {"detail": "full"})).data[
+            "usage"
+        ]["suggestions"]
         assert config.read_text() == before, "asking for suggestions changes nothing"
         by_server = {item["server"]: item for item in suggestions}
         assert len(by_server) == len(suggestions), "one suggestion per server"
@@ -129,7 +129,7 @@ async def test_stats_settings_apply_on_reload(tmp_path: Path) -> None:
     old.write_text(record(today - timedelta(days=3)))
     async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, config, _):
         await execute(client, "return await alpha.add(a=1, b=1)")
-        section = (await client.call_tool("onetool_get_status", {})).data["usage"]
+        section = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["usage"]
         assert (section["retention_days"], section["calls"], len(section["files"])) == (7, 2, 2)
         assert section["since"].startswith((today - timedelta(days=3)).isoformat())
         month = await execute(
@@ -146,7 +146,7 @@ async def test_stats_settings_apply_on_reload(tmp_path: Path) -> None:
         assert not old.exists(), "a lower retention applies on reload"
         await reload(enabled=False)
         lines = usage_text(tmp_path)
-        assert (await client.call_tool("onetool_get_status", {})).data["usage"] == {
+        assert (await client.call_tool("onetool_get_status", {"detail": "full"})).data["usage"] == {
             "enabled": False
         }
         off = await execute(client, "return await ot.get_usage()", raise_on_error=False)

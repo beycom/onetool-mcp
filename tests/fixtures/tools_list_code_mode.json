@@ -9,7 +9,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Role, shared gateway and clients, server state and instances, last failure, sandbox\nlimits and which modules import.\n\nConnects to no server.",
+    "description": "Role, shared gateway and clients, server state and instances, last failure and\nthe Python session; detail=\"full\" adds limits, imports, versions, config and usage.\n\nConnects to no server.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -24,6 +24,15 @@
           ],
           "default": null,
           "description": "A module name to test importing in the sandbox"
+        },
+        "detail": {
+          "default": "summary",
+          "description": "summary: role, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "type": "string"
         }
       },
       "type": "object"

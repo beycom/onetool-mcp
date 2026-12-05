@@ -73,7 +73,7 @@ async def test_subset_matches_monty_status_and_docs(tmp_path: Path) -> None:
             result = await execute(client, entry.snippet, raise_on_error=False)
             assert result.is_error, f"{feature} now works; update UNSUPPORTED and docs"
             assert feature in docs, feature
-        status = (await client.call_tool("onetool_get_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
     assert status["sandbox"]["unsupported"] == sorted(UNSUPPORTED)
     imports = status["sandbox"]["imports"]
     assert {name for name in PROBED if imports[name]} == set(MODULES), "update MODULES and PROBED"

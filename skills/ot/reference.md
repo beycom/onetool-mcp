@@ -41,11 +41,12 @@ Show servers, state and rules; or one server's tools; or one tool in detail. Oth
 
 ### onetool_get_status
 
-Role, shared gateway and clients, server state and instances, last failure, sandbox limits and which modules import. Connects to no server. Read-only.
+Role, shared gateway and clients, server state and instances, last failure and the Python session; detail="full" adds limits, imports, versions, config and usage. Connects to no server. Read-only.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `check` | string | `None` | A module name to test importing in the sandbox |
+| `detail` | one of `summary`, `full` | `'summary'` | summary: role, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage |
 
 ### onetool_reload
 
@@ -109,8 +110,8 @@ Find tools by task. Each hit carries the exact line to write in execute. Read-on
 - `await results.<action>(...)`: the stored-results actions below.
 - `await ot.search(query, detail, limit, read_only)`, `ot.help(query, detail)`,
   `ot.list_tools(pattern, detail)`, `ot.describe_tool(name)`,
-  `ot.list_servers(pattern)` and `ot.get_status()`: the same lookups as the client tools,
-  inside Python.
+  `ot.list_servers(pattern)` and `ot.get_status(detail)`: the same lookups as the
+  client tools, inside Python.
 - `await ot.get_usage(period, tool)`: usage counts per tool, call-form stumbles and
   suggested config changes. Connects nothing.
 

@@ -4,13 +4,13 @@ OneTool runs as a child of your MCP client, one process per client session. With
 
 ## See what's going on
 
-`help` with no query is the quick look: every server's state, mode, description, tool count and any error, in about 2 KB for a 12-server config. `onetool_get_status` is the full report:
+`help` with no query is the quick look: every server's state, mode, description, tool count and any error, in about 2 KB for a 12-server config. `onetool_get_status` shows what is connected and what is running: the overall state (`ok` or `degraded`), warnings, the last failure, each server's state and instances, and the Python session. `detail: "full"` is the whole report:
 
 ```json
-{"tool": "onetool_get_status", "arguments": {}}
+{"tool": "onetool_get_status", "arguments": {"detail": "full"}}
 ```
 
-It shows the overall state (`ok` or `degraded`), warnings, the last failure, each server's state and timeouts, which `${NAME}` variables are set (never their values), the sandbox limits and modules, the Python session's age, versions, paths and recent usage. Neither tool starts a server or opens a connection.
+It adds each server's tool count, mode and timeouts, which `${NAME}` variables are set (never their values), the sandbox limits and modules, versions, paths and recent usage. Neither tool starts a server or opens a connection.
 
 A server is `lazy`, `connecting`, `ready`, `error`, `needs_login` or `disabled`; [tools](../reference/tools.md) says what each state means.
 
@@ -52,7 +52,7 @@ Set `fast_start: false`, at the top level or on one server, to read servers at e
 
 Every upstream call adds one line to that UTC day's file, `runtime/<config>/usage/usage-YYYY-MM-DD.jsonl`: the time, server, tool, outcome, duration, whether it came from Python or the client, and which client. A call refused before it was sent, such as a misspelled argument, is recorded as a stumble. Lines hold names and numbers only, never code, arguments, results or secrets. A busy day of 100,000 calls is about 20 MB, and files older than `usage.retention_days` (7) are deleted.
 
-Read the counts with `ot.get_usage()` inside `execute`, or in the `usage` section of `onetool_get_status`:
+Read the counts with `ot.get_usage()` inside `execute`, or in the `usage` section of `onetool_get_status` with `detail: "full"`:
 
 ```python
 report = await ot.get_usage(period="week")
@@ -131,7 +131,7 @@ What changes in a shared gateway:
 
 ## What is connected and what is running
 
-`onetool_get_status` starts with this, and `onetool status` prints it from a shell. The shell command goes through the shared gateway when one runs and never starts one:
+`onetool_get_status` shows this by default, and `onetool status` prints it from a shell; `--detail full` prints the whole report. The shell command goes through the shared gateway when one runs and never starts one:
 
 - `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`. From a shell it is `shared` or `private`; `attached` appears only in an agent's `onetool_get_status`.
 - `gateway`: its process ID, URL, version, start time, whether a client started it, the connected `clients` (ID, client name, project folder's base name, connected since, last request), and `idle_exit_in_seconds` once none is connected, not counting the status request itself.
