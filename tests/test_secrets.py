@@ -103,8 +103,8 @@ def test_secret_commands_roundtrip_and_rotation_rollback(
     assert str(new_key) != str(old_key)
     assert decrypt(yaml.safe_load(manager.path.read_text())["TOKEN"], new_key) == secret
     assert len(backend.values) == 1, "the old identity is removed after a rotation"
-    assert manager.run("status")["keys"] == {"PLAIN": "encrypted", "TOKEN": "encrypted"}
-    assert secret not in str(manager.run("status"))
+    assert manager.run("audit")["keys"] == {"PLAIN": "encrypted", "TOKEN": "encrypted"}
+    assert secret not in str(manager.run("audit"))
     assert not list(tmp_path.glob("*.bak*"))
 
 
@@ -121,9 +121,9 @@ def test_rotating_one_file_leaves_another_readable(
     first.run("rotate")
     for path, value in [(first.path, "first-file-secret"), (second.path, "second-file-secret")]:
         variables = Variables(path, {})
-        assert variables.text("${TOKEN}", runtime=True) == value
+        assert variables.expand_text("${TOKEN}", runtime=True) == value
     with pytest.raises(SecretUnavailable, match="copy made before a rotation"):
-        Variables(copy, {}).text("${TOKEN}", runtime=True)
+        Variables(copy, {}).expand_text("${TOKEN}", runtime=True)
     with pytest.raises(SecretUnavailable, match="cannot be recovered"):
         SecretManager(copy).run("init")
     assert len(backend.values) == 2
@@ -156,7 +156,8 @@ def test_interrupted_rotation_always_leaves_a_decryptable_file(
         manager.run("rotate")
     monkeypatch.setattr(SecretManager, target, original)
     assert (
-        Variables(manager.path, {}).text("${TOKEN}", runtime=True) == "survives-every-interruption"
+        Variables(manager.path, {}).expand_text("${TOKEN}", runtime=True)
+        == "survives-every-interruption"
     )
     assert backend.values
 
@@ -171,11 +172,14 @@ def test_set_refuses_without_an_identity(tmp_path: Path, monkeypatch: pytest.Mon
     with pytest.raises(SecretUnavailable, match="run onetool secrets init"):
         manager.run("set", "TOKEN", "never-written-in-plaintext")
     assert manager.path.read_text() == "PLAIN: hand-written-plain-value\n"
-    assert Variables(manager.path, {}).text("${PLAIN}", runtime=True) == "hand-written-plain-value"
+    assert (
+        Variables(manager.path, {}).expand_text("${PLAIN}", runtime=True)
+        == "hand-written-plain-value"
+    )
     manager.run("init")
     assert manager.run("set", "SHORT", "abc")["warning"].startswith("Values shorter than 8")
     manager.path.write_text(manager.path.read_text() + "PIN: '1234'\n")
-    assert manager.run("status")["too_short_to_redact"] == ["PIN"]
+    assert manager.run("audit")["too_short_to_redact"] == ["PIN"]
 
 
 async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path) -> None:
@@ -254,7 +258,7 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
 
             status = await client.session.send_request(
                 mt.CallToolRequest(
-                    params=mt.CallToolRequestParams(name="onetool_status", arguments={})
+                    params=mt.CallToolRequestParams(name="onetool_get_status", arguments={})
                 ),
                 mt.CallToolResult,
             )
@@ -332,7 +336,7 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
         async with Client(transport, mode=MODE) as client:
             assert (await execute(client, "return await alpha.add(a=1,b=2)")).data == {"value": 3}
             await execute(client, "return await bad.add(a=1,b=2)", raise_on_error=False)
-            status = (await client.call_tool("onetool_status", {})).data
+            status = (await client.call_tool("onetool_get_status", {})).data
             assert status["servers"]["bad"]["state"] == "error"
             expected = "config" if problem == "unresolved" else "authentication"
             assert status["servers"]["bad"]["failure"]["category"] == expected
@@ -408,8 +412,8 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
     from fastmcp.tools import ToolResult
 
     from onetool.config import load_for_serve
-    from onetool.diagnostics import event
-    from onetool.gateway import built
+    from onetool.diagnostics import log_event
+    from onetool.gateway import build_gateway
 
     memory_keyring(monkeypatch)
     key = pyrage.x25519.Identity.generate()
@@ -429,7 +433,7 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
             }
         )
     )
-    with built(load_for_serve(config, secrets)) as gateway:
+    with build_gateway(load_for_serve(config, secrets)) as gateway:
         async with Client(gateway.server, timeout=20) as client:
             assert (await execute(client, "return await alpha.add(a=1, b=2)")).data == {"value": 3}
             assert gateway.protection.redact(hidden) == "[redacted]", (
@@ -439,7 +443,7 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
             error = gateway.protection.sanitize_error(
                 ToolResult(content=f"failed: {hidden}", is_error=True)
             )
-            event(gateway.logger, "probe", error_category=f"field {hidden}")
+            log_event(gateway.logger, "probe", error_category=f"field {hidden}")
     assert hidden not in str(error.content)
     probes = [json.loads(line) for line in log.read_text().splitlines()]
     assert [line["error_category"] for line in probes if line["event"] == "probe"] == [

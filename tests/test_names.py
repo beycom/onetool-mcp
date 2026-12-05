@@ -55,14 +55,14 @@ async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Pa
         assert (await execute(client, "return await raw.acme_list_items()")).data["tool"] == (
             "acme_list-items"
         )
-        status = await client.call_tool("onetool_status", {})
+        status = await client.call_tool("onetool_get_status", {})
         assert "renamed" not in status.data["servers"]["acme"], "renames are in the detail"
-        detail = await client.call_tool("onetool_servers", {"action": "status", "name": "acme"})
+        detail = await client.call_tool("onetool_servers", {"action": "describe", "name": "acme"})
         assert detail.data["renamed"]["get_page"] == "acme_getPage"
         overview = (await client.call_tool("help", {})).structured_content
         # Compact JSON bytes: 1,225 before the overview left out renames and status detail.
         assert len(json.dumps(overview, separators=(",", ":"))) <= 800
-        python = await execute(client, 'return await ot.tool_info("acme.get_page")')
+        python = await execute(client, 'return await ot.describe_tool("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"
 
@@ -132,7 +132,7 @@ async def test_names_that_collide_fail_with_both_originals(tmp_path: Path) -> No
     async with local(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
         result = await execute(client, "return await acme.get_page()", raise_on_error=False)
         text = str(result.content) + str(
-            (await client.call_tool("onetool_status", {})).data["servers"]["acme"]
+            (await client.call_tool("onetool_get_status", {})).data["servers"]["acme"]
         )
         assert result.is_error
         assert "acme_getPage" in text and "acme_search" in text
@@ -149,16 +149,16 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert [str(r.uri) for r in await client.list_resources()] == ["fixture://alpha/value"]
         assert [p.name for p in await client.list_prompts()] == ["alpha_greeting"]
-        names = await execute(client, 'return await ot.tools("acme.*", "names")')
+        names = await execute(client, 'return await ot.list_tools("acme.*", "names")')
         assert json.loads(names.content[0].text) == [
             "acme_announce",
             "acme_get_page",
             "acme_get_page_children",
         ]
         # A bare server name gives that server's tools; a name that is neither still gives [].
-        bare = await execute(client, 'return await ot.tools("acme", "names")')
+        bare = await execute(client, 'return await ot.list_tools("acme", "names")')
         assert bare.content[0].text == names.content[0].text
-        missing = await execute(client, 'return await ot.tools("acm", "names")')
+        missing = await execute(client, 'return await ot.list_tools("acm", "names")')
         assert json.loads(missing.content[0].text) == []
         for code in [
             "return await acme.delete_page()",
@@ -176,7 +176,7 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
             return not extra.is_error and extra.data["tool"] == "acme_get_extra"
 
         await eventually(exposed)
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert "acme: allow_tools matches nothing: nothing_*" in status["warnings"]
     changes = [json.loads(line) for line in log.read_text().splitlines() if "tools_changed" in line]
     assert [(item["server"], item["tool"]) for item in changes] == [("acme", "+get_extra")]
@@ -236,14 +236,28 @@ async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
         assert python.data == searched
         helped = (await client.call_tool("help", {"query": "acme_search"})).data
         assert (await execute(client, 'return await ot.help("acme_search")')).data == helped
-        servers = await execute(client, 'return await ot.servers("ac*")')
+        servers = await execute(client, 'return await ot.list_servers("ac*")')
         assert list(servers.data) == ["acme"]
-        status = await execute(client, 'return (await ot.status())["state"]')
+        status = await execute(client, 'return (await ot.get_status())["state"]')
         assert status.content[0].text == "ok"
         missing = await execute(
-            client, 'return await ot.tool_info("acme.nope")', raise_on_error=False
+            client, 'return await ot.describe_tool("acme.nope")', raise_on_error=False
         )
-        assert missing.is_error and "ot.tools()" in str(missing.content)
+        assert missing.is_error and "ot.list_tools()" in str(missing.content)
+        listed = await execute(
+            client, 'return {"names": [t["name"] for t in await ot.list_tools("acme")]}'
+        )
+        assert "acme_get_page" in listed.data["names"]
+        # The noun names are gone, with no aliases.
+        for old in ["tools", "servers", "tool_info", "status", "stats"]:
+            gone = await execute(client, f"return await ot.{old}()", raise_on_error=False)
+            assert gone.is_error, old
+        for tool, arguments in [
+            ("onetool_status", {}),
+            ("onetool_servers", {"action": "status", "name": "acme"}),
+            ("onetool_results", {"action": "toc", "handle": "x"}),
+        ]:
+            assert (await client.call_tool(tool, arguments, raise_on_error=False)).is_error
 
 
 async def test_a_tool_on_an_unavailable_server_names_the_state(tmp_path: Path) -> None:
@@ -284,7 +298,7 @@ def test_split_takes_the_longest_server_that_prefixes_the_name() -> None:
     assert split("a_bx_add", {"a", "a_b"}) == ("a", "bx_add")
     # A disabled server is left out by the caller, so its tools fall to the shorter name.
     assert split("a_b_add", {"a"}) == ("a", "b_add")
-    for unowned in ["a", "a_b", "zz_add", "onetool_status", ""]:
+    for unowned in ["a", "a_b", "zz_add", "onetool_get_status", ""]:
         assert split(unowned, {"a_b", "b"}) is None, unowned
     assert split("a_", {"a"}) == ("a", "")
     assert split("a_1bad", {"a"}) == ("a", "1bad")

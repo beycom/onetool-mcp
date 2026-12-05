@@ -40,7 +40,7 @@ In code mode the client's tool list never waits for a server, so a start costs a
 | Ten chained fixture calls in one `execute` | 23.3 ms |
 | A 1,000,000-byte result | A 2,438-byte receipt |
 | `help` overview, real set-up | 2,140 bytes |
-| `onetool_status`, real set-up | 5,847 bytes |
+| `onetool_get_status`, real set-up | 5,847 bytes |
 | One `search` reply, real set-up | 2,774 bytes |
 
 Python adds about a millisecond to a call. The saving comes from turns: ten chained calls cost the model one tool call and one answer, instead of ten round trips, each carrying a result back into its context.
@@ -99,11 +99,11 @@ With one session, sharing costs about 220 MiB more than starting the servers dir
 ## Run it yourself
 
 ```sh
-just bench                                         # the fixtures: no network, no secrets
-just bench --config .onetool/onetool.yaml          # your own servers
-just bench --config .onetool/onetool.yaml --tokens # adds Claude Code token counts
-just bench --memory                                # adds the 20 MiB memory probe
-just bench --memory --sessions 1,2 --project 8     # direct, private and shared, per session
+just benchmark                                         # the fixtures: no network, no secrets
+just benchmark --config .onetool/onetool.yaml          # your own servers
+just benchmark --config .onetool/onetool.yaml --tokens # adds Claude Code token counts
+just benchmark --memory                                # adds the 20 MiB memory probe
+just benchmark --memory --sessions 1,2 --project 8     # direct, private and shared, per session
 ```
 
 With `--config`, the script copies your config into a temporary folder in each form and leaves the original alone. The copies keep their `${NAME}` references, and the gateway reads your secrets file where it is. Only counts, sizes and times are printed and saved, to `build/bench/`. It starts your servers, lists their tools and runs searches; it calls no server tool unless `--calls` names one. `--query` sets the search, `--runs` the number of starts. `--tokens` runs three short `claude -p` requests on Haiku, which uses a little of your model allowance; `--memory` needs about 1.5 GB free. `--sessions` starts your local servers once per session in each set-up; `--calls FILE` names one call per server to make in use, `--share NAME=SCOPE` and `--http NAME` try other sharing, and `--runs` sets the repeats. Measure few sessions and project the rest: memory grows by the same amount per session.

@@ -20,6 +20,7 @@ from onetool import cli, shared
         (["serve"], 2),
         (["check-config"], 2),
         (["old-command"], 2),
+        (["secrets", "status"], 2),
     ],
 )
 def test_cli_without_config(args: list[str], expected: int, tmp_path: Path) -> None:
@@ -29,6 +30,8 @@ def test_cli_without_config(args: list[str], expected: int, tmp_path: Path) -> N
     assert result.returncode == expected
     if args == ["--version"]:
         assert result.stdout.strip() == "4.0.0rc1"
+    if args == ["secrets", "status"]:
+        assert "invalid choice: 'status'" in result.stderr
 
 
 def test_check_config_no_server_start(tmp_path: Path) -> None:
@@ -167,7 +170,7 @@ def test_every_command_has_one_function() -> None:
     help_text = build_parser().format_help()
     for name in COMMANDS:
         assert name in help_text
-        extra = {"secrets": ["status"], "search": ["query"]}.get(name, [])
+        extra = {"secrets": ["audit"], "search": ["query"]}.get(name, [])
         assert build_parser().parse_args([name, *extra]).command == name
 
 

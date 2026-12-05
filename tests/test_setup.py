@@ -251,7 +251,7 @@ async def test_an_oauth_server_without_a_login_is_never_opened_by_search(tmp_pat
         assert "alpha_add" in str(found["tools"])
         listed = {tool.name for tool in await client.list_tools()}
         assert not any(name.startswith("wiki_") for name in listed)
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["servers"]["wiki"]["state"] == "needs_login"
         assert (
             'onetool_servers(action="enable", name="wiki")'

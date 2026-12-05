@@ -11,13 +11,13 @@ from onetool.sandbox import MODULES, PROBED, UNSUPPORTED
 async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
     async with local(tmp_path, {"servers": {}}) as (client, _, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
-    assert set(tools) >= {"search", "execute", "help", "check", "onetool_status"}
+    assert set(tools) >= {"search", "execute", "help", "check", "onetool_get_status"}
     assert "get_schema" not in tools
     for name, tool in tools.items():
         assert (tool.meta or {}).get("anthropic/alwaysLoad") is True, name
     for name in ["execute", "onetool_results"]:
         assert tools[name].meta["anthropic/maxResultSizeChars"] == 65536
-    for name in ["search", "help", "check", "onetool_status"]:
+    for name in ["search", "help", "check", "onetool_get_status"]:
         assert tools[name].annotations and tools[name].annotations.read_only_hint is True, name
     assert tools["execute"].annotations is None or not tools["execute"].annotations.read_only_hint
     assert "return` selects the answer" in (tools["execute"].description or "")
@@ -73,7 +73,7 @@ async def test_subset_matches_monty_status_and_docs(tmp_path: Path) -> None:
             result = await execute(client, entry.snippet, raise_on_error=False)
             assert result.is_error, f"{feature} now works; update UNSUPPORTED and docs"
             assert feature in docs, feature
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
     assert status["sandbox"]["unsupported"] == sorted(UNSUPPORTED)
     imports = status["sandbox"]["imports"]
     assert {name for name in PROBED if imports[name]} == set(MODULES), "update MODULES and PROBED"
@@ -83,7 +83,7 @@ ERRORS = {
     "unknown tool": ('return await call_tool("alpha_ad", {})', "Find exact names with search"),
     "bad argument": (
         "return await alpha.add(a=1, c=2)",
-        'Required: a, b. ot.tool_info("alpha.add")',
+        'Required: a, b. ot.describe_tool("alpha.add")',
     ),
     "built-in subclass": ("class E(Exception): pass", "Subclass only your own classes"),
     "super": (
@@ -134,6 +134,7 @@ CALL_FORMS = {
     "return await server.github.get_me()": "drop `server.`; write await github.get_me(",
     "return await server.github_get_me()": "drop `server.`; write await github.get_me(",
     'tools = await search("github release")': "await ot.search(",
+    'return await list_tools("github")': "write await ot.list_tools(",
     'return await context7_resolve_library_id(query="x", libraryName="y")': (
         "await context7.resolve_library_id("
     ),

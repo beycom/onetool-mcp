@@ -166,7 +166,7 @@ class Variables:
         config and its secrets file behave the same on any computer."""
         return name in self.values or name in self.shared
 
-    def text(self, value: str, *, runtime: bool = False, stack: tuple[str, ...] = ()) -> str:
+    def expand_text(self, value: str, *, runtime: bool = False, stack: tuple[str, ...] = ()) -> str:
         def replace(match: re.Match[str]) -> str:
             name, default = match.group(1), match.group(2)
             if name in OWN_VARIABLES:
@@ -195,7 +195,7 @@ class Variables:
                     self.protected.add(result)
             elif name in self.shared:
                 # The config's own values are never masks (F21); a secret they refer to is.
-                result = self.text(self.shared[name], runtime=runtime, stack=(*stack, name))
+                result = self.expand_text(self.shared[name], runtime=runtime, stack=(*stack, name))
                 secret = False
             elif default is not None:
                 result, secret = default, False
@@ -276,7 +276,7 @@ class SecretManager:
                 self._store(file_id, current)
                 self._write(file_id, values)
             return {"identity": "present", "recipient": str(current.to_public())}
-        if action == "status":
+        if action == "audit":
             report: dict[str, Any] = {
                 "identity_present": current is not None,
                 "keys": {

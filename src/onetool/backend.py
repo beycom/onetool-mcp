@@ -47,8 +47,8 @@ from onetool.cache import entry as cache_entry
 from onetool.cache import tool as cached_tool
 from onetool.config import BasicAuth, HttpServer, LoadedConfig, StdioServer
 from onetool.diagnostics import (
-    event,
-    span,
+    log_event,
+    log_span,
 )
 from onetool.names import ToolNames, curation, split
 from onetool.secrets import secure_keyring
@@ -291,7 +291,7 @@ class LoginGuard(OAuth):
 
     async def redirect_handler(self, authorization_url: str) -> None:
         if not self.backend.allow_login:
-            event(
+            log_event(
                 self.backend.gateway.logger,
                 "login_refused",
                 level=logging.DEBUG,
@@ -379,7 +379,7 @@ class StartedServer:
                 # The guard exits with its server, so a running guard means a running server.
                 if self.process.returncode is None:
                     return
-                event(logger, "server_process_exited", level=logging.WARNING, server=name)
+                log_event(logger, "server_process_exited", level=logging.WARNING, server=name)
                 await self.stop()
             # OneTool talks only to a process it started, never to whatever holds the port.
             if await answers(host, port):
@@ -398,7 +398,7 @@ class StartedServer:
                 env={**get_default_environment(), **env},
                 start_new_session=True,  # Its own group, so a stuck stop can end it all
             )
-            event(logger, "server_process_started", server=name)
+            log_event(logger, "server_process_started", server=name)
             deadline = time.monotonic() + config.timeout_seconds
             while not await answers(host, port):
                 if process.returncode is not None or time.monotonic() > deadline:
@@ -430,7 +430,7 @@ class StartedServer:
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
-        event(self.backend.gateway.logger, "server_process_stopped", server=self.backend.name)
+        log_event(self.backend.gateway.logger, "server_process_stopped", server=self.backend.name)
 
 
 class BackendServer(FastMCP[Any]):
@@ -734,7 +734,7 @@ class Backend:
         """The config's `tools` entry for one of this server's tools, by new or own name."""
         return curation(self.config.tools, member, self.renamed.get(member, member))
 
-    def from_cache(self) -> list[Tool] | None:
+    def load_cached_tools(self) -> list[Tool] | None:
         """The kept list built from the cache, with the config's rules applied fresh."""
         data = self.cache.load(self.fingerprint())
         if data is None:
@@ -755,7 +755,7 @@ class Backend:
         }
         self.cached = data
         self.source = {"tools_from": "cache", "cache_saved": stamp(data.get("saved") or 0)}
-        event(self.gateway.logger, "tools_from_cache", server=self.name, count=len(kept))
+        log_event(self.gateway.logger, "tools_from_cache", server=self.name, count=len(kept))
         return [tool.model_copy(update={"name": f"{self.name}_{tool.name}"}) for tool in kept]
 
     def remember(self, tools: Sequence[Tool]) -> None:
@@ -825,7 +825,7 @@ class Backend:
         listed = self.gateway.listing.names()
         self.forget_tools()
         try:
-            await self.catalog()
+            await self.read_catalog()
         except Exception:
             return  # The failure is already recorded on the server's state.
         after = self.cache.load(self.fingerprint())
@@ -836,7 +836,7 @@ class Backend:
             + [f"~{name}" for name in sorted(set(now) & set(before)) if now[name] != before[name]]
         )
         if changed:
-            event(
+            log_event(
                 self.gateway.logger,
                 "tools_recached",
                 level=logging.WARNING,
@@ -846,7 +846,7 @@ class Backend:
             )
         if self.gateway.listing.names() != listed:
             self.gateway.reconnect = True
-            event(
+            log_event(
                 self.gateway.logger,
                 "client_reconnect_required",
                 level=logging.WARNING,
@@ -859,7 +859,7 @@ class Backend:
         On the first connect after a start from the cache, the server's version decides
         whether its list is read again before this call goes ahead.
         """
-        listed = await self.catalog()  # Names map back from it.
+        listed = await self.read_catalog()  # Names map back from it.
         tool = await self.provider.get_tool(name, version)
         if self.cached is not None:
             await self.verify()
@@ -876,7 +876,7 @@ class Backend:
             )
         return tool
 
-    async def catalog(self) -> list[Tool]:
+    async def read_catalog(self) -> list[Tool]:
         """The kept tool list; reads the server only when it has not been read since a refresh.
 
         A fresh read also reads the server's listings, to cache them, in the background
@@ -885,7 +885,7 @@ class Backend:
         fresh = False
         async with self.listing:
             if self.tools is None and self.fast_start and self.use_cache:
-                self.tools = self.from_cache()
+                self.tools = self.load_cached_tools()
                 if self.tools is not None:
                     self.observed_at = time.monotonic()
                     return self.tools
@@ -897,11 +897,11 @@ class Backend:
                     raise
                 if login:
                     self.state, self.last_error = "needs_login", self.login_message()
-                    event(self.gateway.logger, "server_needs_login", server=self.name)
+                    log_event(self.gateway.logger, "server_needs_login", server=self.name)
                     raise NeedsLogin(self.login_message())
             if self.tools is None:
                 name = "tools_reread" if self.observed_once else "server_connected"
-                with span(
+                with log_span(
                     self.gateway.logger, name, server=self.name, transport=self.config.transport
                 ) as fields:
                     self.cached, self.returns = None, {}
@@ -960,7 +960,7 @@ class Backend:
 
         async def read() -> None:
             with self.signing_in():
-                await self.catalog()
+                await self.read_catalog()
 
         # A reload or restart may discard this backend during a minutes-long sign-in;
         # close() then cancels the read, and with it the connection.
@@ -991,14 +991,16 @@ class Backend:
         ]
         for key in stale:
             await self.close_instance(key)
-            event(self.gateway.logger, "server_instance_closed", server=self.name, kind="idle")
+            log_event(self.gateway.logger, "server_instance_closed", server=self.name, kind="idle")
 
     async def depart(self, client_id: str) -> None:
         """Close the instance of a client that left, if this server gives each client
         its own."""
         if self.config.share == "client" and client_id in {*self.clients, *self.closers}:
             await self.close_instance(client_id)
-            event(self.gateway.logger, "server_instance_closed", server=self.name, kind="departed")
+            log_event(
+                self.gateway.logger, "server_instance_closed", server=self.name, kind="departed"
+            )
 
     async def close_client(self) -> None:
         """Close the calling client's instance."""
@@ -1018,7 +1020,7 @@ class Backend:
                     async with asyncio.timeout(2):
                         await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
                 except Exception as exc:
-                    event(
+                    log_event(
                         self.gateway.logger,
                         "server_close_failed",
                         level=logging.DEBUG,
@@ -1029,7 +1031,7 @@ class Backend:
                 # After the connection, before the folder goes, in the instance's
                 # environment; the outcome alone is logged, never arguments or values.
                 self.on_close_outcome = await run_on_close(closer)
-                event(
+                log_event(
                     self.gateway.logger,
                     "server_on_close",
                     server=self.name,
@@ -1082,7 +1084,7 @@ class BackendCalls(Middleware):
         deadline = self.backend.gateway.deadline.get()
         return min(timeout, max(0, deadline - time.monotonic())) if deadline else timeout
 
-    def count(
+    def record_call(
         self,
         context: MiddlewareContext[mt.CallToolRequestParams],
         start: float,
@@ -1113,7 +1115,7 @@ class BackendCalls(Middleware):
             return tools
         except Exception as exc:
             backend.failure(exc)
-            event(
+            log_event(
                 backend.gateway.logger,
                 "catalog_unavailable",
                 level=logging.WARNING,
@@ -1136,7 +1138,7 @@ class BackendCalls(Middleware):
                 raise
             if isinstance(exc, TimeoutError) or not backend.connected:
                 backend.failure(exc)
-                event(
+                log_event(
                     backend.gateway.logger,
                     "catalog_unavailable",
                     level=logging.WARNING,
@@ -1158,7 +1160,7 @@ class BackendCalls(Middleware):
     ) -> UnknownOutcome:
         """Log and count a dispatched call whose outcome is unknown, and build its error."""
         backend = self.backend
-        event(
+        log_event(
             backend.gateway.logger,
             outcome.event,
             level=logging.WARNING,
@@ -1168,7 +1170,7 @@ class BackendCalls(Middleware):
             error_category=outcome.category,
         )
         if outcome.kind is not None:
-            self.count(context, start, "unknown", outcome.kind)
+            self.record_call(context, start, "unknown", outcome.kind)
         where = (
             f"{backend.name}:"
             if outcome.detail is None
@@ -1200,14 +1202,14 @@ class BackendCalls(Middleware):
             async with asyncio.timeout(self.timeout()):
                 result = await call_next(context)
             backend.ready()
-            event(
+            log_event(
                 gateway.logger,
                 "tool_completed",
                 **fields,
                 duration=time.monotonic() - start,
                 outcome="error" if result.is_error else "success",
             )
-            self.count(
+            self.record_call(
                 context,
                 start,
                 "error" if result.is_error else "success",
@@ -1239,7 +1241,7 @@ class BackendCalls(Middleware):
                     )
                 )
                 raise self.settle(OUTCOMES[category], context, start, fields) from None
-            event(
+            log_event(
                 gateway.logger,
                 "tool_failed",
                 level=logging.WARNING,
@@ -1248,7 +1250,7 @@ class BackendCalls(Middleware):
                 outcome="error",
                 error_category="tool_error",
             )
-            self.count(context, start, "error", "tool_error")
+            self.record_call(context, start, "error", "tool_error")
             raise ToolError(gateway.protection.redact(str(exc))) from None
         except Exception as exc:
             backend.failure(exc)

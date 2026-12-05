@@ -78,7 +78,7 @@ async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path:
         assert "alpha_add" in {tool.name for tool in await client.list_tools()}
         found = (await client.call_tool("search", {"query": "add", "detail": "names"})).data
         assert "alpha_add" in found["tools"]
-        status = (await client.call_tool("onetool_status", {})).data["servers"]["alpha"]
+        status = (await client.call_tool("onetool_get_status", {})).data["servers"]["alpha"]
         assert status["tools_from"] == "cache" and status["cache_saved"]
         assert started(events) == before, "no upstream process started"
         assert (await client.call_tool("alpha_add", {"a": 1, "b": 2})).data == {"value": 3}
@@ -94,7 +94,7 @@ async def listings(client: Any) -> list[Any]:
 
 
 async def state(client: Any) -> str:
-    status = await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+    status = await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
     return status.data["state"]
 
 
@@ -159,12 +159,12 @@ async def test_a_slow_listing_neither_holds_the_catalog_nor_fails_the_server(
     from fastmcp import Client
 
     from onetool.config import load_for_serve
-    from onetool.gateway import built
+    from onetool.gateway import build_gateway
 
     alpha = stdio(env={"ONETOOL_FIXTURE_SLOW_LISTING": "1"}, timeout_seconds=1)
     config = tmp_path / "onetool.yaml"
     config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": alpha}}))
-    with built(load_for_serve(config)) as gateway:
+    with build_gateway(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             enabled = await client.call_tool(
                 "onetool_servers", {"action": "enable", "name": "alpha"}
@@ -180,11 +180,11 @@ async def test_an_unchanged_listing_leaves_the_cache_file_alone(tmp_path: Path) 
     from fastmcp import Client
 
     from onetool.config import load_for_serve
-    from onetool.gateway import built
+    from onetool.gateway import build_gateway
 
     config = tmp_path / "onetool.yaml"
     config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
-    with built(load_for_serve(config)) as gateway:
+    with build_gateway(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
             await asyncio.gather(*gateway.backends["alpha"].checks)
@@ -200,11 +200,11 @@ async def test_reentering_an_open_connection_keeps_a_failure(tmp_path: Path) -> 
     from fastmcp import Client
 
     from onetool.config import load_for_serve
-    from onetool.gateway import built
+    from onetool.gateway import build_gateway
 
     config = tmp_path / "onetool.yaml"
     config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
-    with built(load_for_serve(config)) as gateway:
+    with build_gateway(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             await execute(client, "return await alpha.add(a=1, b=2)")
             backend = gateway.backends["alpha"]
@@ -286,7 +286,7 @@ async def test_closing_a_server_stops_its_background_reread(tmp_path: Path) -> N
         await execute(client, "return await alpha.add(a=1, b=1)")  # Starts the re-read.
         await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
         handshakes = events.read_text().count("handshake")
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["last_failure"] is None, "an interrupted re-read is not a failure"
         assert status["servers"]["alpha"]["state"] == "disabled"
     assert events.read_text().count("handshake") == handshakes, "nothing reconnected"

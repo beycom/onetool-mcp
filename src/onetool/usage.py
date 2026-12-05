@@ -206,7 +206,9 @@ class Usage:
     def stumble(self, kind: str, tool: str | None = None) -> None:
         self.write({"type": "stumble", "kind": kind, "tool": tool})
 
-    def finished_day(self, path: Path, kept: dict[Path, tuple[int, int, Tally]]) -> Tally | None:
+    def load_finished_day(
+        self, path: Path, kept: dict[Path, tuple[int, int, Tally]]
+    ) -> Tally | None:
         """A finished day's counts, parsed again only when its mtime or size changed."""
         try:
             info = path.stat()
@@ -230,7 +232,7 @@ class Usage:
         for back in range(self.settings.retention_days):
             day = today - timedelta(days=back)
             path = self.day_file(day)
-            counts = tally(path) if back == 0 else self.finished_day(path, kept)
+            counts = tally(path) if back == 0 else self.load_finished_day(path, kept)
             if counts is not None:
                 parts[day] = counts
         self.finished = kept

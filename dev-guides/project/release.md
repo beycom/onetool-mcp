@@ -24,4 +24,4 @@ Signing is free-only: PyInstaller's ad-hoc signature on macOS, no notarization, 
 
 Release evidence must include production Python plus every shipped helper and config recipe, tests separately, and user and developer documentation lines. Inspect the wheel/sdist contents and prove a source build with planning absent.
 
-Before publication, the owner still owes one real OAuth login and the UAT run, then the main cutover, publishing and registry metadata. Rerun `just bench` (with `--tokens` and `--memory`, after approval) and update `docs/results/benchmarks.md` and every figure that quotes it. Never modify the preserved old checkout or worktrees.
+Before publication, the owner still owes one real OAuth login and the UAT run, then the main cutover, publishing and registry metadata. Rerun `just benchmark` (with `--tokens` and `--memory`, after approval) and update `docs/results/benchmarks.md` and every figure that quotes it. Never modify the preserved old checkout or worktrees.

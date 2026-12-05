@@ -218,7 +218,7 @@ async def test_auth_storage_unavailable_does_not_break_healthy_server(tmp_path: 
         ).data == {"value": 5}
         # Only code that names a server contacts it.
         await execute(client, 'return await call_tool("auth_any", {})', raise_on_error=False)
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["servers"]["auth"]["state"] == "error"
         error = status["servers"]["auth"]["last_error"]
         assert "storage unavailable" in error and "plaintext" in error
@@ -318,7 +318,7 @@ async def test_client_cancellation_has_no_result_and_next_request_works(tmp_path
             pass
         else:
             raise AssertionError("client cancellation became a result")
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["last_failure"]["category"] == "cancelled"
         assert (await execute(client, "return 42")).content[-1].text == "42"
     recorded = [json.loads(line)["event"] for line in events.read_text().splitlines()]
@@ -341,7 +341,7 @@ async def test_status_retains_redacted_error_text(tmp_path: Path) -> None:
         },
     ) as (client, _, _):
         await client.call_tool("search", {"query": "add"})
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         error = status["servers"]["down"]["last_error"]
         assert "down:" in error and "No such file" in error
         assert secret not in error and "redacted" in error and len(error) <= 300
@@ -434,7 +434,7 @@ async def test_session_controls_and_disk_restart(tmp_path: Path) -> None:
         config.write_text(original)
         await client.call_tool("onetool_reload", {})
         assert (
-            await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+            await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
         ).data["session_enabled"]
         unknown = await client.call_tool(
             "onetool_servers", {"action": "enable", "name": "missing"}, raise_on_error=False
@@ -485,7 +485,7 @@ async def test_concurrent_controls_leave_consistent_state_and_no_processes(tmp_p
         )
         await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
         status = (
-            await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+            await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
         ).data
         assert status["state"] == "disabled" and not status["session_enabled"]
         assert "alpha_" not in str((await client.call_tool("search", {"query": "add"})).content)
@@ -544,7 +544,7 @@ async def test_a_server_that_never_started_closes_quietly(tmp_path: Path) -> Non
 def test_backend_owns_its_state_transitions(tmp_path: Path) -> None:
     """disable, drain, enable, ready and the sign-in window, on one Backend, with no client."""
     from onetool.config import load_for_serve
-    from onetool.gateway import built
+    from onetool.gateway import build_gateway
 
     config = tmp_path / "config.yaml"
     missing = {"transport": "stdio", "command": str(tmp_path / "no-such-server")}
@@ -552,7 +552,7 @@ def test_backend_owns_its_state_transitions(tmp_path: Path) -> None:
     config.write_text(yaml.safe_dump({"version": 4, "servers": servers}))
 
     async def check() -> None:
-        with built(load_for_serve(config)) as gateway:
+        with build_gateway(load_for_serve(config)) as gateway:
             alpha = gateway.backends["alpha"]
             assert alpha.state == "lazy" and alpha.enabled
             alpha.ready(3)
@@ -604,7 +604,7 @@ async def test_status_help_and_controls(tmp_path: Path) -> None:
     async with local(tmp_path, data) as (client, config, _):
         listed = {tool.name for tool in await client.list_tools()}
         assert "alpha_add" in listed, "a proxy list implies proxy mode"
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["state"] == "ok", "an unused server is not a problem"
         assert status["servers"]["idle"]["state"] == "lazy"
         assert status["sandbox"]["limits"]["max_memory"] == 50_000_000

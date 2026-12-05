@@ -16,7 +16,7 @@ from fastmcp.tools.tool_transform import ToolTransformConfig
 from fastmcp.utilities.versions import VersionSpec
 from mcp.types import ToolAnnotations
 
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -137,7 +137,7 @@ class ToolNames(Transform):
         self.admitted: set[str] = set()
         self.final: dict[str, str] = {}  # upstream name -> final name, from the last list
 
-    def names(self, upstream: Sequence[str]) -> dict[str, str]:
+    def record_names(self, upstream: Sequence[str]) -> dict[str, str]:
         """{upstream: final}; two tools with one final name are a configuration error."""
         config = self.backend.config
         cleaned = clean(upstream, config.naming)
@@ -165,7 +165,7 @@ class ToolNames(Transform):
             if name in self.final and self.final[name] != new
         ]
         if moved:
-            event(
+            log_event(
                 self.backend.gateway.logger,
                 "names_changed",
                 level=logging.WARNING,
@@ -214,7 +214,7 @@ class ToolNames(Transform):
     def apply(self, tools: Sequence[Tool]) -> list[Tool]:
         """Naming, rename, allow and curation, on a list from the server or the cache."""
         config = self.backend.config
-        final = self.names([tool.name for tool in tools])
+        final = self.record_names([tool.name for tool in tools])
         self.backend.upstream_count = len(tools)
         used: set[str] = set()
         result = [
@@ -224,7 +224,7 @@ class ToolNames(Transform):
         previous = self.admitted if self.original else None
         if previous is not None and admitted != previous:
             # Tool names only: a wildcard can admit a tool the server added later.
-            event(
+            log_event(
                 self.backend.gateway.logger,
                 "tools_changed",
                 server=self.backend.name,
@@ -235,7 +235,7 @@ class ToolNames(Transform):
                 outcome="changed",
             )
         self.admitted = admitted
-        event(
+        log_event(
             self.backend.gateway.logger,
             "names_applied",
             level=logging.DEBUG,

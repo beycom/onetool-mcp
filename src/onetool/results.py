@@ -27,8 +27,8 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
-from onetool.diagnostics import event
-from onetool.shared import held
+from onetool.diagnostics import log_event
+from onetool.shared import try_lock
 
 try:
     import fcntl
@@ -41,11 +41,11 @@ ACTIONS = {
     "read": "Lines of a stored result: offset, limit (default 100, at most 500) or tail",
     "grep": "Lines matching a regular expression, with optional context lines",
     "slice": 'Lines "N:M", Markdown section "#N", or the section whose heading contains the text',
-    "toc": "Markdown headings, or the keys, types and sizes of structured data",
+    "outline": "Markdown headings, or the keys, types and sizes of structured data",
     "query": "A JMESPath expression over stored JSON or YAML",
     "append": "Add text to a stored result, keeping its handle",
     "list": "Every handle of this client, with format and source",
-    "inspect": "Format, size, line count and error flag of one result",
+    "describe": "Format, size, line count and error flag of one result",
     "delete": "Remove one result",
     "purge": "Remove every result of this client",
 }
@@ -151,7 +151,7 @@ class ResultFiles:
         for name in names:
             try:
                 with open(self.folder / f"{name}.lock", "a") as lock:
-                    if not held(lock):
+                    if not try_lock(lock):
                         continue
                     shutil.rmtree(self.folder / name, ignore_errors=True)
                     Path(lock.name).unlink(missing_ok=True)
@@ -159,7 +159,7 @@ class ResultFiles:
             except OSError:
                 continue
         if swept:
-            event(self.logger, "results_swept", count=swept)
+            log_event(self.logger, "results_swept", count=swept)
 
     def open_directory(self) -> Path:
         # The lock comes first, so a sweep never sees this folder unlocked.
@@ -167,13 +167,13 @@ class ResultFiles:
         self.folder.chmod(0o700)
         name = f"{os.getpid()}-{secrets.token_hex(4)}"
         lock = open(self.folder / f"{name}.lock", "w")
-        held(lock)
+        try_lock(lock)
         self.lock = lock
         directory = self.folder / name
         directory.mkdir(mode=0o700)
         return directory
 
-    async def bound(
+    async def store_result(
         self,
         result: ToolResult,
         *,
@@ -208,7 +208,7 @@ class ResultFiles:
                 ):
                     break
                 self._remove(oldest, "evicted")
-                event(self.logger, "result_evicted")
+                log_event(self.logger, "result_evicted")
             fd, name = tempfile.mkstemp(suffix=".json", dir=self.directory)
             path = Path(name)
             # Up to 16 MiB, written off the event loop; its size counts against the limit
@@ -281,7 +281,7 @@ class ResultFiles:
                 low = middle + 1
             else:
                 high = middle - 1
-        event(self.logger, "result_saved", outcome="error" if result.is_error else "success")
+        log_event(self.logger, "result_saved", outcome="error" if result.is_error else "success")
         return bounded
 
     @staticmethod
@@ -428,7 +428,7 @@ class ResultFiles:
             if isinstance(native, list)
             else None
         )
-        result = await self.bound(
+        result = await self.store_result(
             ToolResult(content=text, structured_content=structured, is_error=is_error),
             force=True,
             native=native,
@@ -443,7 +443,9 @@ class ResultFiles:
         self._entry(handle)  # An unknown or tombstoned handle is the caller's error.
         self._remove(handle, "deleted")
 
-    def _toc(self, entry: ResultEntry, envelope: dict[str, Any], text: str) -> list[dict[str, Any]]:
+    def _outline(
+        self, entry: ResultEntry, envelope: dict[str, Any], text: str
+    ) -> list[dict[str, Any]]:
         if entry.format == "markdown":
             headings: list[dict[str, Any]] = []
             for number, line in enumerate(io.StringIO(text), 1):
@@ -523,7 +525,7 @@ class ResultFiles:
             previous = number
         return {"matches": matches, "text": "\n".join(output), "truncated": truncated}
 
-    async def worker[T](self, work: Callable[[], T]) -> T:
+    async def run_worker[T](self, work: Callable[[], T]) -> T:
         """Run file reads and scans off the event loop, one at a time."""
         await self.worker_lock.acquire()
         try:
@@ -532,12 +534,12 @@ class ResultFiles:
             self.worker_lock.release()
             raise
 
-        def finished(task: asyncio.Task[T]) -> None:
+        def release_worker(task: asyncio.Task[T]) -> None:
             self.worker_lock.release()
             if not task.cancelled():
                 task.exception()  # Consume failures even when the caller has already cancelled.
 
-        future.add_done_callback(finished)
+        future.add_done_callback(release_worker)
         return await asyncio.shield(future)  # Cancel caller promptly; worker retains the lock.
 
     def query(self, handle: str | None, expression: str | None) -> dict[str, Any]:
@@ -623,9 +625,9 @@ class ResultFiles:
                 self._remove(each, "deleted")
             return {"deleted": len(mine)}
         if action == "query":
-            return await self.worker(lambda: self.query(handle, expression))
+            return await self.run_worker(lambda: self.query(handle, expression))
         if action == "grep":
-            return await self.worker(
+            return await self.run_worker(
                 lambda: self.search(
                     handle,
                     pattern,
@@ -641,7 +643,7 @@ class ResultFiles:
         if action == "append":
             if not isinstance(value, str):
                 raise ToolError("append value must be text")
-            entry, _, text = await self.worker(lambda: self._snapshot(handle))
+            entry, _, text = await self.run_worker(lambda: self._snapshot(handle))
             self._entry(handle)  # Deleted or evicted during the read: never bring it back.
             assert handle is not None
             receipt = await self._write(
@@ -656,9 +658,9 @@ class ResultFiles:
             self.tombstones.pop(handle, None)
             self._add(handle, new_entry)
             return self.fit({**receipt, "handle": handle})
-        if action not in {"inspect", "toc", "slice", "read"}:
+        if action not in {"describe", "outline", "slice", "read"}:
             raise ToolError("Unknown results action; use " + ", ".join(ACTIONS))
-        return await self.worker(lambda: self.view(action, handle, offset, limit, tail, select))
+        return await self.run_worker(lambda: self.view(action, handle, offset, limit, tail, select))
 
     def view(
         self,
@@ -669,9 +671,9 @@ class ResultFiles:
         tail: bool,
         select: str | None,
     ) -> dict[str, Any]:
-        """inspect, toc, slice and read: they only read the stored file."""
+        """describe, outline, slice and read: they only read the stored file."""
         entry, envelope, text = self._snapshot(handle)
-        if action == "inspect":
+        if action == "describe":
             return self.fit(
                 {
                     "handle": handle,
@@ -682,8 +684,8 @@ class ResultFiles:
                     "lines": text.count("\n") + bool(text and not text.endswith("\n")),
                 }
             )
-        if action == "toc":
-            return self.fit({"handle": handle, "sections": self._toc(entry, envelope, text)})
+        if action == "outline":
+            return self.fit({"handle": handle, "sections": self._outline(entry, envelope, text)})
         start, end = offset + 1, offset + limit
         if action == "slice":
             if not isinstance(select, str):
@@ -695,7 +697,7 @@ class ResultFiles:
                 if start < 1 or end < start:
                     raise ToolError('Invalid line range; write "N:M" with 1 <= N <= M')
             else:
-                headings = self._toc(entry, envelope, text)
+                headings = self._outline(entry, envelope, text)
                 found = next(
                     (
                         i

@@ -240,7 +240,7 @@ async def measure(paths: dict[str, Path], secrets: Path | None, runs: int, query
     async with gateway(paths["code"], secrets) as client:
         report["replies"] = {
             "help_bytes": (await call(client, "help", {}))[1],
-            "status_bytes": (await call(client, "onetool_status", {}))[1],
+            "status_bytes": (await call(client, "onetool_get_status", {}))[1],
         }
     return report
 

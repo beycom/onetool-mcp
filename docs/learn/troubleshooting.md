@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start from what you see. For anything about servers, the first move is the same: call `help` or `onetool_status` and read the server's state and last error. Neither connects to anything.
+Start from what you see. For anything about servers, the first move is the same: call `help` or `onetool_get_status` and read the server's state and last error. Neither connects to anything.
 
 ## OneTool won't start
 
@@ -25,7 +25,7 @@ A hung HTTP server delays search by up to its `timeout_seconds`. Lower the timeo
 
 Sharing is on by default, so most sessions are on one shared gateway. Four questions sort out what you see:
 
-- **Which gateway am I on?** `onetool_status` from the agent, or `onetool status --config PATH` from a shell, gives `role`. `attached` means a shared gateway runs your servers, and `attach` has your client ID; from a shell the gateway answers as `shared`. `private` means this session runs its own, either because `shared.enabled` is `false` or because the shared gateway could not be used. Only in the second case, the client's log has one `gateway_private` line whose `error_category` says why: `start` (it did not start), `version` (another OneTool version runs it, named by `gateway_version=`) or `unsupported`.
+- **Which gateway am I on?** `onetool_get_status` from the agent, or `onetool status --config PATH` from a shell, gives `role`. `attached` means a shared gateway runs your servers, and `attach` has your client ID; from a shell the gateway answers as `shared`. `private` means this session runs its own, either because `shared.enabled` is `false` or because the shared gateway could not be used. Only in the second case, the client's log has one `gateway_private` line whose `error_category` says why: `start` (it did not start), `version` (another OneTool version runs it, named by `gateway_version=`) or `unsupported`.
 - **Who else is connected?** `gateway.clients` lists each attached client by ID, client name and project folder's base name. A `onetool run` call or a URL client appears only while one of its requests is open.
 - **What did it start?** Each server's `instances` lists one entry per open instance: whose it is, and for a started HTTP server its process ID and port. A `share: gateway` server has one instance for everyone; a `share: client` server has one per agent. `last_on_close` is the outcome of its last `on_close`.
 - **Why is this still running?** A shared gateway exits `shared.idle_exit_seconds` (10 minutes) after its last request closes; `gateway.idle_exit_in_seconds` counts down once nothing is connected. A client's `share: client` instances close about 2 seconds after it exits or is killed. Its Python session stays until `session.idle_timeout_seconds`. URL and `onetool run` clients' instances close after `shared.idle_timeout_seconds`. A browser that a `share: client` server leaves behind, such as an agent-browser session, needs an `on_close` command; see [browser servers](servers.md#browser-servers). To stop the gateway now, send its process ID a SIGTERM: it closes every server and runs `on_close` first.
@@ -44,7 +44,7 @@ Run `onetool check-config` and confirm every variable the server needs is set. T
 
 ## The model's Python fails before running
 
-That is preflight doing its job. A misspelled tool or argument, a tool written as a function, or `server.` copied from an example stops the submission before any call, and the error names the right form. Search, or `ot.tool_info("server.tool")`, shows the exact call.
+That is preflight doing its job. A misspelled tool or argument, a tool written as a function, or `server.` copied from an example stops the submission before any call, and the error names the right form. Search, or `ot.describe_tool("server.tool")`, shows the exact call.
 
 ## A call timed out or the connection dropped
 
@@ -66,6 +66,6 @@ The next result starts with a line saying why: a time or memory limit, a timeout
 
 ## Failure categories
 
-A failure carries a `category` and a `next_action`, in the result's `_meta.onetool`, in a server's `failure`, or in `last_failure` of `onetool_status`. A later success does not clear the last failure.
+A failure carries a `category` and a `next_action`, in the result's `_meta.onetool`, in a server's `failure`, or in `last_failure` of `onetool_get_status`. A later success does not clear the last failure.
 
 Each category and what to do about it is listed in [tools](../reference/tools.md), generated from the source.

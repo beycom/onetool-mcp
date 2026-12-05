@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--force", action="store_true")
     secrets_command = commands.add_parser("secrets", help="manage an explicit secrets file")
     secret_actions = secrets_command.add_subparsers(dest="secret_action", required=True)
-    for action in ("init", "set", "unset", "encrypt", "status", "rotate"):
+    for action in ("init", "set", "unset", "encrypt", "audit", "rotate"):
         child = secret_actions.add_parser(action)
         child.add_argument("--config", type=Path, help=f"default: {DEFAULT_CONFIG}")
         child.add_argument("--secrets", type=Path, help="default: secrets.yaml beside the config")
@@ -207,7 +207,7 @@ def serve(args: argparse.Namespace) -> int:
     return 0
 
 
-# The part of onetool_status that answers "what is connected and what is running".
+# The part of onetool_get_status that answers "what is connected and what is running".
 RUNNING = ("role", "gateway", "state", "warnings", "last_failure")
 SERVER_RUNNING = ("share", "state", "instances", "last_on_close", "last_error")
 
@@ -240,7 +240,7 @@ def status(args: argparse.Namespace) -> int:
         }
     else:
         try:
-            result = asyncio.run(shared.call(info, "onetool_status", {}, "cli-status", ""))
+            result = asyncio.run(shared.call(info, "onetool_get_status", {}, "cli-status", ""))
         except shared.Unreachable as exc:
             print(str(exc), file=sys.stderr)
             return 3
@@ -347,10 +347,10 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
         reason = Redactor(config.secret_values)(str(exc))[:500]
         print(f"call failed: {type(exc).__name__}: {reason}", file=sys.stderr)
         return 1
-    return report(result, reset=arguments.get("reset") is True)
+    return print_result(result, reset=arguments.get("reset") is True)
 
 
-def report(result: CallToolResult, *, reset: bool) -> int:
+def print_result(result: CallToolResult, *, reset: bool) -> int:
     """The result on stdout as the MCP tool returns it; print output and errors on stderr.
 
     `execute` marks the code's print output, and its session notices, as content of its own.

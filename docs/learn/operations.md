@@ -4,10 +4,10 @@ OneTool runs as a child of your MCP client, one process per client session. With
 
 ## See what's going on
 
-`help` with no query is the quick look: every server's state, mode, description, tool count and any error, in about 2 KB for a 12-server config. `onetool_status` is the full report:
+`help` with no query is the quick look: every server's state, mode, description, tool count and any error, in about 2 KB for a 12-server config. `onetool_get_status` is the full report:
 
 ```json
-{"tool": "onetool_status", "arguments": {}}
+{"tool": "onetool_get_status", "arguments": {}}
 ```
 
 It shows the overall state (`ok` or `degraded`), warnings, the last failure, each server's state and timeouts, which `${NAME}` variables are set (never their values), the sandbox limits and modules, the Python session's age, versions, paths and recent usage. Neither tool starts a server or opens a connection.
@@ -24,7 +24,7 @@ Only `error` and `needs_login` make the gateway `degraded`.
 {"tool": "onetool_servers", "arguments": {"action": "list"}}
 ```
 
-Its actions are `list`, `status`, `enable`, `disable`, `restart` and `refresh`; [tools](../reference/tools.md) says what each does.
+Its actions are `list`, `describe`, `enable`, `disable`, `restart` and `refresh`; [tools](../reference/tools.md) says what each does.
 
 Disable and restart let that server's running calls finish for up to `execution.drain_seconds` (5 by default), then cancel the rest. A cancelled call's outcome is unknown; don't repeat it. Calls to other servers carry on. These changes last until the next reload or process restart; to make one permanent, set `enabled: false` in the config.
 
@@ -50,10 +50,10 @@ Set `fast_start: false`, at the top level or on one server, to read servers at e
 
 Every upstream call adds one line to that UTC day's file, `runtime/stats/usage-YYYY-MM-DD.jsonl` beside the config: the time, server, tool, outcome, duration, whether it came from Python or the client, and which client. A call refused before it was sent, such as a misspelled argument, is recorded as a stumble. Lines hold names and numbers only, never code, arguments, results or secrets. A busy day of 100,000 calls is about 20 MB, and files older than `stats.retention_days` (7) are deleted.
 
-Read the counts with `ot.stats()` inside `execute`, or in the `usage` section of `onetool_status`:
+Read the counts with `ot.get_usage()` inside `execute`, or in the `usage` section of `onetool_get_status`:
 
 ```python
-report = await ot.stats(period="week")
+report = await ot.get_usage(period="week")
 return report["suggestions"]
 ```
 
@@ -128,9 +128,9 @@ What changes in a shared gateway:
 
 ## What is connected and what is running
 
-`onetool_status` starts with this, and `onetool status` prints it from a shell. The shell command goes through the shared gateway when one runs and never starts one:
+`onetool_get_status` starts with this, and `onetool status` prints it from a shell. The shell command goes through the shared gateway when one runs and never starts one:
 
-- `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`. From a shell it is `shared` or `private`; `attached` appears only in an agent's `onetool_status`.
+- `role`: `private`, `attached` (with `attach`: this process's ID and client ID) or `shared`. From a shell it is `shared` or `private`; `attached` appears only in an agent's `onetool_get_status`.
 - `gateway`: its process ID, URL, version, start time, whether a client started it, the connected `clients` (ID, client name, project folder's base name, connected since, last request), and `idle_exit_in_seconds` once none is connected.
 - Per server, `instances`: each open one's owner (a client ID, or a project folder's base name), the process ID and port of a started HTTP server, the start of its MCP session ID, when it started and was last used, and `idle_close_in_seconds` on a shared gateway. `last_on_close` is the outcome of the server's last `on_close`.
 

@@ -30,7 +30,7 @@ async def test_written_descriptions_reach_every_view(tmp_path: Path) -> None:
         assert hit["arguments"] == {"value": "Plain words only"}
         helped = (await client.call_tool("help", {"query": "acme.search"})).data
         assert helped["description"] == WRITTEN
-        info = await execute(client, 'return await ot.tool_info("acme.search")')
+        info = await execute(client, 'return await ot.describe_tool("acme.search")')
         assert info.data["description"] == WRITTEN
 
 

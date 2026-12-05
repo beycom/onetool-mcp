@@ -55,7 +55,7 @@ async def run_case(python: str, fixture: Path, sigint: bool) -> None:
         call = None
         try:
             async with Client(transport, timeout=15, mode=MODE) as client:
-                status = (await client.call_tool("onetool_status", {})).data
+                status = (await client.call_tool("onetool_get_status", {})).data
                 gateway_pid = status["runtime"]["pid"]
                 value = await client.call_tool(
                     "execute", {"code": 'return await call_tool("alpha_counter", {})'}

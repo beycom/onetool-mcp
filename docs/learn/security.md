@@ -34,7 +34,7 @@ The secrets file is a flat YAML mapping of names to values, kept as `secrets.yam
 | `onetool secrets set NAME` | Encrypt and store a value. Prompts without echo, or reads one line from a pipe. Never pass a value as an argument. |
 | `onetool secrets unset NAME` | Remove a value. Needs no identity. |
 | `onetool secrets encrypt` | Encrypt plain values you wrote into the file by hand. |
-| `onetool secrets status` | Show names, storage form, file permissions, whether the identity is present and any plain values too short to be masked. Never values. |
+| `onetool secrets audit` | Show names, storage form, file permissions, whether the identity is present and any plain values too short to be masked. Never values. |
 | `onetool secrets rotate` | Re-encrypt under a new identity, then delete the old one from the keyring. |
 
 `set` refuses to run without an identity and never writes plaintext. Writes are atomic and owner-only on macOS and Linux. OneTool decrypts a value only when a server that references it connects, and a missing identity or malformed value fails that server alone, with no plaintext fallback.

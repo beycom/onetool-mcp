@@ -27,7 +27,7 @@ class Catalog(Provider):
         self.gateway = gateway
 
     async def _get_tool(self, name: str, version: VersionSpec | None = None) -> Tool | None:
-        # Native aggregate lookup also asks mounted providers about admin names.
+        # Native gather_listings lookup also asks mounted providers about admin names.
         if name.startswith("onetool_"):
             return None
         enabled = [name for name, backend in self.gateway.backends.items() if backend.enabled]
@@ -48,7 +48,7 @@ class Catalog(Provider):
             if backend.enabled and (scope is None or backend.name in scope)
         ]
         results = await asyncio.gather(
-            *(backend.catalog() for backend in backends), return_exceptions=True
+            *(backend.read_catalog() for backend in backends), return_exceptions=True
         )
         names: dict[str, str] = {}
         tools: list[Tool] = []
@@ -70,15 +70,17 @@ class Catalog(Provider):
         return self.gateway.catalog_allowed.get()
 
     async def _list_resources(self) -> Sequence[Resource]:
-        return await self.aggregate(lambda provider: provider.list_resources())
+        return await self.gather_listings(lambda provider: provider.list_resources())
 
     async def _list_resource_templates(self) -> Sequence[ResourceTemplate]:
-        return await self.aggregate(lambda provider: provider.list_resource_templates())
+        return await self.gather_listings(lambda provider: provider.list_resource_templates())
 
     async def _list_prompts(self) -> Sequence[Prompt]:
-        return await self.aggregate(lambda provider: provider.list_prompts())
+        return await self.gather_listings(lambda provider: provider.list_prompts())
 
-    async def aggregate[T](self, call: Callable[[Provider], Awaitable[Sequence[T]]]) -> list[T]:
+    async def gather_listings[T](
+        self, call: Callable[[Provider], Awaitable[Sequence[T]]]
+    ) -> list[T]:
         if not self.live_request():
             return []
         results = await asyncio.gather(

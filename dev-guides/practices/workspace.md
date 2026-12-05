@@ -2,9 +2,9 @@
 
 The workspace has sibling source, private planning and worktree directories. `planning/` is an ignored link. `.claude`, `.codex` and `.agents` are shared from the main checkout: development skills live in `.claude/skills` (`.codex/skills` links there), their settings and lessons in `.agents`; the public `ot` skill is tracked in `skills/ot`.
 
-Work on `feature/v4` or a child created with `just worktree-new BRANCH feature/v4`. The recipe uses wtp, creates the shared links and installs the locked environment. Do not commit on main. Do not create another worktree merely to verify documentation.
+Work on `feature/v4` or a child created with `just worktree-create BRANCH feature/v4`. The recipe uses wtp, creates the shared links and installs the locked environment. Do not commit on main. Do not create another worktree merely to verify documentation.
 
-`just planning-status` reports the private repository's status. `just planning-link` repairs its link from the main checkout or a linked worktree. Planning commits require an explicit request and `just planning-commit` from the correct repository. Never stage the planning link/content in source. Push only when asked.
+`just planning-show` reports the private repository's status. `just planning-link` repairs its link from the main checkout or a linked worktree. Planning commits require an explicit request and `just planning-commit` from the correct repository. Never stage the planning link/content in source. Push only when asked.
 
 V3 is on `main` in the main checkout and on the `archive/pre-v4-main` branch. Do not modify either. Archived refs and the verified all-refs bundle keep the earlier implementation readable.
 

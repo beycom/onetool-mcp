@@ -165,7 +165,7 @@ Sharing is on by default. Agents attach to one background gateway, so servers st
 
 ### :material-check-circle: Tested docs
 
-Every Python, JSON and YAML example in these docs runs in the test suite against fixture servers, and every number comes from `just bench`, which you can run on your own config.
+Every Python, JSON and YAML example in these docs runs in the test suite against fixture servers, and every number comes from `just benchmark`, which you can run on your own config.
 
 </div>
 

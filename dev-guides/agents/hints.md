@@ -8,4 +8,4 @@
 - Keep payloads out of diagnostics. Use server/tool identifiers, duration, outcomes and safe categories. Review configured-secret handling when changing error text.
 - Choose tests by [testing](../practices/testing.md): its approval list and harness table decide what to run. Never introduce credentials into routine tests. Explain failures and skipped coverage.
 - Read [workspace](../practices/workspace.md) before Git operations. Never modify preserved checkouts.
-- Do not put session roles, temporary decisions or unmeasured performance claims in durable guides; numbers come from `just bench`. Keep task history in its planning record.
+- Do not put session roles, temporary decisions or unmeasured performance claims in durable guides; numbers come from `just benchmark`. Keep task history in its planning record.

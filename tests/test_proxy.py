@@ -44,7 +44,7 @@ async def test_proxy_lists_chosen_tools_compactly_and_calls_them(tmp_path: Path)
         assert (await execute(client, "return await alpha.square(n=3)")).data == {"result": 9}
         wrong = await client.call_tool("alpha_add", {"a": 1}, raise_on_error=False)
         assert wrong.is_error and 'Arguments of alpha_add: {"' in str(wrong.content)
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["servers"]["alpha"]["mode"] == "proxy"
         assert status["servers"]["alpha"]["listed"]["alpha_echo"] == "proxy: ech*"
         assert "alpha: proxy matches no allowed tool: nothing_*" in status["warnings"]
@@ -65,7 +65,7 @@ async def test_top_level_mode_detail_and_allow_list(tmp_path: Path) -> None:
         assert listed["alpha_square"].description is None
         assert listed["alpha_square"].input_schema == {"type": "object"}
         assert listed["alpha_echo"].input_schema["properties"] == {"value": {}}
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert "alpha: proxy matches no allowed tool: counter" in status["warnings"]
 
 
@@ -101,10 +101,10 @@ async def test_a_slow_server_is_left_out_of_the_list(tmp_path: Path) -> None:
     async with connected(tmp_path, {"servers": servers}) as (client, _, _):
         listed = upstream(await client.list_tools())
         assert set(listed) == {"alpha_add"}
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert "slow: left out of the tool list: no answer in 1s" in status["warnings"]
         await client.call_tool("onetool_servers", {"action": "disable", "name": "slow"})
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert not any(warning.startswith("slow:") for warning in status["warnings"])
 
 
@@ -114,7 +114,7 @@ async def test_changes_to_the_listed_set_ask_for_a_reconnect(tmp_path: Path) -> 
     alpha = stdio(mode="proxy", proxy=["add"])
     async with connected(tmp_path, {"servers": {"alpha": alpha}}) as (client, config, _):
         assert "alpha_add" in upstream(await client.list_tools())
-        status = await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+        status = await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
         assert "client_reconnect_required" not in status.data
         off = await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
         assert off.data["client_reconnect_required"] is True

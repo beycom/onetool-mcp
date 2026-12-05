@@ -151,7 +151,7 @@ async def test_included_changes_validate_before_reload_or_restart(tmp_path: Path
         assert (await execute(client, "return await alpha.counter()")).data["count"] == 1
         assert (await execute(client, "return await beta.counter()")).data["pid"] == peer["pid"]
         await client.call_tool("onetool_reload", {})
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         assert status["config"]["server_sources"]["alpha"] == str(child)
         assert status["config"]["sources"] == [str(child), str(root)]
 

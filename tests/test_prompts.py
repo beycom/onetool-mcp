@@ -33,7 +33,7 @@ async def test_examples_prompts_equal_the_built_ins(tmp_path: Path) -> None:
 async def test_overrides_reach_the_client_and_reload_reports_them(tmp_path: Path) -> None:
     data = {
         "instructions": "Mine: call {example}.",
-        "descriptions": {"execute": "Run code as {example}.", "onetool_status": "State."},
+        "descriptions": {"execute": "Run code as {example}.", "onetool_get_status": "State."},
         "servers": {"alpha": stdio(description="Fixture arithmetic")},
     }
     async with local(tmp_path, data) as (client, config, _):
@@ -41,7 +41,7 @@ async def test_overrides_reach_the_client_and_reload_reports_them(tmp_path: Path
         assert "- alpha: Fixture arithmetic" in client.instructions
         tools = {tool.name: tool.description for tool in await client.list_tools()}
         assert tools["execute"] == "Run code as await alpha.<tool>(arg=value)."
-        assert tools["onetool_status"] == "State."
+        assert tools["onetool_get_status"] == "State."
         data["descriptions"]["execute"] = "Changed."
         config.write_text(yaml.safe_dump({"version": 4, **data}))
         reload = await client.call_tool("onetool_reload", {})

@@ -24,7 +24,7 @@ async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: 
         assert failed.is_error and "[redacted]" in str(failed.content)
         broken = await execute(client, "x = 1\nreturn 1 / 0", raise_on_error=False)
         assert "line 2" in str(broken.content) and "[redacted]" not in str(broken.content)
-        status = await client.call_tool("onetool_status", {})
+        status = await client.call_tool("onetool_get_status", {})
     lines = log.read_text().splitlines()
     assert lines and all(json.loads(line) for line in lines)
     assert not any("[redacted]" in json.loads(line)["timestamp"] for line in lines)

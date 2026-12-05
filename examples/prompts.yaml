@@ -2,10 +2,10 @@
 #   include: [prompts.yaml]
 # {example} becomes a call line with one of your server names.
 instructions: |-
-  The configured MCP servers' tools are not listed; call them from Python in execute as {example}: the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.tool_info look things up. help shows servers and their state, onetool_servers controls them, onetool_status diagnoses, and onetool_results reads stored output. Never replay unknown outcomes. The ot agent skill describes these workflows.
+  The configured MCP servers' tools are not listed; call them from Python in execute as {example}: the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.describe_tool look things up. help shows servers and their state, onetool_servers controls them, onetool_get_status diagnoses, and onetool_results reads stored output. Never replay unknown outcomes. The ot agent skill describes these workflows.
 descriptions:
   execute: |-
-    Run Python that calls the configured MCP servers' tools as `{example}`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.tools` and `ot.tool_info` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages; no subclassing of built-in types, super(), method decorators, yield or del.
+    Run Python that calls the configured MCP servers' tools as `{example}`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages; no subclassing of built-in types, super(), method decorators, yield or del.
   search: |-
     Find tools by task. Each hit carries the exact line to write in execute.
   help: |-
@@ -16,7 +16,7 @@ descriptions:
     Check Python against the already-seen tool schemas without running it or connecting.
 
     Reports unknown tools and arguments. Syntax is checked as CPython, so it is provisional.
-  onetool_status: |-
+  onetool_get_status: |-
     Role, shared gateway and clients, server state and instances, last failure, sandbox
     limits and which modules import.
 
@@ -27,7 +27,7 @@ descriptions:
     logging.level applies at once; changed execution, session, client_hints, logging.file
     or logging.format settings need a process restart.
   onetool_servers: |-
-    List servers or show one's status; enable, disable, restart or refresh one.
+    List servers or describe one; enable, disable, restart or refresh one.
 
     Disable and restart interrupt that server's running calls. Refresh rereads a server's
     tool list, or every server's with no name. The config file is not edited.

@@ -14,7 +14,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 
 from onetool.backend import failure_category
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 from onetool.names import split
 
 if TYPE_CHECKING:
@@ -42,13 +42,21 @@ def bound_names(tree: ast.AST) -> set[str]:
     return bound
 
 
-LOOKUPS = ("search", "help", "tools", "tool_info", "servers", "status")
+LOOKUPS = (
+    "search",
+    "help",
+    "list_tools",
+    "describe_tool",
+    "list_servers",
+    "get_status",
+    "get_usage",
+)
 
 
 def call_form(name: str, servers: set[str]) -> tuple[str, str | None] | None:
     """For a name models call by mistake: what to write instead, and the tool it means."""
     if name in LOOKUPS and name not in servers:
-        return f"{name} is a client tool; inside execute write await ot.{name}(...)", None
+        return f"inside execute, {name} is an ot lookup: write await ot.{name}(...)", None
     if name == "server" and name not in servers:
         example = min(servers) if servers else "github"
         return (
@@ -292,7 +300,7 @@ class Preflight:
             else:
                 kind = self.gateway.discovery.kind(first.get("tool") or "")
             self.gateway.stats.stumble(kind, first.get("tool"))
-            event(self.gateway.logger, "preflight_refused", level=logging.DEBUG, kind=kind)
+            log_event(self.gateway.logger, "preflight_refused", level=logging.DEBUG, kind=kind)
             raise InvalidCall(
                 f"Preflight line {first['line']}, column {first['column']}: {detail}; "
                 "nothing was run.",

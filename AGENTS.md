@@ -48,7 +48,7 @@ Developer guidance: [dev-guides/index.md](dev-guides/index.md).
 
 - `planning` is a symlink to the private sibling repository `../onetool-mcp-planning`. It is ignored here. Never `git add` planning content in this repository. Commit planning only inside that repository, with `just planning-commit`, and only when asked.
 - `.claude`, `.codex` and `.agents` are shared from the main checkout. Development skills live in `.claude/skills` (`.codex/skills` links there), their settings and lessons in `.agents`; the public `ot` skill users install lives in `skills/ot`.
-- Work on `feature/v4` or a child branch created with `just worktree-new <branch> feature/v4`. Never commit on `main`. Push only when asked.
+- Work on `feature/v4` or a child branch created with `just worktree-create <branch> feature/v4`. Never commit on `main`. Push only when asked.
 - V3 is on `main` in the main checkout and on the `archive/pre-v4-main` branch. Never modify either.
 
 ## Commands

@@ -256,7 +256,7 @@ def log_level(config: LoadedConfig) -> str:
 
 
 @contextmanager
-def logging_context(
+def configure_logging(
     config: LoadedConfig, stderr_level: int = logging.NOTSET
 ) -> Iterator[tuple[logging.Logger, Redactor, Identity]]:
     """Own sinks once; suppress upstream payload/wire/debug traces and raw stderr."""
@@ -297,13 +297,15 @@ def logging_context(
             item.handlers = original
 
 
-def event(logger: logging.Logger, name: str, *, level: int = logging.INFO, **fields: Any) -> None:
+def log_event(
+    logger: logging.Logger, name: str, *, level: int = logging.INFO, **fields: Any
+) -> None:
     """Call sites supply identifiers/categories only, never exception or payload text."""
     logger.log(level, name, extra=fields)
 
 
 @contextmanager
-def span(
+def log_span(
     logger: logging.Logger, name: str, *, level: int = logging.INFO, **fields: Any
 ) -> Iterator[dict[str, Any]]:
     """One record for one operation, on exit, with its duration and outcome.
@@ -315,7 +317,7 @@ def span(
     try:
         yield fields
     except BaseException as exc:
-        event(
+        log_event(
             logger,
             name,
             level=max(level, logging.WARNING),
@@ -327,7 +329,7 @@ def span(
             },
         )
         raise
-    event(
+    log_event(
         logger,
         name,
         level=level,

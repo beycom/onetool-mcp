@@ -41,11 +41,11 @@ from onetool.diagnostics import (
     Caller,
     Identity,
     Redactor,
-    event,
+    configure_logging,
     failure_details,
+    log_event,
     log_level,
-    logging_context,
-    span,
+    log_span,
 )
 from onetool.discovery import Discovery
 from onetool.listing import Listed
@@ -78,7 +78,7 @@ from onetool.usage import Usage
 ARGUMENT_ERROR = re.compile(
     r"argument|parameter|required|missing|validation|invalid|unexpected|field", re.IGNORECASE
 )
-READ_ONLY = {"search", "help", "check", "onetool_status"}
+READ_ONLY = {"search", "help", "check", "onetool_get_status"}
 LARGE_RESULTS = {"execute", "onetool_results"}
 # The tools CodeMode synthesizes, the only ones ClientHints changes: upstream tools pass
 # through it on every execute (CodeMode's own catalog reads), and never reach the client.
@@ -214,7 +214,7 @@ class GatewayCalls(Middleware):
             gateway.catalog_allowed.reset(token)
             gateway.prompt_or_resource.reset(listing_token)
             gateway.identity.caller.reset(caller)
-            event(
+            log_event(
                 gateway.logger,
                 "request",
                 level=logging.DEBUG,
@@ -230,7 +230,7 @@ class GatewayCalls(Middleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         listing = self.gateway.listing
-        with span(self.gateway.logger, "tools_listed") as fields:
+        with log_span(self.gateway.logger, "tools_listed") as fields:
             tools = await call_next(context)
             listed = listing.snapshot()
             fields.update(
@@ -281,7 +281,7 @@ class GatewayCalls(Middleware):
                 result = result.model_copy(
                     update={"content": [mt.TextContent(type="text", text=extended)]}
                 )
-        event(
+        log_event(
             gateway.logger,
             "request_completed",
             request_id=request_id,
@@ -311,11 +311,11 @@ class GatewayCalls(Middleware):
         presentation_token = gateway.sandbox.presentation.set(presentation)
         session_token = gateway.sandbox.selected.set(name)
         try:
-            async with gateway.operations.execution(), asyncio.timeout_at(deadline):
+            async with gateway.operations.track_execution(), asyncio.timeout_at(deadline):
                 result = await call_next(context)
         except TimeoutError:
             gateway.note_failure(TimeoutError())
-            event(
+            log_event(
                 gateway.logger,
                 "execution_timeout",
                 level=logging.WARNING,
@@ -332,7 +332,7 @@ class GatewayCalls(Middleware):
             )
         except asyncio.CancelledError:
             gateway.note_failure(asyncio.CancelledError())
-            event(
+            log_event(
                 gateway.logger,
                 "execution_cancelled",
                 level=logging.WARNING,
@@ -358,7 +358,7 @@ class GatewayCalls(Middleware):
             gateway.catalog_scope.reset(scope_token)
             gateway.sandbox.presentation.reset(presentation_token)
             gateway.sandbox.selected.reset(session_token)
-        event(
+        log_event(
             gateway.logger,
             "execution_completed",
             request_id=request_id,
@@ -373,14 +373,14 @@ class GatewayCalls(Middleware):
         result = gateway.sandbox.compose(gateway.protection.sanitize_error(result), presentation)
         result = gateway.protection.protect_result(result)
         presentation.value = gateway.protection.protect_value(presentation.value)
-        bounded = await gateway.results.bound(result, native=presentation.value)
+        bounded = await gateway.results.store_result(result, native=presentation.value)
         if bounded is not result:
             return bounded  # Reuse the first receipt/error; never retain the same result twice.
         rendered = gateway.sandbox.render(bounded, presentation)
         if rendered is not bounded:  # New text from printed output; the rest is protected.
             rendered = gateway.protection.protect_result(rendered)
         if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
-            return await gateway.results.bound(result, force=True, native=presentation.value)
+            return await gateway.results.store_result(result, force=True, native=presentation.value)
         return rendered
 
 
@@ -462,7 +462,7 @@ class Gateway:
             "OneTool",
             version=__version__,
             instructions=self.instructions(),
-            lifespan=self.lifespan,
+            lifespan=self.run_lifespan,
             middleware=[GatewayCalls(self)],
             auth=shared.auth if shared is not None else None,
         )
@@ -472,10 +472,10 @@ class Gateway:
         self.listing = Listed(self)
         self.server.add_provider(self.listing)
         admin: list[tuple[Callable[..., Any], str]] = [
-            (self.status, "onetool_status"),
+            (self.get_status, "onetool_get_status"),
             (self.reload, "onetool_reload"),
-            (self.servers, "onetool_servers"),
-            (self.result_action, "onetool_results"),
+            (self.manage_servers, "onetool_servers"),
+            (self.manage_results, "onetool_results"),
         ]
         for function, name in admin:
             self.server.tool(
@@ -548,7 +548,7 @@ class Gateway:
         client = (params.client_info.name, params.client_info.version, params.protocol_version)
         if client != self.identity.client:
             self.identity.client = client
-            event(
+            log_event(
                 self.logger,
                 "client_connected",
                 client=client[0],
@@ -561,13 +561,13 @@ class Gateway:
         names = {"debug": "DEBUG", "info": "INFO", "notice": "INFO", "warning": "WARNING"}
         name = names.get(str(level), "ERROR")
         self.logger.setLevel(name)
-        event(self.logger, "log_level_changed", log_level=name, kind="client")
+        log_event(self.logger, "log_level_changed", log_level=name, kind="client")
 
     def apply_log_level(self) -> None:
         name = log_level(self.config)
         if logging.getLevelName(self.logger.level) != name:
             self.logger.setLevel(name)
-            event(self.logger, "log_level_changed", log_level=name, kind="config")
+            log_event(self.logger, "log_level_changed", log_level=name, kind="config")
 
     async def announce_list_change(self) -> None:
         """Tell the client its tool list changed, on either protocol era where possible."""
@@ -614,8 +614,8 @@ class Gateway:
         return {name: Backend(self, name, server) for name, server in config.model.servers.items()}
 
     @asynccontextmanager
-    async def lifespan(self, server: FastMCP[Any]) -> AsyncIterator[None]:
-        event(
+    async def run_lifespan(self, server: FastMCP[Any]) -> AsyncIterator[None]:
+        log_event(
             self.logger,
             "gateway_started",
             count=len(self.backends),
@@ -637,7 +637,7 @@ class Gateway:
             finally:
                 await self.sandbox.close()
                 self.results.close()
-                event(self.logger, "gateway_stopped")
+                log_event(self.logger, "gateway_stopped")
 
     async def expire_instances(self) -> None:
         """Close the project and client instances of servers, and the Python sessions, no
@@ -657,7 +657,7 @@ class Gateway:
         running `on_close`. Its Python session stays until session idle expiry."""
         await asyncio.gather(*(backend.depart(client_id) for backend in self.backends.values()))
 
-    async def status(
+    async def get_status(
         self,
         check: Annotated[
             str | None, Field(description="A module name to test importing in the sandbox")
@@ -679,7 +679,7 @@ class Gateway:
         """
         return await self.operations.reload()
 
-    async def result_action(
+    async def manage_results(
         self,
         action: Annotated[str, Field(json_schema_extra={"enum": list(ACTIONS)})],
         handle: str | None = None,
@@ -721,23 +721,23 @@ class Gateway:
 
         return self.results.fit(cast(dict[str, Any], self.protection.protect_value(data)))
 
-    async def servers(
+    async def manage_servers(
         self,
         action: Annotated[str, Field(json_schema_extra={"enum": list(SERVER_ACTIONS)})],
         name: Annotated[str | None, Field(description="Server name; not needed for list")] = None,
     ) -> dict[str, Any]:
-        """List servers or show one's status; enable, disable, restart or refresh one.
+        """List servers or describe one; enable, disable, restart or refresh one.
 
         Disable and restart interrupt that server's running calls. Refresh rereads a server's
         tool list, or every server's with no name. The config file is not edited.
         """
-        return await self.operations.servers(action, name)
+        return await self.operations.manage_servers(action, name)
 
 
 @contextmanager
-def built(config: LoadedConfig, stderr_level: int = logging.NOTSET) -> Iterator[Gateway]:
+def build_gateway(config: LoadedConfig, stderr_level: int = logging.NOTSET) -> Iterator[Gateway]:
     """The gateway as `onetool serve` builds it, with its log sinks, ready for a transport."""
-    with logging_context(config, stderr_level) as (logger, redact, identity):
+    with configure_logging(config, stderr_level) as (logger, redact, identity):
         yield Gateway(config, logger, redact, identity)
 
 
@@ -754,9 +754,9 @@ def stop_on_sigterm() -> None:
 def serve(config: LoadedConfig, notice: Unavailable | None = None) -> None:
     """A private gateway for one stdio client; `notice` says why it is not shared."""
     stop_on_sigterm()
-    with built(config) as gateway:
+    with build_gateway(config) as gateway:
         if notice is not None:
-            event(
+            log_event(
                 gateway.logger,
                 "gateway_private",
                 level=logging.WARNING,
@@ -774,11 +774,11 @@ def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
     # uvicorn shuts down gracefully on SIGTERM, then raises it again; as an exception
     # instead of the default exit, this cleanup still runs.
     stop_on_sigterm()
-    with logging_context(config) as (logger, redact, identity):
+    with configure_logging(config) as (logger, redact, identity):
         shared = SharedGateway(config.runtime, logger, auto_started=auto_started)
         try:
             gateway = Gateway(config, logger, redact, identity, shared)
-            event(
+            log_event(
                 logger,
                 "gateway_shared",
                 transport="http",
@@ -802,7 +802,7 @@ def serve_attached(config: LoadedConfig) -> None:
         serve(config, exc)
         return
     stop_on_sigterm()
-    with logging_context(config) as (logger, _, _):
+    with configure_logging(config) as (logger, _, _):
         attach_proxy(config, info, logger).run(
             transport="stdio", show_banner=False, log_level="CRITICAL"
         )
@@ -814,8 +814,8 @@ async def call_once(
     """One tool call to a private gateway in this process, for `onetool run` when no
     shared gateway runs; it pays the full start-up."""
     # Only warnings and errors on stderr: the shell caller reads it beside the result.
-    with built(config, logging.WARNING) as gateway:
-        event(gateway.logger, "gateway_private", transport="memory")
+    with build_gateway(config, logging.WARNING) as gateway:
+        log_event(gateway.logger, "gateway_private", transport="memory")
         async with Client(gateway.server, client_info=CLI_CLIENT) as client:
             result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments)
             return result

@@ -30,7 +30,7 @@ def test_frontmatter_follows_agent_skills_rules() -> None:
 
 
 def test_reference_is_generated_from_the_code() -> None:
-    """skills/ot/reference.md is written by scripts/skill_reference.py; run just skill-reference."""
+    """skills/ot/reference.md is written by scripts/skill_reference.py; run just skill-build."""
     import subprocess
     import sys
 

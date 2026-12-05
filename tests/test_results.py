@@ -16,13 +16,13 @@ from onetool.results import ResultFiles, encoded
 def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
     result = ToolResult(content="small")
     files = ResultFiles(logging.getLogger("test.results"), len(encoded(result)), tmp_path)
-    assert asyncio.run(files.bound(result)) is result
+    assert asyncio.run(files.store_result(result)) is result
     assert files.directory is None
     files.cap = 1024
     files.directory_limit = 6000
-    one = asyncio.run(files.bound(ToolResult(content="a" * 3500)))
+    one = asyncio.run(files.store_result(ToolResult(content="a" * 3500)))
     first = Path(one.structured_content["path"])
-    two = asyncio.run(files.bound(ToolResult(content="b" * 3500, is_error=True)))
+    two = asyncio.run(files.store_result(ToolResult(content="b" * 3500, is_error=True)))
     second = Path(two.structured_content["path"])
     assert not first.exists() and second.exists()
     assert len(encoded(one)) <= files.cap and len(encoded(two)) <= files.cap
@@ -34,7 +34,7 @@ def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
 
 def test_hard_limit_does_not_retain_or_invite_replay(tmp_path: Path) -> None:
     files = ResultFiles(logging.getLogger("test.results"), 1024, tmp_path)
-    result = asyncio.run(files.bound(ToolResult(content="x" * (16 * 1024 * 1024))))
+    result = asyncio.run(files.store_result(ToolResult(content="x" * (16 * 1024 * 1024))))
     assert result.is_error and files.directory is None
     assert "Do not replay" in result.content[0].text
 
@@ -143,7 +143,7 @@ async def test_result_handles_recover_once_and_share_python_store(tmp_path: Path
             ("read", {}),
             ("grep", {"pattern": "appended"}),
             ("slice", {"select": "1:3"}),
-            ("toc", {}),
+            ("outline", {}),
             ("query", {"expression": "appended"}),
         ]:
             recovered = await client.call_tool(
@@ -160,7 +160,7 @@ async def test_result_handles_recover_once_and_share_python_store(tmp_path: Path
         inspected = (
             await client.call_tool(
                 "onetool_results",
-                {"action": "inspect", "handle": error.structured_content["handle"]},
+                {"action": "describe", "handle": error.structured_content["handle"]},
             )
         ).data
         assert inspected["is_error"]
@@ -190,10 +190,10 @@ async def test_result_paging_sections_and_typed_queries(tmp_path: Path) -> None:
         handle = (
             await client.call_tool("onetool_results", {"action": "write", "value": value})
         ).data["handle"]
-        toc = (await client.call_tool("onetool_results", {"action": "toc", "handle": handle})).data[
-            "sections"
-        ]
-        assert [x["title"] for x in toc] == ["First", "Child", "Second"]
+        outline = (
+            await client.call_tool("onetool_results", {"action": "outline", "handle": handle})
+        ).data["sections"]
+        assert [x["title"] for x in outline] == ["First", "Child", "Second"]
         page = (
             await client.call_tool(
                 "onetool_results", {"action": "read", "handle": handle, "offset": 1, "limit": 1}
@@ -348,7 +348,7 @@ async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -
                 raise_on_error=False,
             )
         )
-        status = await client.call_tool("onetool_status", {})
+        status = await client.call_tool("onetool_get_status", {})
         assert not status.is_error
         timeout = await work
         assert timeout.is_error and "timed out" in str(timeout.content)
@@ -381,7 +381,7 @@ async def test_large_output_lives_beside_the_config_until_exit(tmp_path: Path) -
 
 def test_a_sweep_keeps_a_live_process_folder(tmp_path: Path) -> None:
     live = ResultFiles(logging.getLogger("test.results"), 16, tmp_path)
-    asyncio.run(live.bound(ToolResult(content="x" * 64)))
+    asyncio.run(live.store_result(ToolResult(content="x" * 64)))
     assert live.directory is not None
     ResultFiles(logging.getLogger("test.results"), 16, tmp_path).sweep()
     assert live.directory.exists()
@@ -397,7 +397,7 @@ async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Pa
     ):
         saved = await client.call_tool("onetool_results", {"action": "write", "value": "界" * 500})
         handle = saved.data["handle"]
-        for action in ["read", "inspect"]:
+        for action in ["read", "describe"]:
             page = await client.call_tool("onetool_results", {"action": action, "handle": handle})
             from fastmcp.tools import ToolResult
 

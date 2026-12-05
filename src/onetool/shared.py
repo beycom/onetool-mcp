@@ -35,7 +35,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import Implementation
 
 from onetool import __version__
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -82,7 +82,7 @@ NOTICE = "onetool/notice"
 CLI_CLIENT = Implementation(name="onetool-cli", version=__version__)
 
 
-def held(lock: IO[str]) -> bool:
+def try_lock(lock: IO[str]) -> bool:
     """Take an exclusive lock without waiting; False while another process holds it."""
     if fcntl is None:
         return True
@@ -104,7 +104,7 @@ class SharedToken(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
         if hmac.compare_digest(token.encode(), self.token.encode()):
             return AccessToken(token=token, client_id="onetool", scopes=[])
-        event(
+        log_event(
             self.logger,
             "request_refused",
             level=logging.WARNING,
@@ -127,7 +127,7 @@ class SharedGateway:
         self.lock = open(runtime / LOCK, "a")
         # An attach checking for a stale discovery file holds the lock for an instant.
         deadline = time.monotonic() + 0.2
-        while not (taken := held(self.lock)) and time.monotonic() < deadline:
+        while not (taken := try_lock(self.lock)) and time.monotonic() < deadline:
             time.sleep(0.02)
         if not taken:
             self.lock.close()
@@ -181,7 +181,7 @@ class SharedGateway:
 
             async def watch(message: Message) -> None:
                 if message["type"] == "http.response.start" and message["status"] in REFUSALS:
-                    event(
+                    log_event(
                         logger,
                         "request_refused",
                         level=logging.WARNING,
@@ -207,7 +207,7 @@ class SharedGateway:
         server = uvicorn.Server(config)
 
         def exit_idle() -> None:
-            event(logger, "gateway_idle_exit")
+            log_event(logger, "gateway_idle_exit")
             server.should_exit = True
 
         async def run() -> None:
@@ -290,7 +290,7 @@ class Presence:
     async def depart(self, client: str) -> None:
         await asyncio.sleep(DEPARTURE_GRACE)
         self.leaving.pop(client, None)
-        event(self.logger, "client_departed")
+        log_event(self.logger, "client_departed")
         assert self.departed is not None
         await self.departed(client)
 
@@ -302,7 +302,7 @@ def discover(runtime: Path) -> dict[str, Any] | None:
     if not path.is_file() or fcntl is None:
         return None
     with open(runtime / LOCK, "a") as lock:
-        if held(lock):
+        if try_lock(lock):
             return None  # Nobody holds the lock: the file is left from a crash.
     try:
         info = json.loads(path.read_text())
@@ -316,7 +316,7 @@ def running(runtime: Path) -> bool:
     if fcntl is None:
         return False
     with open(runtime / LOCK, "a") as lock:
-        return not held(lock)
+        return not try_lock(lock)
 
 
 class Unavailable(Exception):
@@ -410,7 +410,7 @@ def replace_older(runtime: Path, info: dict[str, Any]) -> None:
         str(old),
     )
     try:
-        status = asyncio.run(call(info, "onetool_status", {}, "replace", ""))
+        status = asyncio.run(call(info, "onetool_get_status", {}, "replace", ""))
         gateway = (status.structured_content or {})["gateway"]
         clients, pid = gateway["clients"], int(gateway["pid"])
     except Exception:
@@ -508,7 +508,7 @@ def attach_proxy(
                     return opened[0][0]
                 await close()
                 found.clear()
-                event(logger, "gateway_detached", level=logging.WARNING, transport="http")
+                log_event(logger, "gateway_detached", level=logging.WARNING, transport="http")
             # A restarted gateway has a new url and token, so look it up again.
             if not found:
                 try:
@@ -540,7 +540,7 @@ def attach_proxy(
             task.add_done_callback(relayed)
             scope.callback(task.cancel)
             opened.append((backend, scope))
-            event(logger, "gateway_attached", transport="http")
+            log_event(logger, "gateway_attached", transport="http")
             return backend
 
     class Front(Middleware):
@@ -560,7 +560,7 @@ def attach_proxy(
             """The gateway's status, as seen from this attach process."""
             result = await call_next(context)
             data = getattr(result, "structured_content", None)
-            if context.message.name != "onetool_status" or not isinstance(data, dict):
+            if context.message.name != "onetool_get_status" or not isinstance(data, dict):
                 return result
             here = {"pid": os.getpid(), "client_id": client_id}
             rest = {key: value for key, value in data.items() if key != "role"}
@@ -595,7 +595,7 @@ def attach_proxy(
     def relayed(task: asyncio.Task[None]) -> None:
         """List changes stop with a failed relay; say so, as the session may stay open."""
         if not task.cancelled() and (exc := task.exception()) is not None:
-            event(
+            log_event(
                 logger,
                 "gateway_detached",
                 level=logging.WARNING,
@@ -604,7 +604,7 @@ def attach_proxy(
             )
 
     @asynccontextmanager
-    async def lifespan(server: FastMCP[Any]) -> AsyncIterator[dict[str, Any]]:
+    async def run_lifespan(server: FastMCP[Any]) -> AsyncIterator[dict[str, Any]]:
         try:
             yield {}
         finally:
@@ -612,6 +612,6 @@ def attach_proxy(
 
     # Outside the proxy's own middleware, whose handshake already needs the gateway.
     proxy = FastMCPProxy(
-        client_factory=current, name="OneTool", lifespan=lifespan, middleware=[Front()]
+        client_factory=current, name="OneTool", lifespan=run_lifespan, middleware=[Front()]
     )
     return proxy

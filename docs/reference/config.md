@@ -112,7 +112,7 @@ Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.f
 
 ## Client hints
 
-OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded rather than deferred behind Claude Code's tool search, and proxy-listed tools carry it too. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` matches `execution.max_output_bytes` (up to 500,000), so a result OneTool has already bounded stays inline. `search`, `help`, `check` and `onetool_status` are marked read-only. Set `client_hints: false` to leave the hints out; a client's own `alwaysLoad` setting still wins.
+OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded rather than deferred behind Claude Code's tool search, and proxy-listed tools carry it too. `anthropic/maxResultSizeChars` on `execute` and `onetool_results` matches `execution.max_output_bytes` (up to 500,000), so a result OneTool has already bounded stays inline. `search`, `help`, `check` and `onetool_get_status` are marked read-only. Set `client_hints: false` to leave the hints out; a client's own `alwaysLoad` setting still wins.
 
 ## Environment references
 
@@ -158,7 +158,7 @@ Includes resolve from the declaring file, depth first in the listed order, and t
 OneTool's instructions and its tools' descriptions are the first thing the model reads, and both can be replaced:
 
 - `instructions` replaces the built-in instructions. OneTool still adds one line per enabled server and each server's own `instructions`.
-- `descriptions` replaces the description of `execute`, `search`, `help`, `check`, `onetool_status`, `onetool_reload`, `onetool_servers` or `onetool_results`.
+- `descriptions` replaces the description of `execute`, `search`, `help`, `check`, `onetool_get_status`, `onetool_reload`, `onetool_servers` or `onetool_results`.
 
 In both, `{example}` becomes a call line with one of your server names. `examples/prompts.yaml` in the checkout holds the built-in texts, and a test keeps it current. Copy it beside your config, include it and edit what you want:
 

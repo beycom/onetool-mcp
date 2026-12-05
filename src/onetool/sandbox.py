@@ -53,8 +53,8 @@ EXECUTE_DESCRIPTION = (
     "a dot, then the tool name; arguments by keyword, or by position in the order search "
     "shows. `await call_tool(name, arguments)` "
     "takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives "
-    "each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.tools` and "
-    "`ot.tool_info` do the same inside this code. A typed scalar, string or list comes back "
+    "each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and "
+    "`ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back "
     'wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here '
     "and return only what is needed; `print` is for diagnostics. Names persist between calls "
     "unless `reset` is true. This is Monty, a Python subset: no files, environment, network, "
@@ -73,7 +73,7 @@ class Unsupported:
 
 
 # Measured with pydantic-monty 1.7 through the gateway. tests/test_guidance.py runs every
-# snippet and import, so this table, onetool_status, docs/learn/python.md and the generated
+# snippet and import, so this table, onetool_get_status, docs/learn/python.md and the generated
 # skills/ot/reference.md stay in step with the installed Monty.
 UNSUPPORTED = {
     "subclassing built-in types": Unsupported(
@@ -115,7 +115,7 @@ UNSUPPORTED = {
         "Not available; pass the value in as a literal.",
     ),
 }
-# The modules onetool_status probes. MODULES import in Monty; the rest of PROBED do not.
+# The modules onetool_get_status probes. MODULES import in Monty; the rest of PROBED do not.
 MODULES = (
     "json re datetime math statistics collections itertools functools dataclasses typing "
     "random time base64 hashlib csv bisect copy decimal unicodedata asyncio"
@@ -153,7 +153,7 @@ def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> st
             "network and subprocesses are never available."
         )
     if "ImportError" in message:
-        return "Monty implements only part of this module; use what onetool_status reports."
+        return "Monty implements only part of this module; use what onetool_get_status reports."
     # The two return-shape mistakes seen most often in real agent runs.
     if "'dict' object" in message and ("AttributeError" in message or "TypeError" in message):
         return (
@@ -593,7 +593,7 @@ class Execution:
         ]
         cursor = 0
 
-        async def worker() -> None:
+        async def run_call_worker() -> None:
             nonlocal cursor
             while cursor < len(parsed):
                 i = cursor
@@ -627,7 +627,9 @@ class Execution:
                         error=gateway.protection.redact(str(exc)),
                     )
 
-        tasks = [asyncio.create_task(worker()) for _ in range(min(concurrency, len(parsed)))]
+        tasks = [
+            asyncio.create_task(run_call_worker()) for _ in range(min(concurrency, len(parsed)))
+        ]
         try:
             deadline = gateway.deadline.get()
             await asyncio.wait(
@@ -673,20 +675,20 @@ class Execution:
         gateway = self.gateway
         discovery = gateway.discovery
 
-        async def status() -> dict[str, Any]:
+        async def get_status() -> dict[str, Any]:
             return await gateway.reports.status_report()
 
-        async def stats(period: str = "all", tool: str = "") -> dict[str, Any]:
+        async def get_usage(period: str = "all", tool: str = "") -> dict[str, Any]:
             return await gateway.stats.read(period, discovery.resolve(tool) if tool else "")
 
         return {
             "search": discovery.search,
             "help": discovery.help,
-            "tools": discovery.tools,
-            "tool_info": discovery.tool_info,
-            "servers": discovery.servers,
-            "status": status,
-            "stats": stats,
+            "list_tools": discovery.list_tools,
+            "describe_tool": discovery.describe_tool,
+            "list_servers": discovery.list_servers,
+            "get_status": get_status,
+            "get_usage": get_usage,
         }
 
 
@@ -830,7 +832,7 @@ class OneToolSandbox:
             active = [session for session in sessions if session.active]
             await self.close()
             for session in active:
-                session.report(reason)
+                session.record_reset(reason)
             await self.open()
 
     async def run(

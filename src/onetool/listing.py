@@ -14,7 +14,7 @@ from fastmcp.server.providers import Provider
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 from onetool.discovery import summary, written_notes
 from onetool.names import matches, unprefixed
 
@@ -101,11 +101,11 @@ class Listed(Provider):
         _, item = backend.curation(member)
         return (item.listing if item is not None else None) or backend.config.listing
 
-    async def bounded(self, backend: Backend) -> None:
+    async def read_within_timeout(self, backend: Backend) -> None:
         limit = min(LIST_TIMEOUT, backend.config.timeout_seconds)
         try:
             async with asyncio.timeout(limit):
-                await backend.catalog()
+                await backend.read_catalog()
             self.warnings.pop(backend.name, None)
         except Exception as exc:
             # The server's own timeout can fire first, as a recorded timeout failure.
@@ -120,7 +120,7 @@ class Listed(Provider):
         backends = self.proxied()
         names = {backend.name for backend in backends}
         self.warnings = {name: why for name, why in self.warnings.items() if name in names}
-        await asyncio.gather(*(self.bounded(backend) for backend in backends))
+        await asyncio.gather(*(self.read_within_timeout(backend) for backend in backends))
         tools = []
         for backend in backends:
             chosen = [
@@ -128,7 +128,7 @@ class Listed(Provider):
                 for tool in backend.tools or ()
                 if self.why(backend, tool.name)
             ]
-            event(
+            log_event(
                 self.gateway.logger,
                 "listing",
                 level=logging.DEBUG,
@@ -146,7 +146,7 @@ class Listed(Provider):
         backend = self.gateway.backends[server]
         if not self.lists(backend):
             return None
-        await backend.catalog()
+        await backend.read_catalog()
         if not self.listed(backend, name):
             return None
         live = await backend.resolve(name, version)  # A cached entry cannot run itself.

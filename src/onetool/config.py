@@ -269,7 +269,7 @@ OWN_TOOLS = (
     "search",
     "help",
     "check",
-    "onetool_status",
+    "onetool_get_status",
     "onetool_reload",
     "onetool_servers",
     "onetool_results",
@@ -283,8 +283,8 @@ class GatewayConfig(StrictModel):
         "as {example}: the server name, a dot, then the tool name as search shows it. One "
         "search returns each tool's exact call line and what it returns; then do the whole job "
         "in one execute, returning only the answer. Inside execute, ot.search, ot.help and "
-        "ot.tool_info look things up. help shows servers and their state, onetool_servers "
-        "controls them, onetool_status diagnoses, and onetool_results reads stored output. "
+        "ot.describe_tool look things up. help shows servers and their state, onetool_servers "
+        "controls them, onetool_get_status diagnoses, and onetool_results reads stored output. "
         "Never replay unknown outcomes. The ot agent skill describes these workflows."
     )
     descriptions: dict[str, str] = Field(default_factory=dict)
@@ -552,8 +552,8 @@ def resolve_values(
 ) -> StdioServer | HttpServer:
     from onetool.secrets import maskable
 
-    def substitute(value: str) -> str:
-        return variables.text(value, runtime=runtime)
+    def expand_variables(value: str) -> str:
+        return variables.expand_text(value, runtime=runtime)
 
     def mask(template: str, value: str) -> None:
         # A literal written in a server's env or headers can be a credential; a value made
@@ -565,17 +565,17 @@ def resolve_values(
     try:
         launch: dict[str, Any] = {}
         if isinstance(server, StdioServer) or server.command is not None:
-            env = {key: substitute(value) for key, value in variables.shared.items()}
+            env = {key: expand_variables(value) for key, value in variables.shared.items()}
             for key, template in server.env.items():
-                env[key] = substitute(template)
+                env[key] = expand_variables(template)
                 mask(template, env[key])
-            args = [substitute(v) for v in server.args]
+            args = [expand_variables(v) for v in server.args]
             cwd = server.cwd
             if cwd is not None and (PROJECT_REFERENCE.search(cwd) or CLIENT_REFERENCE.search(cwd)):
-                cwd = substitute(cwd)
+                cwd = expand_variables(cwd)
             launch = {"args": args, "env": env, "cwd": cwd}
             if isinstance(server, StdioServer) and server.on_close is not None:
-                launch["on_close"] = [substitute(v) for v in server.on_close]
+                launch["on_close"] = [expand_variables(v) for v in server.on_close]
             # Values passed through by name are masked like secret values.
             if isinstance(server.inherit_env, list):
                 variables.masks.update(
@@ -586,16 +586,16 @@ def resolve_values(
         if isinstance(server, StdioServer):
             variables.check_missing()
             return server.model_copy(update=launch)
-        url = substitute(server.url)
-        headers = {key: substitute(value) for key, value in server.headers.items()}
+        url = expand_variables(server.url)
+        headers = {key: expand_variables(value) for key, value in server.headers.items()}
         for key, template in server.headers.items():
             mask(template, headers[key])
         auth = server.auth
         if isinstance(auth, BasicAuth):
             auth = auth.model_copy(
                 update={
-                    "username": substitute(auth.username),
-                    "password": substitute(auth.password),
+                    "username": expand_variables(auth.username),
+                    "password": expand_variables(auth.password),
                 }
             )
             mask(server.auth.password, auth.password)  # type: ignore[union-attr]

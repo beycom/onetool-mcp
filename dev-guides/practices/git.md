@@ -1,6 +1,6 @@
 # Git
 
-Work on `feature/v4` or a child branch created with `just worktree-new BRANCH feature/v4`. Check `git status --short` before editing or staging. Leave unrelated work untouched; never use a shared stash to move another session's changes.
+Work on `feature/v4` or a child branch created with `just worktree-create BRANCH feature/v4`. Check `git status --short` before editing or staging. Leave unrelated work untouched; never use a shared stash to move another session's changes.
 
 Group a behavior with its source, tests, docs, config and generated lock changes. Inspect the staged diff before committing. A source commit should have passing evidence for that exact tree. Commit and push authority are separate; never infer either from a review request.
 

@@ -8,7 +8,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 
 - One YAML file, `version: 4`, with local (stdio) and hosted (HTTP) servers, `${NAME}` references and local includes. A reference reads the secrets file and the config's `env`, never OneTool's environment, so a config works the same on any computer. `inherit_env: [names]` passes session values such as `SSH_AUTH_SOCK` to one server. With no `--config`, OneTool uses `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml`; `onetool init` writes to the same file.
 - `onetool init` writes a described starter and a `.gitignore` for the folder. `onetool check-config` reports every unset variable and what each server needs, warns about missing descriptions and settings with no effect, and names the nearest valid key.
-- An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `status` and `rotate`, with each file's key in the system keyring. The commands find the file beside the config `--config` or `$ONETOOL_CONFIG` names.
+- An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `audit` and `rotate`, with each file's key in the system keyring. The commands find the file beside the config `--config` or `$ONETOOL_CONFIG` names.
 - `${ONETOOL_PROJECT}` names the folder the client works in, for servers that take their root folder as an argument.
 - OAuth sign-in through the system keyring, one login per server entry, opened only when you enable the server (`needs_login` until then), and Basic auth built from two values.
 
@@ -20,7 +20,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - Named sessions: `execute(session=...)` and `onetool run --session` share one set of names between callers.
 - `fuzzy_rename: true` runs a Python call whose wrong name means exactly one tool, with a notice naming the right call.
 - `search_return_args: full` lists every argument in search hits, with its type, whether it is required or its default, and its meaning.
-- The `ot` namespace (`ot.search`, `ot.help`, `ot.tools`, `ot.tool_info`, `ot.servers`, `ot.status`, `ot.stats`) answers lookups inside Python.
+- The `ot` namespace (`ot.search`, `ot.help`, `ot.list_tools`, `ot.describe_tool`, `ot.list_servers`, `ot.get_status`, `ot.get_usage`) answers lookups inside Python.
 - Results over the inline cap are saved under `runtime/results/` beside the config and come back as a receipt with a handle, read with `onetool_results` or `results` in Python.
 
 ### Shaping what the model sees
@@ -38,14 +38,14 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - `${ONETOOL_CLIENT}` names the client in a `share: client` server's `env`, `args` or `cwd`, and `on_close` runs a command when an instance closes: one agent-browser session per agent, closed with it. The docs give tested configs for Playwright, agent-browser and Chrome DevTools.
 - A private `onetool serve` and an attached one stop cleanly on SIGTERM, running each server's `on_close`.
 - `onetool run`, `onetool search` and `onetool help` make the same calls from a shell, for subagents and scripts, starting the shared gateway when none runs.
-- `onetool status` and `onetool_status` show what is connected and what is running: this process's role, the shared gateway, its clients, and each server's instances.
-- `onetool_status`, `onetool_servers` (list, status, enable, disable, restart, refresh) and `onetool_reload` operate the gateway without editing the config.
+- `onetool status` and `onetool_get_status` show what is connected and what is running: this process's role, the shared gateway, its clients, and each server's instances.
+- `onetool_get_status`, `onetool_servers` (list, describe, enable, disable, restart, refresh) and `onetool_reload` operate the gateway without editing the config.
 - Fast start keeps a cache of each server's tool list, so a start contacts no server until a tool is called.
 - Usage counts per UTC day, with suggestions for which tools to list or unlist.
 - A client's `logging/setLevel` sets the level of OneTool's own log; a shared gateway ignores it, so one client cannot change the log for everyone.
 - One readable log line per event, to stderr and optionally a rotating file, never with code, arguments, results or secret values. Several processes can share one config folder.
 - A call whose outcome is unknown is reported as unknown and never replayed.
-- `just bench` measures listing size, tokens, start-up, call overhead and memory, on the fixtures or your own config.
+- `just benchmark` measures listing size, tokens, start-up, call overhead and memory, on the fixtures or your own config.
 
 ### Packaging
 

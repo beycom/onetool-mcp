@@ -61,11 +61,11 @@ docs-build:
     uv run --group docs mkdocs build --strict
 
 # Measure listing size, start time, reply sizes and call overhead; fixtures unless --config
-bench *args:
+benchmark *args:
     uv run python scripts/bench.py "$@"
 
 # Regenerate skills/ot/reference.md from the code; tests fail when it is stale
-skill-reference:
+skill-build:
     uv run python scripts/skill_reference.py
 
 build:
@@ -106,7 +106,7 @@ test-package:
     ONETOOL_PACKAGE="$PWD/build/package/onetool" uv run pytest -q tests/installed/test_executable.py
 
 # Create a new branch in a flat, fully bootstrapped WTP worktree
-worktree-new branch base="main":
+worktree-create branch base="main":
     #!/usr/bin/env bash
     set -euo pipefail
     if ! command -v wtp >/dev/null 2>&1; then
@@ -190,7 +190,7 @@ planning-link:
     done
 
 # Uncommitted planning changes and the count of commits not yet on origin/main
-planning-status:
+planning-show:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ ! -d planning/.git ]]; then
@@ -228,8 +228,8 @@ planning-commit msg="":
     git -C planning log --oneline -1
 
 # Set a V4 version locally. Review docs/changelog references before a candidate.
-version value:
-    uv run python scripts/release.py version {{ quote(value) }}
+version-set value:
+    uv run python scripts/release.py set-version {{ quote(value) }}
 
 # Use the Python from a clean wheel installation for runtime-only license inventory.
 release-inventory python=".venv/bin/python":

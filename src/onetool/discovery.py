@@ -17,7 +17,7 @@ from pydantic import Field
 
 from onetool.cache import return_shape, type_name
 from onetool.catalog import Catalog
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 from onetool.names import aliases, dot_callable, matches, snake, split, unprefixed
 
 if TYPE_CHECKING:
@@ -204,7 +204,7 @@ class Discovery:
             for tool in backend.tools or ()
         }
 
-    async def everything(self) -> dict[str, Tool]:
+    async def read_all_tools(self) -> dict[str, Tool]:
         """Every enabled server's tools; reads a server only if it has never been read."""
 
         gateway = self.gateway
@@ -310,7 +310,7 @@ class Discovery:
             reason = f" ({backend.last_error})" if backend.last_error else ""
             return (
                 f"Server {server} is {backend.state}{reason}; its tools are unknown. "
-                f"Check onetool_status, then {enable}"
+                f"Check onetool_get_status, then {enable}"
             )
         new = backend.former.get(member)
         if new is not None:
@@ -329,7 +329,7 @@ class Discovery:
         required = [n for n in tool.parameters.get("required", [])]
         return (
             f"Required: {', '.join(required) or 'none'}. "
-            f'ot.tool_info("{self.dotted(tool.name)}") shows every argument and its type'
+            f'ot.describe_tool("{self.dotted(tool.name)}") shows every argument and its type'
         )
 
     def kind(self, name: str) -> str:
@@ -367,12 +367,12 @@ class Discovery:
         self, query: str, detail: str = "default", limit: int = 8, read_only: bool = False
     ) -> dict[str, Any]:
         start = time.monotonic()
-        tools = list((await self.everything()).values())
+        tools = list((await self.read_all_tools()).values())
         if read_only:
             tools = [tool for tool in tools if "read_only" in marks(tool)]
         hits = rank(tools, self.texts(tools), query)
         # Hit count and time only: a query can hold private words.
-        event(
+        log_event(
             self.gateway.logger,
             "search",
             hits=len(hits),
@@ -418,7 +418,7 @@ class Discovery:
 
         if not query:
             data: dict[str, Any] = {
-                # Where this runs; onetool_status has the full connected and running view.
+                # Where this runs; onetool_get_status has the full connected and running view.
                 "gateway": None
                 if gateway.shared is None
                 else {"role": "shared", "clients": len(gateway.shared.presence.clients)},
@@ -426,12 +426,17 @@ class Discovery:
                 "usage": gateway.usage(),
                 "rules": [
                     "return selects the answer; print is for diagnostics, captured and bounded",
-                    "ot.search, ot.help, ot.tools, ot.tool_info, ot.servers and ot.status "
-                    "work inside execute too",
-                    "Python here is the Monty subset; onetool_status lists what is unsupported",
+                    "ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and "
+                    "ot.get_status work inside execute too",
+                    "Python here is the Monty subset; onetool_get_status lists what is unsupported",
                     "never replay a call whose outcome is unknown",
                 ],
-                "admin": ["onetool_status", "onetool_servers", "onetool_reload", "onetool_results"],
+                "admin": [
+                    "onetool_get_status",
+                    "onetool_servers",
+                    "onetool_reload",
+                    "onetool_results",
+                ],
             }
         elif (name := self.resolve(query)) in tools:
             data = self.tool_detail(tools[name], detail)
@@ -496,10 +501,10 @@ class Discovery:
         server, dot, member = name.partition(".")
         return f"{server}_{member}" if dot and server in self.gateway.backends else name
 
-    async def tools(self, pattern: str = "", detail: str = "default") -> list[Any]:
+    async def list_tools(self, pattern: str = "", detail: str = "default") -> list[Any]:
         """Tools whose name matches a `*` pattern, as `gh_*` or `gh.get_*`; a bare server
         name, as `gh`, gives that server's tools."""
-        found = sorted((await self.everything()).items())
+        found = sorted((await self.read_all_tools()).items())
         servers = self.gateway.backends
         if pattern in servers:
             found = [
@@ -511,13 +516,15 @@ class Discovery:
             found = [(name, tool) for name, tool in found if matches(self.resolve(pattern), name)]
         return [self.tool_detail(tool, detail) for _, tool in found]
 
-    async def tool_info(self, name: str) -> dict[str, Any]:
+    async def describe_tool(self, name: str) -> dict[str, Any]:
         tool = self.known().get(self.resolve(name))
         if tool is None:
-            raise LookupError(f"Unknown tool {name}; ot.tools() or ot.search(words) finds names")
+            raise LookupError(
+                f"Unknown tool {name}; ot.list_tools() or ot.search(words) finds names"
+            )
         return cast(dict[str, Any], self.tool_detail(tool, "full"))
 
-    async def servers(self, pattern: str = "") -> dict[str, Any]:
+    async def list_servers(self, pattern: str = "") -> dict[str, Any]:
         servers = {name: self.gateway.reports.server_status(name) for name in self.gateway.backends}
         return {
             name: info for name, info in servers.items() if not pattern or matches(pattern, name)

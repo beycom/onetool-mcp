@@ -15,7 +15,7 @@ from fastmcp.exceptions import ToolError
 
 from onetool.backend import Backend, drain
 from onetool.config import ConfigError, LoadedConfig, load_config
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 # Every onetool_servers action.
 SERVER_ACTIONS = {
     "list": "Every configured server with its state; connects to nothing",
-    "status": "One server's state, tool count and last sanitized error; connects to nothing",
+    "describe": "One server's state, tool count and last sanitized error; connects to nothing",
     "enable": "Connect a server now for this session and report its tool count",
     "disable": "Remove a server from discovery for this session and close it",
     "restart": "Reread one server's definition from disk and reconnect it, or every enabled "
@@ -42,7 +42,7 @@ class Operations:
         self.lock = asyncio.Lock()
 
     @asynccontextmanager
-    async def execution(self) -> AsyncIterator[None]:
+    async def track_execution(self) -> AsyncIterator[None]:
         if not self.accepting:
             raise ToolError("Gateway changing; call was not dispatched")
         task = asyncio.current_task()
@@ -110,7 +110,7 @@ class Operations:
                 self.accepting = True
             gateway.apply_log_level()
             gateway.stats.prune()  # A lower retention_days applies at once.
-            event(
+            log_event(
                 gateway.logger,
                 "config_reloaded",
                 outcome="success",
@@ -135,7 +135,7 @@ class Operations:
                 ),
             }
 
-    async def servers(self, action: str, name: str | None) -> dict[str, Any]:
+    async def manage_servers(self, action: str, name: str | None) -> dict[str, Any]:
         """Run one action; say when what the client lists changed, and tell the client."""
         before = self.gateway.listing.names()
         result = await self.act(action, name)
@@ -156,7 +156,7 @@ class Operations:
                 example = next(iter(gateway.backends), "github")
                 raise ToolError(f'{action} needs a server name, such as name="{example}"')
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
-        if action == "status":
+        if action == "describe":
             return gateway.reports.server_detail(name)
         one = {
             "refresh": self.refresh_one,
@@ -243,7 +243,7 @@ class Operations:
         backend.forget_tools()
         try:
             with backend.signing_in(login):
-                after = {tool.name for tool in await backend.catalog()}
+                after = {tool.name for tool in await backend.read_catalog()}
         except Exception:
             return {**self.gateway.reports.server_status(name), "error_category": "unavailable"}
         return {

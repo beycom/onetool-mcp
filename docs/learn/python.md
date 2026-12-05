@@ -132,7 +132,7 @@ The Python runs in Monty, a sandboxed interpreter for a subset of Python. Functi
 | collections.OrderedDict | A plain `dict`, which keeps insertion order |
 | files, environment variables, network, subprocesses | Call a server tool that has that access |
 
-These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`. These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package. The lists were measured with pydantic-monty 1.7.0; `onetool_status` measures your installed version, and `onetool_status(check="name")` tests one module.
+These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`. These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package. The lists were measured with pydantic-monty 1.7.0; `onetool_get_status` measures your installed version, and `onetool_get_status(check="name")` tests one module.
 
 ## Large results
 
@@ -145,7 +145,7 @@ saved = await results.write({"items": [{"name": "first", "count": 2}]}, source="
 return await results.query(saved["handle"], expression="items[0].count")
 ```
 
-Its actions (`read`, `grep`, `slice`, `toc`, `query`, `write`, `append`, `list`, `inspect`, `delete` and `purge`) are listed in [tools](../reference/tools.md).
+Its actions (`read`, `grep`, `slice`, `outline`, `query`, `write`, `append`, `list`, `describe`, `delete` and `purge`) are listed in [tools](../reference/tools.md).
 
 None of these reruns the original call. The files live under `runtime/results/` beside the config, one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 256 MiB, drops the oldest files first, and does not keep a single result over 16 MiB. Handles last until the process exits, and an orderly exit deletes the folder.
 
@@ -164,11 +164,11 @@ return hit["call"]
 | --- | --- |
 | `await ot.search(query, detail, limit, read_only)` | The same as `search` |
 | `await ot.help(query, detail)` | The same as `help` |
-| `await ot.tools(pattern, detail)` | Tools whose name matches a `*` pattern, such as `alpha.*`, or one server's tools by its name, such as `alpha` |
-| `await ot.tool_info(name)` | One tool in full detail |
-| `await ot.servers(pattern)` | Servers with their state and tool counts |
-| `await ot.status()` | The gateway status |
-| `await ot.stats(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
+| `await ot.list_tools(pattern, detail)` | Tools whose name matches a `*` pattern, such as `alpha.*`, or one server's tools by its name, such as `alpha` |
+| `await ot.describe_tool(name)` | One tool in full detail |
+| `await ot.list_servers(pattern)` | Servers with their state and tool counts |
+| `await ot.get_status()` | The gateway status |
+| `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
 
 ## Check before running
 

@@ -77,7 +77,7 @@ def compose(path: Path) -> Composition:
         merged: dict[str, Any] = {}
         origins: dict[tuple[str, ...], Path] = {}
 
-        def overlay(document: dict[str, Any], incoming: dict[tuple[str, ...], Path]) -> None:
+        def apply_overlay(document: dict[str, Any], incoming: dict[tuple[str, ...], Path]) -> None:
             for key, value in document.items():
                 if isinstance(value, dict) and isinstance(merged.get(key, {}), dict):
                     merged[key] = {**merged.get(key, {}), **value}
@@ -97,8 +97,8 @@ def compose(path: Path) -> Composition:
                 raise ConfigError(f"{current}:{line} include: {exc}") from None
             target = Path(current.parent / included).absolute()
             document, incoming = visit(target, (*stack, canonical))
-            overlay(document, incoming)
-        overlay(data, {})
+            apply_overlay(document, incoming)
+        apply_overlay(data, {})
         sources.append(current)
         origins[()] = current
         return merged, origins

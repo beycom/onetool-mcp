@@ -40,9 +40,9 @@ async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path
         assert override.is_error
         disabled = await execute(client, "return await alpha.counter()", raise_on_error=False)
         assert disabled.is_error
-        state = (await client.call_tool("onetool_status", {})).data["servers"]["alpha"]
+        state = (await client.call_tool("onetool_get_status", {})).data["servers"]["alpha"]
         assert "instructions" not in state, "overviews leave server instructions out"
-        alpha = await client.call_tool("onetool_servers", {"action": "status", "name": "alpha"})
+        alpha = await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
         assert alpha.data["instructions"] == "Fixture native usage instructions"
         assert state["warnings"] == ["Unknown curation target: missing"]
         assert (await execute(client, 'return await beta.echo(value="007")')).content[

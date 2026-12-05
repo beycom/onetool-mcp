@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from onetool.config import load_config
-from onetool.diagnostics import event, logging_context
+from onetool.diagnostics import configure_logging, log_event
 
 
 def test_rotation_and_no_duplicate_handlers(tmp_path: Path) -> None:
@@ -14,15 +14,15 @@ def test_rotation_and_no_duplicate_handlers(tmp_path: Path) -> None:
     )
     config = load_config(path)
     for _ in range(2):
-        with logging_context(config) as (logger, redact, _):
+        with configure_logging(config) as (logger, redact, _):
             redact.values = ("literal-secret",)
-            event(logger, "literal-secret", request_id="first")
+            log_event(logger, "literal-secret", request_id="first")
     log = tmp_path / "gateway.log"
     records = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(records) == 2 and all(record["event"] == "[redacted]" for record in records)
-    with logging_context(config) as (logger, _, _):
+    with configure_logging(config) as (logger, _, _):
         for _ in range(1400):
-            event(logger, "x" * 7800)
+            log_event(logger, "x" * 7800)
     assert (tmp_path / "gateway.log.1").exists()
     assert len(list(tmp_path.glob("gateway.log*"))) <= 4
     assert all(
@@ -35,8 +35,8 @@ def test_rotation_and_no_duplicate_handlers(tmp_path: Path) -> None:
 def test_log_cap_is_valid_json_for_unicode_fields(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("version: 4\nservers: {}\nlogging: {file: gateway.log, format: json}\n")
-    with logging_context(load_config(path)) as (logger, _, _):
-        event(logger, "x" * 20000, request_id="🧿" * 2000, server="🧿" * 2000, tool="🧿" * 2000)
+    with configure_logging(load_config(path)) as (logger, _, _):
+        log_event(logger, "x" * 20000, request_id="🧿" * 2000, server="🧿" * 2000, tool="🧿" * 2000)
     line = (tmp_path / "gateway.log").read_text().strip()
     assert len(line.encode()) <= 8192
     assert json.loads(line)["event"] == "message_too_large"

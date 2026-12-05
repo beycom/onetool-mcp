@@ -8,5 +8,6 @@
 | Operational records | [Logging](logging.md) |
 | Caller failures and cancellation | [Error conventions](error-conventions.md) |
 | Command line | [CLI patterns](cli-patterns.md) |
+| Tools, functions, commands and recipes | [Naming](naming.md) |
 | Documentation | [Writing](docs-writing.md) |
 | Linked planning and worktrees | [Workspace](workspace.md) |

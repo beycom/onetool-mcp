@@ -68,12 +68,12 @@ async def local(
     and environment stay with connected().
     """
     from onetool.config import load_for_serve
-    from onetool.gateway import built
+    from onetool.gateway import build_gateway
 
     directory.mkdir(exist_ok=True)
     config = directory / "config with spaces.yaml"
     config.write_text(config_yaml(data))
-    with built(load_for_serve(config)) as gateway:
+    with build_gateway(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             yield client, config, None
 
@@ -166,7 +166,7 @@ async def test_status_is_lazy_and_secret_free(tmp_path: Path) -> None:
     ) as (client, _, stderr):
         result = await client.session.send_request(
             mt.CallToolRequest(
-                params=mt.CallToolRequestParams(name="onetool_status", arguments={})
+                params=mt.CallToolRequestParams(name="onetool_get_status", arguments={})
             ),
             mt.CallToolResult,
         )
@@ -272,7 +272,7 @@ async def test_availability(tmp_path: Path) -> None:
             client, 'return await call_tool("down_add", {})', raise_on_error=False
         )
         assert failure.is_error and "down" in str(failure.content)
-        status = (await client.call_tool("onetool_status", {})).data
+        status = (await client.call_tool("onetool_get_status", {})).data
         down = status["servers"]["down"]
         # Status alone diagnoses it: what failed, and the action that recovers it.
         assert down["state"] == "error" and down["failure"]["category"] == "unavailable"
@@ -426,7 +426,7 @@ async def test_status_imports_and_failures_are_lazy_and_cached(tmp_path: Path) -
             result = await client.session.send_request(
                 mt.CallToolRequest(
                     params=mt.CallToolRequestParams(
-                        name="onetool_status",
+                        name="onetool_get_status",
                         arguments={"check": check},
                     )
                 ),

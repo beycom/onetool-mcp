@@ -66,7 +66,7 @@ async def test_serve_runs_python_through_the_bundled_worker(tmp_path: Path) -> N
         assert (await client.call_tool("execute", {"code": "return {'v': kept + 1}"})).data == {
             "v": 42
         }
-        status = (await client.call_tool("onetool_status", {"check": "json"})).data
+        status = (await client.call_tool("onetool_get_status", {"check": "json"})).data
         assert status["runtime"]["mode"] == "frozen" and status["sandbox"]["imports"]["json"]
         pid = status["runtime"]["pid"]
     await transport.close()

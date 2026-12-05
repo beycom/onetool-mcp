@@ -20,7 +20,7 @@ from pydantic_monty import (
     MontyTypingError,
 )
 
-from onetool.diagnostics import event
+from onetool.diagnostics import log_event
 
 # A named session: letters, digits, `_` and `-`; `default` is reserved.
 SESSION_NAME = r"^[A-Za-z0-9_-]{1,32}$"
@@ -58,7 +58,7 @@ async def hold[T](
     entered: asyncio.Future[T] = asyncio.get_running_loop().create_future()
     release = asyncio.Event()
 
-    async def owner() -> None:
+    async def run_held_context() -> None:
         try:
             async with manager as value:
                 entered.set_result(value)
@@ -67,7 +67,7 @@ async def hold[T](
             if not entered.done():
                 entered.set_exception(exc)
 
-    task = asyncio.create_task(owner())
+    task = asyncio.create_task(run_held_context())
 
     async def close() -> None:
         release.set()
@@ -111,11 +111,11 @@ class PythonSession:
     def active(self) -> bool:
         return self.handle is not None
 
-    def report(self, reason: str) -> None:
+    def record_reset(self, reason: str) -> None:
         """Tell the next execution the session was reset, and why."""
         self.notice = reason
         # The reason is OneTool's own fixed wording, never user text.
-        event(self.logger, "session_reset", level=logging.DEBUG, kind=reason)
+        log_event(self.logger, "session_reset", level=logging.DEBUG, kind=reason)
 
     async def discard(self, reason: str | None) -> None:
         """Drop the session; the next execution reports why, once."""
@@ -125,14 +125,14 @@ class PythonSession:
             # Record why first: a cancellation can arrive as the close finishes.
             if reason:
                 self.notice = reason
-            event(self.logger, "session_reset", level=logging.DEBUG, kind=reason)
+            log_event(self.logger, "session_reset", level=logging.DEBUG, kind=reason)
             await close()
 
     async def reset(self, reason: str) -> None:
         async with self.lock:
             await self.discard(reason)
 
-    async def current(self, idle: float) -> AsyncMontySession:
+    async def ensure_session(self, idle: float) -> AsyncMontySession:
         if self.used is not None and time.monotonic() - self.used > idle:
             await self.discard(f"it was idle for more than {idle:g} seconds")
         handle = self.handle
@@ -161,7 +161,7 @@ class PythonSession:
         """Run one execution in the session, discarding it when its state can't be trusted."""
         # Concurrent executions queue on the one session and share its names.
         async with self.lock:
-            handle = await self.current(idle)
+            handle = await self.ensure_session(idle)
             label = f"Python session {self.name}" if self.name else "Python session"
             # Notices are a stream of their own: the reset the caller asked for is "requested".
             if self.created:

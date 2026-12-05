@@ -1,11 +1,11 @@
 ---
 name: ot
-description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, help, execute, onetool_status, onetool_servers, onetool_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
+description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, help, execute, onetool_get_status, onetool_servers, onetool_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
 ---
 
 # OneTool
 
-OneTool is a gateway in front of the user's MCP servers. You see its own tools: `search`, `help`, `check`, `execute`, and `onetool_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. Most servers' tools are not listed; you reach them from Python inside `execute`. A server in proxy mode also lists chosen tools, named `server_tool`: call those directly when one call is all you need, and use `execute` to chain or filter.
+OneTool is a gateway in front of the user's MCP servers. You see its own tools: `search`, `help`, `check`, `execute`, and `onetool_get_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. Most servers' tools are not listed; you reach them from Python inside `execute`. A server in proxy mode also lists chosen tools, named `server_tool`: call those directly when one call is all you need, and use `execute` to chain or filter.
 
 ## Where it fits
 
@@ -19,7 +19,7 @@ OneTool adds to your own tools; it does not replace them. Its Python can call th
 
 ## The fast path: one search, one execute
 
-Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line with its required arguments, a few optional ones, and what it returns. `help(name, detail="full")` or `ot.tool_info(name)` shows every argument when you need one the hit leaves out:
+Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line with its required arguments, a few optional ones, and what it returns. `help(name, detail="full")` or `ot.describe_tool(name)` shows every argument when you need one the hit leaves out:
 
 ```json
 {"tool": "search", "arguments": {"query": "add two numbers"}}
@@ -76,7 +76,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
   A limit, timeout or reload clears them, and the next result starts with a line saying so. Pass `"reset": true` to start clean.
 - **A subagent works in a named session.** Pass `"session": "worker-orders"` to `execute` to use a session apart from your parent's; the parent passes the same name to read what the subagent left there. The first call says the session was created, so a misspelt name shows at once.
 - **It is a Python subset.** No subclassing of built-ins (`class MyError(Exception)`), `super()`, `@property`/`@staticmethod`/`@classmethod`, `yield` or `del`; no files, environment variables or third-party packages; and modules such as `textwrap`, `enum`, `uuid`, `heapq` and `io` are missing. [reference.md](reference.md#python-subset) has the full list with what to write instead. Read it before writing anything beyond plain functions, loops and dicts.
-- **Look things up without leaving Python.** `await ot.search("words")`, `ot.tool_info("alpha.add")`, `ot.tools("alpha")` (a server's tools, or a pattern such as `"alpha.get_*"`) and `ot.servers()` return what the client tools return. `search(...)` on its own is not defined here.
+- **Look things up without leaving Python.** `await ot.search("words")`, `ot.describe_tool("alpha.add")`, `ot.list_tools("alpha")` (a server's tools, or a pattern such as `"alpha.get_*"`) and `ot.list_servers()` return what the client tools return. `search(...)` on its own is not defined here.
 - **Names are cleaned.** Hyphens become underscores and a prefix every tool shares is dropped, so `context7_resolve-library-id` is `context7.resolve_library_id(...)`. An old name fails with the new one in the error, unless the config sets `fuzzy_rename: true`: then a call whose name means exactly one tool runs, and the reply starts with a notice naming the call to write.
 
 ## Large results
@@ -121,7 +121,7 @@ If the user needs either, say so and suggest they connect that server to the cli
 
 OneTool keeps each server's tool list after reading it. If a server added a tool and search does not show it, `{"action": "refresh", "name": "beta"}` reads the list again.
 
-`ot.stats()` inside `execute`, or the `usage` section of `onetool_status`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
+`ot.get_usage()` inside `execute`, or the `usage` section of `onetool_get_status`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
 
 A server in state `needs_login` has no stored browser login. Search skips it and nothing opens a browser until `onetool_servers` enables it; ask the user before you do, since they must finish the login.
 

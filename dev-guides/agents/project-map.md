@@ -24,7 +24,7 @@ All code is in `src/onetool`. Follow the nearest owning module rather than addin
 | `usage.py` | Daily usage files, totals and suggestions | `test_usage.py` |
 | `diagnostics.py` | Log events, redaction, rotation and failure categories | `test_diagnostics.py`, `test_logging.py` |
 | `scripts/release.py`, `packaging/` | Versions, artifact inventory, the executable | `test_package.py`, [Release](../project/release.md) |
-| `scripts/bench.py` | Measured numbers for the docs (`just bench`) | Not a test; see [testing](../practices/testing.md#opt-in-and-release-proofs) |
+| `scripts/bench.py` | Measured numbers for the docs (`just benchmark`) | Not a test; see [testing](../practices/testing.md#opt-in-and-release-proofs) |
 
 `tests/test_structure.py` checks the layer order and function-level imports. Tests live under `tests/`; one [fixture server](../../tests/fixtures/fixture_server.py) serves stdio and loopback HTTP. Installed checks are under `tests/installed/`. [Documentation tests](../../tests/test_docs.py) run examples and check local links.
 

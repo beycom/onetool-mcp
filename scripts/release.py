@@ -179,14 +179,14 @@ end
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("version").add_argument("value")
+    commands.add_parser("set-version").add_argument("value")
     commands.add_parser("inventory").add_argument("directory", type=Path)
     manifest = commands.add_parser("manifests")
     manifest.add_argument("directory", type=Path)
     manifest.add_argument("--base-url", required=True)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    if args.command == "version":
+    if args.command == "set-version":
         set_version(root, args.value)
     elif args.command == "manifests":
         manifests(args.directory, args.base_url.rstrip("/"))

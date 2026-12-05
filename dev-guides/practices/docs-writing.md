@@ -48,7 +48,7 @@ State a fact once, on its owning page, and link to it elsewhere. Pages pull in f
 
 ## Numbers
 
-Every number must come from a test or a measurement someone can repeat. Speed, size, token and memory figures come from `just bench` (`scripts/bench.py`) and live in `docs/results/benchmarks.md` with the date, machine and versions. Other pages quote a figure and link there. A one-off live measurement, such as the README example, says it was a real run. Rerun the benchmark and update every quoted figure when a change could move it. Don't quote tool counts that will drift, except as a measurement.
+Every number must come from a test or a measurement someone can repeat. Speed, size, token and memory figures come from `just benchmark` (`scripts/bench.py`) and live in `docs/results/benchmarks.md` with the date, machine and versions. Other pages quote a figure and link there. A one-off live measurement, such as the README example, says it was a real run. Rerun the benchmark and update every quoted figure when a change could move it. Don't quote tool counts that will drift, except as a measurement.
 
 ## Examples are tested
 
