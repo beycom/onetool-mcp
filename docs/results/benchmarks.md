@@ -55,6 +55,16 @@ Python adds about a millisecond to a call. The saving comes from turns: ten chai
 
 The stdio cost comes from the MCP SDK's line reader; see [troubleshooting](../learn/troubleshooting.md#memory-stays-high-after-a-large-result).
 
+## Launchers
+
+Memory of the launcher processes that stay running as a server's parent, measured twice on 2026-12-04 on an Apple silicon Mac with five servers: four started with `npx -y`, one with `uvx`. After [installing them as commands](../learn/servers.md#installed-commands), each server was a direct child of OneTool and no launcher remained.
+
+| Launcher | Memory per server |
+| --- | --- |
+| `npm exec` (from `npx`) | 77 to 95 MiB |
+| `uvx` | 20 to 30 MiB |
+| All five, per OneTool process | 354 to 391 MiB |
+
 ## Shared gateway
 
 Total memory of everything the agents' MCP setup runs: servers, their browsers and OneTool. The agents themselves are not counted. Measured on 2026-12-04 on an Apple silicon Mac (macOS 26.6, 36 GiB) with Python 3.13 and OneTool 4.0.0rc1, as medians of three runs.

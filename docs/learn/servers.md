@@ -16,7 +16,7 @@ servers:
     description: Current time and time-zone conversion
 ```
 
-OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, from the secrets file or the config's `env`, never from OneTool's environment. Write a full path, or set the folder once in the top-level `env` and write `${NAME}/x`.
+`uvx` is the quickest way to try a server; for one you keep, [install it as a command](#installed-commands). OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, from the secrets file or the config's `env`, never from OneTool's environment. Write a full path, or set the folder once in the top-level `env` and write `${NAME}/x`.
 
 The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables) plus the entry's `env`. A value that belongs to your login session or computer rather than the config, such as `SSH_AUTH_SOCK`, `AWS_PROFILE`, `KUBECONFIG` or `HTTPS_PROXY`, is passed through by name with `inherit_env`; a listed name that is not set is left out, and the values are masked like secrets:
 
@@ -30,6 +30,32 @@ servers:
 ```
 
 `inherit_env: true` passes OneTool's whole environment. On a [shared gateway](operations.md#one-gateway-for-every-client) these values come from the gateway's environment.
+
+### Installed commands
+
+A server's README usually starts it with a launcher: `npx -y package@latest` or `uvx package`. The launcher stays running as the server's parent for as long as the server does, and every OneTool process pays for it again: [77 to 95 MiB per `npm exec` and 20 to 30 MiB per `uvx`](../results/benchmarks.md#launchers). `@latest` also changes the server's version, unannounced, whenever it starts.
+
+Install the server once instead and run its command directly:
+
+```bash
+pnpm add -g @playwright/mcp      # or: npm install -g @playwright/mcp
+uv tool install mcp-server-time
+```
+
+A client started from a desktop app does not get your shell's PATH, so give the full path. `pnpm bin -g` and `uv tool dir --bin` print the folders:
+
+```yaml
+version: 4
+servers:
+  playwright:
+    transport: stdio
+    command: ~/Library/pnpm/bin/playwright-mcp
+  time:
+    transport: stdio
+    command: ~/.local/bin/mcp-server-time
+```
+
+An installed server stays at its version until you update it: `pnpm update -g` (or `npm update -g`) and `uv tool upgrade --all`.
 
 ## A hosted server
 
