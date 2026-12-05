@@ -329,11 +329,21 @@ class Presence:
         self.exit()
 
     async def depart(self, client: str) -> None:
+        """Close a departed client's instances after the grace. Nothing awaits this task,
+        so a failure is logged here; at shutdown, closing the servers closes the rest."""
         await asyncio.sleep(DEPARTURE_GRACE)
         self.leaving.pop(client, None)
         log_event(self.logger, "client_departed")
         assert self.departed is not None
-        await self.departed(client)
+        try:
+            await self.departed(client)
+        except Exception as exc:
+            log_event(
+                self.logger,
+                "client_departure_failed",
+                level=logging.WARNING,
+                error_category=type(exc).__name__,
+            )
 
 
 def discover(runtime: Path) -> dict[str, Any] | None:

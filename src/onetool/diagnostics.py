@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from onetool.config import ConfigError, LoadedConfig
 
@@ -352,23 +352,34 @@ NEXT_ACTIONS = {
 
 
 def failure_details(exc: BaseException, *, fallback: str = "unavailable") -> dict[str, str]:
-    """Classify typed causes only; recovery instructions never imply replay."""
+    """Classify typed causes only; recovery instructions never imply replay. The nearest
+    typed exception names the category: the raised one, then its explicit cause, then the
+    one it was raised while handling, unless `from None` hid that."""
     category = fallback
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        declared = getattr(current, "category", None)
-        if declared in NEXT_ACTIONS:
-            category = declared
+        found = typed_category(current)
+        if found is not None:
+            category = found
             break
-        if isinstance(current, asyncio.CancelledError):
-            category = "cancelled"
-        elif isinstance(current, TimeoutError):
-            category = "timeout"
-        elif isinstance(current, MemoryError | RecursionError):
-            category = "sandbox_limit"
-        elif isinstance(current, ConfigError):
-            category = "config"
-        current = current.__cause__ or current.__context__
+        current = current.__cause__ or (
+            None if current.__suppress_context__ else current.__context__
+        )
     return {"category": category, "next_action": NEXT_ACTIONS[category]}
+
+
+def typed_category(exc: BaseException) -> str | None:
+    declared = getattr(exc, "category", None)
+    if declared in NEXT_ACTIONS:
+        return cast(str, declared)
+    if isinstance(exc, asyncio.CancelledError):
+        return "cancelled"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, MemoryError | RecursionError):
+        return "sandbox_limit"
+    if isinstance(exc, ConfigError):
+        return "config"
+    return None

@@ -227,6 +227,13 @@ def test_python_session_discard_rules() -> None:
             with pytest.raises(asyncio.CancelledError):
                 await task
             assert session.notice == "an execution was cancelled or timed out"
+
+            async def broken(_: object) -> object:
+                raise RuntimeError("not Monty's")
+
+            with pytest.raises(RuntimeError):
+                await session.feed(60, broken, capture, set())
+            assert session.notice == "an execution failed with RuntimeError"
             await feed("z = 3")
             await asyncio.sleep(0.05)
             with pytest.raises(MontyRuntimeError):

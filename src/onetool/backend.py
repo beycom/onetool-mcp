@@ -618,7 +618,6 @@ class Backend:
 
     def get_client(self) -> Any:
         key = self.instance()
-        self.used[key] = time.monotonic()
         if key not in self.clients:
             # ${ONETOOL_PROJECT}: the caller's project folder on a shared gateway, else the
             # folder OneTool started in.
@@ -693,6 +692,8 @@ class Backend:
         # upstream re-handshaked on every request and lost its session state. OneTool keys
         # its own persistent clients by instance instead.
         # Upstream issue draft: planning [tooling]-test-both-protocol-eras evidence.
+        # Only a registered client counts as used: expiry visits clients, not stray keys.
+        self.used[key] = time.monotonic()
         return self.clients[key]
 
     def observe_metadata(self, client: Any) -> None:

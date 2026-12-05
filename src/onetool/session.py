@@ -192,6 +192,11 @@ class PythonSession:
                     # later tool call in this session would fail the same way.
                     await self.discard("it reached session.max_host_calls")
                 raise
+            except Exception as exc:
+                # Not Monty's own error: the worker's state is unknown. The type name is
+                # OneTool's or the library's, never user text.
+                await self.discard(f"an execution failed with {type(exc).__name__}")
+                raise
             except BaseException:
                 await self.discard("an execution was cancelled or timed out")
                 raise

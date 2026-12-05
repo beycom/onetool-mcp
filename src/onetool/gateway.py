@@ -656,9 +656,18 @@ class Gateway:
         while True:
             idle = self.config.model.shared.instance_idle_seconds
             await asyncio.sleep(min(60, idle / 2))
-            for backend in list(self.backends.values()):
-                await backend.expire(idle)
-            await self.sandbox.expire(self.config.model.session.idle_seconds)
+            # One failure must not end expiry for the gateway's life; the next round retries.
+            try:
+                for backend in list(self.backends.values()):
+                    await backend.expire(idle)
+                await self.sandbox.expire(self.config.model.session.idle_seconds)
+            except Exception as exc:
+                log_event(
+                    self.logger,
+                    "expiry_failed",
+                    level=logging.WARNING,
+                    error_category=type(exc).__name__,
+                )
 
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))

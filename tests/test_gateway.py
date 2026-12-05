@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -534,3 +535,39 @@ def test_each_unknown_outcome_is_logged_counted_and_never_replayed() -> None:
         assert [record.getMessage() for record in events] == [outcome.event]
         assert events[0].outcome == "unknown"
         assert [call[3:5] for call in counted] == ([("unknown", kind)] if kind else [])
+
+
+def test_instance_expiry_survives_a_failure_and_runs_again() -> None:
+    """One failing round is logged and the loop goes on: idle instances still close."""
+    from types import SimpleNamespace
+
+    from onetool.gateway import Gateway
+
+    rounds: list[str] = []
+
+    async def expire(idle: float) -> None:
+        rounds.append("backend")
+        if len(rounds) == 1:
+            raise OSError("one bad round")
+
+    async def sessions(idle: float) -> None:
+        rounds.append("sessions")
+
+    model = SimpleNamespace(
+        shared=SimpleNamespace(instance_idle_seconds=0.02),
+        session=SimpleNamespace(idle_seconds=60),
+    )
+    fake = SimpleNamespace(
+        config=SimpleNamespace(model=model),
+        backends={"alpha": SimpleNamespace(expire=expire)},
+        sandbox=SimpleNamespace(expire=sessions),
+        logger=logging.getLogger("test.expiry"),
+    )
+
+    async def scenario() -> None:
+        loop = asyncio.create_task(Gateway.expire_instances(fake))  # type: ignore[arg-type]
+        await eventually(lambda: asyncio.sleep(0, rounds.count("sessions") >= 2))
+        loop.cancel()
+
+    asyncio.run(scenario())
+    assert rounds[:2] == ["backend", "backend"]

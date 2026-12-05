@@ -1,10 +1,11 @@
 """Owned log sinks, redaction, cap, rotation and handler cleanup."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
-from onetool.config import load_config
-from onetool.diagnostics import configure_logging, log_event
+from onetool.config import ConfigError, load_config
+from onetool.diagnostics import configure_logging, failure_details, log_event
 
 
 def test_rotation_and_no_duplicate_handlers(tmp_path: Path) -> None:
@@ -51,3 +52,34 @@ def test_short_overlapping_masks_are_single_pass_idempotent_and_refresh() -> Non
     assert redact(first) == first
     redact.values = ("new-secret",)
     assert redact("new-secret") == "[redacted]"
+
+
+def test_the_nearest_typed_exception_names_the_category() -> None:
+    def raised(make: Callable[[], None]) -> BaseException:
+        try:
+            make()
+        except BaseException as exc:
+            return exc
+        raise AssertionError
+
+    def timeout_while_handling_config() -> None:
+        try:
+            raise ConfigError("bad")
+        except ConfigError:
+            raise TimeoutError()  # noqa: B904  # Its context is the config error.
+
+    def wrapped_timeout_with_config_context() -> None:
+        try:
+            raise ConfigError("bad")
+        except ConfigError:
+            raise RuntimeError("wrapper") from TimeoutError()
+
+    def hidden_context() -> None:
+        try:
+            raise ConfigError("bad")
+        except ConfigError:
+            raise RuntimeError("plain") from None
+
+    assert failure_details(raised(timeout_while_handling_config))["category"] == "timeout"
+    assert failure_details(raised(wrapped_timeout_with_config_context))["category"] == "timeout"
+    assert failure_details(raised(hidden_context))["category"] == "unavailable"

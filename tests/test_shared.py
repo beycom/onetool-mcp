@@ -1043,6 +1043,23 @@ async def test_a_client_back_within_the_grace_keeps_its_instances(tmp_path: Path
         await eventually(lambda: asyncio.sleep(0, out.exists()), 8)
 
 
+async def test_a_gateway_stopped_in_the_departure_grace_still_runs_on_close(
+    tmp_path: Path,
+) -> None:
+    """The departed client's instance is still open when the gateway stops; closing the
+    servers runs its `on_close`, once."""
+    out = tmp_path / "closed.txt"
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {"agent": closing(out)}}, shared=True))
+    async with shared_gateway(config) as (process, info):
+        client = await holder(info, "legacy", tmp_path / "project")
+        await leave(client, "exit")
+        process.terminate()  # Within DEPARTURE_GRACE of the departure.
+        assert await process.wait() == 0
+    assert len(out.read_text().split()) == 1
+    assert "kind=departed" not in (tmp_path / "shared.log").read_text()
+
+
 def age(discovery: Path) -> None:
     """Make the running gateway look like an older OneTool."""
     discovery.write_text(json.dumps({**json.loads(discovery.read_text()), "version": "0.0.0"}))
