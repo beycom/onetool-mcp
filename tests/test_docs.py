@@ -48,7 +48,13 @@ async def test_python_and_native_request_examples(tmp_path: Path) -> None:
 
 def test_yaml_examples_and_links(tmp_path: Path) -> None:
     # The values the examples name, from a secrets file: ${NAME} never reads the environment.
-    names = ["ATLASSIAN_EMAIL", "ATLASSIAN_TOKEN", "GITHUB_WORK_TOKEN", "GITHUB_HOME_TOKEN"]
+    names = [
+        "ATLASSIAN_EMAIL",
+        "ATLASSIAN_TOKEN",
+        "GITHUB_WORK_TOKEN",
+        "GITHUB_HOME_TOKEN",
+        "BRAVE_API_KEY",
+    ]
     values = {"FIXTURE_TOKEN": "owned-doc-secret", "GITHUB_TOKEN": "owned-doc-value"}
     secrets = tmp_path / "doc-secrets.yaml"
     secrets.write_text(yaml.safe_dump({**values, **dict.fromkeys(names, "owned-doc-value")}))

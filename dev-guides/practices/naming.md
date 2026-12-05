@@ -45,7 +45,7 @@ Two names for one operation are one too many. Delete the duplicate. Do not keep 
 
 Config keys, arguments, return fields and properties are data. Name them as nouns, or as a yes-or-no statement for a boolean (`fast_start`, `inherit_env`).
 
-The server filter keys are written as instructions: `include_tags` and `exclude_tags` (FastMCP's own names), `hide` (FastMCP's argument transform), and OneTool's own `allow_tools`, `rename` and `proxy`. A key that mirrors an upstream field keeps the upstream name.
+The server filter keys are written as instructions: `include_tags` and `exclude_tags` (FastMCP's own names), `hide` (FastMCP's argument transform), and OneTool's own `<verb>_tools` keys: `include_tools`, `exclude_tools`, `rename_tools` and `proxy_tools`. A key that mirrors an upstream field keeps the upstream name.
 
 ## Python code
 

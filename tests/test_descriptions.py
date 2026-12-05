@@ -13,7 +13,7 @@ async def test_written_descriptions_reach_every_view(tmp_path: Path) -> None:
     acme = vendor(
         description="Wiki pages",
         mode="proxy",
-        proxy=["search"],
+        proxy_tools=["search"],
         tools={
             "search": {
                 "description": WRITTEN,

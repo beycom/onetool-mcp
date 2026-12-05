@@ -192,7 +192,7 @@ return await alpha.add(a=2, b=3)
 
 ## Names
 
-Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. An old name fails with the new one in the error. There are no fuzzy matches, aliases or abbreviations unless [`fuzzy_rename`](servers.md#choose-which-tools-the-model-sees) is on.
+Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. A tool's upstream name fails with the name to write in the error. There are no fuzzy matches, aliases or abbreviations unless [`accept_upstream_tool_names`](servers.md#choose-which-tools-the-model-sees) is on.
 
 A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Server names cannot be `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
 

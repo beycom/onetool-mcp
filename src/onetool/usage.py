@@ -297,14 +297,14 @@ class Usage:
         found: list[dict[str, Any]] = []
         for server, counts in busy.items():
             members = [unprefixed(name, server) for name in counts]
-            proxy = [*(gateway.backends[server].config.proxy or []), *members]
+            proxy = [*(gateway.backends[server].config.proxy_tools or []), *members]
             found.append(
                 self.suggestion(
                     server,
                     list(counts),
                     "called often from Python; listing them lets the client call them directly",
                     counts,
-                    f"proxy: [{', '.join(proxy)}]",
+                    f"proxy_tools: [{', '.join(proxy)}]",
                 )
             )
         if total >= UNLIST_AFTER_RECORDS:
@@ -320,7 +320,7 @@ class Usage:
                         f"listed but never called in {total} recorded calls over {days} "
                         f"day{'s' if days != 1 else ''}; each costs context on every request",
                         dict.fromkeys(unused, 0),
-                        f"proxy: [{', '.join(keep)}]" if keep else "mode: code",
+                        f"proxy_tools: [{', '.join(keep)}]" if keep else "mode: code",
                     )
                 )
         return found

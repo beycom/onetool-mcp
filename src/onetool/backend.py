@@ -538,7 +538,7 @@ class Backend:
         # The server's tools after naming and curation, read once and kept until a refresh.
         self.tools: list[Tool] | None = None
         self.renamed: dict[str, str] = {}  # new name -> the server's own name
-        self.upstream_count: int | None = None  # tools the server offers, before allow_tools
+        self.upstream_count: int | None = None  # tools the server offers, before the filters
         self.former: dict[str, str] = {}  # any earlier spelling -> new name
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
@@ -731,8 +731,8 @@ class Backend:
         return fingerprint(self.loaded_config.templates.get(self.name, self.config))
 
     def curation(self, member: str) -> tuple[str, Any]:
-        """The config's `tools` entry for one of this server's tools, by new or own name."""
-        return curation(self.config.tools, member, self.renamed.get(member, member))
+        """The config's `tools` entry for one of this server's tools, by its final name."""
+        return curation(self.config.tools, member)
 
     def load_cached_tools(self) -> list[Tool] | None:
         """The kept list built from the cache, with the config's rules applied fresh."""
@@ -747,7 +747,7 @@ class Backend:
             if (tags[0] is None or tool.tags & set(tags[0]))
             and not (tags[1] is not None and tool.tags & set(tags[1]))
         ]
-        final = self.names.final
+        final = {upstream: name for name, upstream in self.names.original.items()}
         self.returns = {
             f"{self.name}_{final[item['name']]}": item["returns"]
             for item in data["tools"]

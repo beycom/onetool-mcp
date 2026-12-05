@@ -21,9 +21,9 @@ async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path
                         "tags": ["approved"],
                         "arguments": {"b": {"hide": True, "default": 7}, "a": {"examples": [2]}},
                     },
-                    "counter": {"enabled": False},
                     "missing": {"description": "Unused"},
                 },
+                "exclude_tools": ["counter"],
                 "include_tags": ["approved"],
             },
             "beta": stdio(),
@@ -58,7 +58,7 @@ async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
         {
             "servers": {
                 "alpha": stdio(lazy_events),
-                "down": {"transport": "stdio", "command": "/missing/owned-command"},
+                "down": {"command": "/missing/owned-command"},
                 "disabled": stdio(disabled_events, enabled=False),
             }
         },

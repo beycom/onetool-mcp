@@ -9,7 +9,14 @@ import pytest
 import yaml
 from test_gateway import stdio
 
-from onetool.config import ConfigError, HttpServer, StdioServer, load_config
+from onetool.config import (
+    ConfigError,
+    HttpServer,
+    StdioServer,
+    load_config,
+    requirements,
+    warnings,
+)
 
 
 def write(tmp_path: Path, value: object) -> Path:
@@ -34,7 +41,7 @@ def secrets(tmp_path: Path, **values: str) -> Path:
         "version: 4\nservers: {}\n---\n{}",
         "version: 4\nservers: !!python/object/apply:os.system ['false']",
         "version: 4\nservers: &servers {}\nexecution: *servers",
-        "version: 4\nservers: {a: {transport: stdio, command: python, env: {X: a, X: b}}}",
+        "version: 4\nservers: {a: {command: python, env: {X: a, X: b}}}",
     ],
 )
 def test_unsafe_yaml_rejected(tmp_path: Path, raw: str) -> None:
@@ -90,53 +97,48 @@ def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> N
 @pytest.mark.parametrize(
     "server",
     [
-        {"transport": "sse", "url": "http://127.0.0.1/mcp"},
-        {"transport": "stdio", "command": "python", "url": "http://127.0.0.1/mcp"},
-        {"transport": "stdio", "command": " "},
-        {"transport": "stdio", "command": "${COMMAND}"},
-        {"transport": "stdio", "command": "python", "args": [2]},
-        {"transport": "stdio", "command": "python", "env": {"X": 2}},
-        {"transport": "stdio", "command": "python", "enabled": 1},
-        {"transport": "stdio", "command": "python", "timeout_seconds": True},
-        {"transport": "http", "url": "http://remote.invalid/mcp"},
-        {"transport": "http", "url": "ftp://127.0.0.1/mcp"},
-        {"transport": "http", "url": "https://user:secret-value@remote.invalid/mcp"},
-        {"transport": "http", "url": "https://remote.invalid/mcp#fragment"},
-        {"transport": "http", "url": "http://127.0.0.1:bad/mcp"},
-        {"transport": "http", "url": "http://127.0.0.1/mcp", "auth": {"type": "bearer"}},
-        {"transport": "http", "url": "http://127.0.0.1/mcp", "args": ["--port", "1"]},
-        {"transport": "http", "url": "https://remote.invalid/mcp", "command": "server"},
-        {"transport": "http", "url": "http://127.0.0.1/mcp", "command": "${COMMAND}"},
-        {"transport": "stdio", "command": "python", "share": "everyone"},
+        {"transport": "stdio", "command": "python"},
+        {"description": "neither a url nor a command"},
+        {"command": " "},
+        {"command": "${COMMAND}"},
+        {"command": "python", "args": [2]},
+        {"command": "python", "env": {"X": 2}},
+        {"command": "python", "enabled": 1},
+        {"command": "python", "timeout_seconds": True},
+        {"url": "http://remote.invalid/mcp"},
+        {"url": "ftp://127.0.0.1/mcp"},
+        {"url": "https://user:secret-value@remote.invalid/mcp"},
+        {"url": "https://remote.invalid/mcp#fragment"},
+        {"url": "http://127.0.0.1:bad/mcp"},
+        {"url": "http://127.0.0.1/mcp", "auth": {"type": "bearer"}},
+        {"url": "http://127.0.0.1/mcp", "args": ["--port", "1"]},
+        {"url": "https://remote.invalid/mcp", "command": "server"},
+        {"url": "http://127.0.0.1/mcp", "command": "${COMMAND}"},
+        {"command": "python", "share": "everyone"},
         {
-            "transport": "stdio",
             "command": "python",
             "args": ["${ONETOOL_PROJECT}"],
             "share": "gateway",
         },
-        {"transport": "stdio", "command": "python", "cwd": "work/${ONETOOL_PROJECT}"},
+        {"command": "python", "cwd": "work/${ONETOOL_PROJECT}"},
         {
-            "transport": "http",
             "url": "http://127.0.0.1:1/mcp",
             "command": "server",
             "args": ["${ONETOOL_PROJECT}"],
         },
         {
-            "transport": "http",
             "url": "http://127.0.0.1/mcp",
             "auth": {"type": "oauth"},
             "headers": {"aUtHoRiZaTiOn": "secret-value"},
         },
         # ${ONETOOL_CLIENT}: only a share: client stdio server's env, args or cwd.
-        {"transport": "stdio", "command": "x", "env": {"S": "${ONETOOL_CLIENT}"}},
+        {"command": "x", "env": {"S": "${ONETOOL_CLIENT}"}, "share": "project"},
         {
-            "transport": "stdio",
             "command": "x",
             "share": "client",
             "description": "${ONETOOL_CLIENT}",
         },
         {
-            "transport": "http",
             "url": "http://127.0.0.1:1/mcp",
             "command": "server",
             "args": ["${ONETOOL_CLIENT}"],
@@ -144,16 +146,14 @@ def test_stats_settings_are_strict(tmp_path: Path, stats: dict, field: str) -> N
         },
         # on_close: an instance of a started HTTP server is a session, not a process.
         {
-            "transport": "http",
             "url": "http://127.0.0.1:1/mcp",
             "command": "server",
             "on_close": ["stop"],
         },
         # ${ONETOOL_PORT}: only a started HTTP server's url and args.
-        {"transport": "stdio", "command": "x", "args": ["${ONETOOL_PORT}"]},
-        {"transport": "http", "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp"},
+        {"command": "x", "args": ["${ONETOOL_PORT}"]},
+        {"url": "http://127.0.0.1:${ONETOOL_PORT}/mcp"},
         {
-            "transport": "http",
             "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp",
             "command": "server",
             "env": {"PORT": "${ONETOOL_PORT}"},
@@ -169,9 +169,7 @@ def test_strict_server(tmp_path: Path, server: dict) -> None:
 
 @pytest.mark.parametrize("name", ["onetool", "UPPER", "has-dash", "1numeric", ""])
 def test_names(tmp_path: Path, name: str) -> None:
-    path = write(
-        tmp_path, {"version": 4, "servers": {name: {"transport": "stdio", "command": "python"}}}
-    )
+    path = write(tmp_path, {"version": 4, "servers": {name: {"command": "python"}}})
     with pytest.raises(ConfigError):
         load_config(path)
 
@@ -185,14 +183,12 @@ def test_substitution_paths_and_no_side_effects(tmp_path: Path) -> None:
                 "version": 4,
                 "servers": {
                     "fixture": {
-                        "transport": "stdio",
                         "command": "./bin/fixture",
                         "args": ["${TOKEN}", "$(touch NEVER)", "$HOME"],
                         "env": {"TOKEN": "${TOKEN}"},
                         "cwd": "./work",
                     },
                     "remote": {
-                        "transport": "http",
                         "url": "http://127.0.0.1:${PORT}/mcp",
                         "headers": {"X-Token": "${TOKEN}"},
                     },
@@ -227,7 +223,6 @@ def test_missing_env_and_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             "version": 4,
             "servers": {
                 "fixture": {
-                    "transport": "stdio",
                     "command": "python",
                     "args": ["${ONETOOL_MISSING_VAR}"],
                 }
@@ -248,7 +243,6 @@ def test_validation_never_imports_runtime(tmp_path: Path) -> None:
             "version": 4,
             "servers": {
                 "remote": {
-                    "transport": "http",
                     "url": "http://127.0.0.1:1/mcp",
                     "auth": {"type": "oauth"},
                 }
@@ -273,13 +267,11 @@ def test_literal_args_do_not_become_log_masks(tmp_path: Path) -> None:
                 "version": 4,
                 "servers": {
                     "fixture": {
-                        "transport": "stdio",
                         "command": "python",
                         "args": ["-y", "--stdio", "${ONETOOL_ARG_TOKEN}"],
                         "env": {"TOKEN": "literal-env-secret"},
                     },
                     "remote": {
-                        "transport": "http",
                         "url": "http://127.0.0.1/mcp",
                         "headers": {"X-Token": "literal-header-secret"},
                     },
@@ -305,7 +297,6 @@ def test_executable_symlink_is_preserved(tmp_path: Path) -> None:
                 "version": 4,
                 "servers": {
                     "fixture": {
-                        "transport": "stdio",
                         "command": "./venv-python",
                     }
                 },
@@ -324,7 +315,6 @@ def test_only_values_of_eight_or_more_characters_are_masks(tmp_path: Path) -> No
                 "version": 4,
                 "servers": {
                     "fixture": {
-                        "transport": "stdio",
                         "command": "python",
                         "env": {
                             "DEBUG": "1",
@@ -335,7 +325,6 @@ def test_only_values_of_eight_or_more_characters_are_masks(tmp_path: Path) -> No
                         },
                     },
                     "remote": {
-                        "transport": "http",
                         "url": "http://127.0.0.1/mcp",
                         "headers": {"X-Flag": "yes", "X-Token": "long-literal-secret"},
                     },
@@ -369,11 +358,7 @@ def test_sandbox_helper_server_names_are_reserved(tmp_path: Path, name: str) -> 
     import yaml
 
     path = tmp_path / "reserved.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            {"version": 4, "servers": {name: {"transport": "stdio", "command": "python"}}}
-        )
-    )
+    path.write_text(yaml.safe_dump({"version": 4, "servers": {name: {"command": "python"}}}))
     with pytest.raises(ConfigError):
         load_config(path)
 
@@ -388,14 +373,18 @@ def test_sandbox_helper_server_names_are_reserved(tmp_path: Path, name: str) -> 
         {"tools": {"add": {"arguments": {"a": {"required": True, "default": 1}}}}},
         {"tools": {"add": {"arguments": {"a": {"required": True, "hide": True}}}}},
         {"include_tags": "tag"},
-        {"tools": {"add": {"enabled": "yes"}}},
-        {"naming": "lower"},
+        {"tools": {"add": {"enabled": False}}},
+        {"naming": "clean"},
+        {"rename": {"get_*": "*"}},
+        {"proxy": ["add"]},
+        {"allow_tools": ["add"]},
         {"names": "clean"},
         {"detail": "full"},
-        {"rename": {"a*b*": "c"}},
-        {"rename": {"get_page": "page_*"}},
-        {"rename": {"get_*": "has-dash_*"}},
-        {"rename": {"": "x"}},
+        {"rename_tools": {"a*b*": "c"}},
+        {"rename_tools": {"get_page": "page_*"}},
+        {"rename_tools": {"get_*": "has-dash_*"}},
+        {"rename_tools": {"": "x"}},
+        {"rename_tools": {"get_class": "class"}},
     ],
 )
 def test_curation_is_strict_and_local(tmp_path: Path, curation: dict) -> None:
@@ -404,7 +393,7 @@ def test_curation_is_strict_and_local(tmp_path: Path, curation: dict) -> None:
         {
             "version": 4,
             "servers": {
-                "alpha": {"transport": "stdio", "command": "/missing/never-start", **curation},
+                "alpha": {"command": "/missing/never-start", **curation},
             },
         },
     )
@@ -429,13 +418,11 @@ def test_onetool_names_resolve_per_instance(
 ) -> None:
     monkeypatch.setenv("ONETOOL_PROJECT", "/ignored")
     files = {
-        "transport": "stdio",
         "command": "python",
         "args": ["--root", "${ONETOOL_PROJECT}"],
         "cwd": "${ONETOOL_PROJECT}/sub",
     }
     browser = {
-        "transport": "stdio",
         "command": "browser",
         "args": ["--profile", "${ONETOOL_CLIENT}"],
         "env": {"SESSION": "${ONETOOL_CLIENT}"},
@@ -443,7 +430,6 @@ def test_onetool_names_resolve_per_instance(
         "on_close": ["close"],
     }
     started = {
-        "transport": "http",
         "url": "http://localhost:${ONETOOL_PORT}/mcp",
         "command": "server",
         "args": ["--port", "${ONETOOL_PORT}"],
@@ -475,9 +461,9 @@ def test_onetool_names_resolve_per_instance(
 @pytest.mark.parametrize(
     "server,hint",
     [
-        ({"transport": "stdio", "command": "x", "allow_tool": []}, "did you mean allow_tools?"),
-        ({"transport": "stdio", "command": "x", "naming": "lower"}, "use 'clean' or 'as_is'"),
-        ({"command": "x"}, "write transport: stdio or transport: http"),
+        ({"command": "x", "include_tool": []}, "did you mean include_tools?"),
+        ({"command": "x", "tools": {"a": {"enabled": False}}}, "not a known"),
+        ({"description": "d"}, "give a url (HTTP) or a command (stdio)"),
     ],
 )
 def test_config_errors_say_what_to_write(tmp_path: Path, server: dict, hint: str) -> None:
@@ -490,6 +476,7 @@ def test_shared_and_stats_keys_get_a_hint(tmp_path: Path) -> None:
     for data, hint in (
         ({"shared": {"idle_timeout": 5}}, "did you mean idle_timeout_seconds?"),
         ({"stats": {"retention": 5}}, "did you mean retention_days?"),
+        ({"fuzzy_rename": True}, "fuzzy_rename: extra_forbidden"),
     ):
         with pytest.raises(ConfigError, match=re.escape(hint)):
             load_config(write(tmp_path, {"version": 4, **data}))
@@ -499,4 +486,64 @@ def test_code_false_needs_a_listing(tmp_path: Path) -> None:
     server = {**stdio(), "tools": {"add": {"code": False}}}
     with pytest.raises(ConfigError, match="code: false needs the server in proxy mode"):
         load_config(write(tmp_path, {"version": 4, "servers": {"a": server}}))
-    load_config(write(tmp_path, {"version": 4, "servers": {"a": {**server, "proxy": ["add"]}}}))
+    load_config(
+        write(tmp_path, {"version": 4, "servers": {"a": {**server, "proxy_tools": ["add"]}}})
+    )
+
+
+def test_check_config_warns_about_a_restated_mode(tmp_path: Path) -> None:
+    servers = {
+        "listed": {**stdio(), "mode": "proxy", "proxy_tools": ["add"]},
+        "every": {**stdio(), "mode": "proxy"},  # Lists every tool: not restated.
+        "plain": {**stdio(), "proxy_tools": ["add"]},
+    }
+    data = {"version": 4, "mode": "code", "servers": servers}
+    found = warnings(load_config(write(tmp_path, data)).model)
+    assert "mode: code is the default; remove it" in found
+    assert "servers.listed.mode: proxy is implied by proxy_tools; remove it" in found
+    assert not [line for line in found if "servers.every.mode" in line or "plain.mode" in line]
+    data = {"version": 4, "mode": "proxy", "servers": {}}
+    assert warnings(load_config(write(tmp_path, data)).model) == []
+
+
+def test_launch_variables_imply_the_share(tmp_path: Path) -> None:
+    def share(server: dict) -> str:
+        data = {"version": 4, "servers": {"s": {"command": "x", **server}}}
+        return load_config(write(tmp_path, data)).model.servers["s"].share
+
+    assert share({"env": {"SESSION": "${ONETOOL_CLIENT}"}}) == "client"
+    data = {"version": 4, "servers": {"s": {"command": "x", "args": ["${ONETOOL_CLIENT}"]}}}
+    assert requirements(load_config(write(tmp_path, data))) == {"s": "stdio"}, "never missing"
+    assert share({"args": ["${ONETOOL_PROJECT}"]}) == "project"
+    assert share({"description": "One per ${ONETOOL_PROJECT}"}) == "gateway"
+    with pytest.raises(ConfigError, match="goes only in a stdio server's env, args or cwd"):
+        share({"description": "Named ${ONETOOL_CLIENT}"})
+    with pytest.raises(ConfigError, match="needs share: client"):
+        share({"env": {"SESSION": "${ONETOOL_CLIENT}"}, "share": "gateway"})
+
+
+def test_auth_oauth_is_a_shorthand(tmp_path: Path) -> None:
+    def auth(value: object) -> object:
+        server = {"url": "https://mcp.invalid/mcp", "auth": value}
+        data = {"version": 4, "servers": {"s": server}}
+        return load_config(write(tmp_path, data)).model.servers["s"].auth  # type: ignore[union-attr]
+
+    assert auth("oauth") == auth({"type": "oauth"})
+    with pytest.raises(ConfigError, match=re.escape("{type: basic, username: ..., password")):
+        auth("basic")
+
+
+@pytest.mark.parametrize(
+    "server,message",
+    [
+        ({"command": "x", "secrets": ["KEY"], "env": {"KEY": "v"}}, "in both secrets and env"),
+        ({"url": "https://mcp.invalid/mcp", "secrets": ["KEY"]}, "secrets needs a command"),
+        ({"command": "x", "secrets": ["KEY"]}, "variables are not set: KEY"),
+        ({"command": "x", "secrets": ["ONETOOL_CLIENT"]}, "OneTool's own variable"),
+    ],
+)
+def test_a_secrets_list_refuses_what_it_cannot_pass(
+    tmp_path: Path, server: dict, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=re.escape(message)):
+        load_config(write(tmp_path, {"version": 4, "servers": {"s": server}}))

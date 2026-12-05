@@ -24,7 +24,7 @@ def test_includes_merge_and_winning_source_paths(tmp_path: Path) -> None:
             "env": {"A": "base", "B": "base"},
             "servers": {
                 "alpha": stdio(env={"LEAK": "must-not-leak"}),
-                "beta": {"transport": "stdio", "command": "./bin/python", "cwd": "./work"},
+                "beta": {"command": "./bin/python", "cwd": "./work"},
             },
             "logging": {"file": "logs/gateway.log"},
         },
@@ -42,7 +42,7 @@ def test_includes_merge_and_winning_source_paths(tmp_path: Path) -> None:
         {
             "version": 4,
             "include": ["shared space/first.yaml", "second.yaml"],
-            "servers": {"alpha": {"transport": "http", "url": "http://127.0.0.1:8765/mcp"}},
+            "servers": {"alpha": {"url": "http://127.0.0.1:8765/mcp"}},
             "env": {"C": "root"},
             "logging": {"level": "DEBUG"},
         },
@@ -81,7 +81,7 @@ def test_with_server_takes_one_server_from_the_candidate(tmp_path: Path) -> None
         {
             "version": 4,
             "include": ["extra.yaml"],
-            "servers": {"beta": {"transport": "http", "url": "http://127.0.0.1:8765/mcp"}},
+            "servers": {"beta": {"url": "http://127.0.0.1:8765/mcp"}},
         },
     )
     candidate = load_config(root)
@@ -126,15 +126,14 @@ def test_include_failures_are_source_aware_and_safe(tmp_path: Path, problem: str
         write(root, {"version": 4, "include": ["child.yaml", "other.yaml"], "servers": {}})
     elif problem == "schema":
         child.write_text(
-            "servers:\n  beta:\n    transport: stdio\n    command: python\n"
-            "    timeout_seconds: owned_secret\n"
+            "servers:\n  beta:\n    command: python\n    timeout_seconds: owned_secret\n"
         )
     with pytest.raises(ConfigError) as failure:
         load_config(root)
     message = str(failure.value)
     assert str(tmp_path) in message and "owned_secret" not in message
     if problem == "schema":
-        assert f"{child}:5" in message and "timeout_seconds" in message
+        assert f"{child}:4" in message and "timeout_seconds" in message
 
 
 async def test_included_changes_validate_before_reload_or_restart(tmp_path: Path) -> None:
@@ -142,7 +141,7 @@ async def test_included_changes_validate_before_reload_or_restart(tmp_path: Path
     async with connected(tmp_path, {"include": ["servers.yaml"]}) as (client, root, _):
         first = (await execute(client, "return await alpha.counter()")).data
         peer = (await execute(client, "return await beta.counter()")).data
-        child.write_text("servers: {alpha: {transport: owned-invalid}}\n")
+        child.write_text("servers: {alpha: {description: no url or command}}\n")
         failed = await client.call_tool("onetool_reload", {}, raise_on_error=False)
         assert failed.is_error and str(child) in str(failed.content)
         assert (await execute(client, "return await alpha.counter()")).data["pid"] == first["pid"]
@@ -175,7 +174,6 @@ def test_home_expands_in_path_fields_only(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("HOME", str(home))
     write(home / "shared/servers.yaml", {"servers": {"alpha": stdio()}})
     beta = {
-        "transport": "stdio",
         "command": "~/bin/server",
         "cwd": "~/work",
         "args": ["~/x", "~"],
@@ -202,9 +200,9 @@ def test_home_expands_in_path_fields_only(tmp_path: Path, monkeypatch: pytest.Mo
     ("update", "field"),
     [
         ({"include": ["~root/x.yaml"]}, "include"),
-        ({"servers": {"a": {"transport": "stdio", "command": "~root/x"}}}, "servers.a.command"),
+        ({"servers": {"a": {"command": "~root/x"}}}, "servers.a.command"),
         (
-            {"servers": {"a": {"transport": "stdio", "command": "x", "cwd": "~root"}}},
+            {"servers": {"a": {"command": "x", "cwd": "~root"}}},
             "servers.a.cwd",
         ),
         ({"logging": {"file": "~root/x.log"}}, "logging.file"),

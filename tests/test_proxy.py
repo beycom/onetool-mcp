@@ -20,7 +20,7 @@ def upstream(tools: list[Any]) -> dict[str, Any]:
 
 
 async def test_proxy_lists_chosen_tools_compactly_and_calls_them(tmp_path: Path) -> None:
-    alpha = stdio(mode="proxy", proxy=["add", "ech*", "image", "nothing_*"])
+    alpha = stdio(mode="proxy", proxy_tools=["add", "ech*", "image", "nothing_*"])
     async with connected(tmp_path, {"servers": {"alpha": alpha, "beta": stdio()}}) as (
         client,
         _,
@@ -46,14 +46,14 @@ async def test_proxy_lists_chosen_tools_compactly_and_calls_them(tmp_path: Path)
         assert wrong.is_error and 'Arguments of alpha_add: {"' in str(wrong.content)
         status = (await client.call_tool("onetool_get_status", {})).data
         assert status["servers"]["alpha"]["mode"] == "proxy"
-        assert status["servers"]["alpha"]["listed"]["alpha_echo"] == "proxy: ech*"
-        assert "alpha: proxy matches no allowed tool: nothing_*" in status["warnings"]
+        assert status["servers"]["alpha"]["listed"]["alpha_echo"] == "proxy_tools: ech*"
+        assert "alpha: proxy_tools matches no kept tool: nothing_*" in status["warnings"]
 
 
 async def test_top_level_mode_detail_and_allow_list(tmp_path: Path) -> None:
     alpha = stdio(
-        allow_tools=["add", "echo", "square"],
-        proxy=["add", "echo", "square", "counter"],
+        include_tools=["add", "echo", "square"],
+        proxy_tools=["add", "echo", "square", "counter"],
         listing="name",
         tools={"add": {"listing": "full"}, "echo": {"listing": "compact"}},
     )
@@ -66,12 +66,14 @@ async def test_top_level_mode_detail_and_allow_list(tmp_path: Path) -> None:
         assert listed["alpha_square"].input_schema == {"type": "object"}
         assert listed["alpha_echo"].input_schema["properties"] == {"value": {}}
         status = (await client.call_tool("onetool_get_status", {})).data
-        assert "alpha: proxy matches no allowed tool: counter" in status["warnings"]
+        assert "alpha: proxy_tools matches no kept tool: counter" in status["warnings"]
 
 
 async def test_code_false_keeps_a_tool_out_of_python(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    acme = vendor(events, mode="proxy", proxy=["delete_page"], tools={"delete_*": {"code": False}})
+    acme = vendor(
+        events, mode="proxy", proxy_tools=["delete_page"], tools={"delete_*": {"code": False}}
+    )
     async with connected(tmp_path, {"servers": {"acme": acme}}) as (client, _, _):
         assert "acme_delete_page" in upstream(await client.list_tools())
         refused = await execute(client, "return await acme.delete_page()", raise_on_error=False)
@@ -85,7 +87,7 @@ async def test_code_false_keeps_a_tool_out_of_python(tmp_path: Path) -> None:
 async def test_marks_can_be_overridden(tmp_path: Path) -> None:
     acme = vendor(
         mode="proxy",
-        proxy=["search", "delete_page"],
+        proxy_tools=["search", "delete_page"],
         tools={"search": {"read_only": False}, "delete_page": {"destructive": False}},
     )
     async with connected(tmp_path, {"servers": {"acme": acme}}) as (client, _, _):
@@ -95,9 +97,9 @@ async def test_marks_can_be_overridden(tmp_path: Path) -> None:
 
 
 async def test_a_slow_server_is_left_out_of_the_list(tmp_path: Path) -> None:
-    slow = stdio(mode="proxy", proxy=["add"], timeout_seconds=1)
+    slow = stdio(mode="proxy", proxy_tools=["add"], timeout_seconds=1)
     slow["args"] += ["--catalog-delay", "3"]
-    servers = {"slow": slow, "alpha": stdio(mode="proxy", proxy=["add"])}
+    servers = {"slow": slow, "alpha": stdio(mode="proxy", proxy_tools=["add"])}
     async with connected(tmp_path, {"servers": servers}) as (client, _, _):
         listed = upstream(await client.list_tools())
         assert set(listed) == {"alpha_add"}
@@ -111,7 +113,7 @@ async def test_a_slow_server_is_left_out_of_the_list(tmp_path: Path) -> None:
 async def test_changes_to_the_listed_set_ask_for_a_reconnect(tmp_path: Path) -> None:
     import yaml
 
-    alpha = stdio(mode="proxy", proxy=["add"])
+    alpha = stdio(mode="proxy", proxy_tools=["add"])
     async with connected(tmp_path, {"servers": {"alpha": alpha}}) as (client, config, _):
         assert "alpha_add" in upstream(await client.list_tools())
         status = await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
@@ -122,7 +124,7 @@ async def test_changes_to_the_listed_set_ask_for_a_reconnect(tmp_path: Path) -> 
         on = await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
         assert on.data["client_reconnect_required"] is True
         data = yaml.safe_load(config.read_text())
-        data["servers"]["alpha"]["proxy"] = ["add", "echo"]
+        data["servers"]["alpha"]["proxy_tools"] = ["add", "echo"]
         config.write_text(yaml.safe_dump(data))
         reload = await client.call_tool("onetool_reload", {})
         assert reload.data["client_reconnect_required"] is True

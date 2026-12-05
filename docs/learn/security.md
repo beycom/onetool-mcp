@@ -6,8 +6,7 @@ OneTool gives a model Python and your servers' tools. This page covers what that
 
 The sandbox reaches the tools your config exposes and nothing else. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes:
 
-- `allow_tools` lists the tools a server may use; anything else is refused before it reaches the server.
-- `tools: {name: {enabled: false}}` hides one tool.
+- `include_tools` lists the tools a server may use and `exclude_tools` hides tools; a hidden tool is refused before it reaches the server.
 - A wildcard such as `get_*` also admits tools the server adds later. List exact names where that matters.
 - `code: false` on a [proxy-mode](servers.md#code-mode-or-proxy-mode) tool keeps it out of Python, so every use passes your client's approval prompt.
 
@@ -45,7 +44,7 @@ After a rotation, copies of the file made earlier, such as a backup or another w
 
 OneTool removes credential values from logs, errors and status. A value is masked when it is at least eight characters long and it is one of these:
 
-- a value that a `${NAME}` reference pulls from the secrets file;
+- a value that a `${NAME}` reference or a server's `secrets` list pulls from the secrets file;
 - a value a server's `inherit_env` list passes through from OneTool's environment;
 - a literal `env` or header value in a server entry;
 - a query value in a server's URL;

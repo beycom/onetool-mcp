@@ -40,7 +40,7 @@ def test_check_config_no_server_start(tmp_path: Path) -> None:
     upstream.write_text(f"from pathlib import Path; Path({str(marker)!r}).touch()")
     config = tmp_path / "onetool.yaml"
     config.write_text(
-        f"version: 4\nservers:\n  fixture:\n    transport: stdio\n"
+        f"version: 4\nservers:\n  fixture:\n"
         f"    command: {sys.executable}\n    args: [{str(upstream)!r}]\n"
     )
     result = subprocess.run(
@@ -61,7 +61,7 @@ def test_check_config_no_server_start(tmp_path: Path) -> None:
     assert result.returncode == 2 and result.stdout == ""
     # One instance cannot have one project folder for every client.
     config.write_text(
-        "version: 4\nservers:\n  files:\n    transport: stdio\n    command: server\n"
+        "version: 4\nservers:\n  files:\n    command: server\n"
         "    args: ['${ONETOOL_PROJECT}']\n    share: gateway\n"
     )
     result = subprocess.run(

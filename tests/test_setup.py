@@ -60,11 +60,10 @@ def test_check_config_reports_every_missing_variable(tmp_path: Path) -> None:
     servers = {
         "one": {**stdio(), "env": {"A": "${FIRST_UNSET}", "B": "${SECOND_UNSET}"}},
         "two": {
-            "transport": "http",
             "url": "https://mcp.invalid/mcp",
             "auth": {"type": "basic", "username": "${THIRD_UNSET}", "password": "${PRESENT}"},
         },
-        "three": {"transport": "http", "url": "https://mcp.invalid/mcp", "auth": {"type": "oauth"}},
+        "three": {"url": "https://mcp.invalid/mcp", "auth": {"type": "oauth"}},
         "four": {**stdio(), "args": ["${ONLY_IN_ENVIRONMENT}"], "inherit_env": ["NOT_SET_HERE"]},
     }
     data = {"version": 4, "env": {"PRESENT": "config-value"}, "servers": servers}
@@ -161,9 +160,7 @@ def test_secrets_unset_and_quiet_piped_set(tmp_path: Path) -> None:
 async def test_basic_auth_sends_the_header_and_masks_it(tmp_path: Path) -> None:
     async with http_fixture("--transport", "http") as port:
         auth = {"type": "basic", "username": "me@site.test", "password": "${TOKEN}"}
-        servers = {
-            "remote": {"transport": "http", "url": f"http://127.0.0.1:{port}/mcp", "auth": auth}
-        }
+        servers = {"remote": {"url": f"http://127.0.0.1:{port}/mcp", "auth": auth}}
         token = "api-token-value-123"
         expected = "Basic " + base64.b64encode(f"me@site.test:{token}".encode()).decode()
         plain_secrets(tmp_path, TOKEN=token)
@@ -239,7 +236,6 @@ async def test_an_oauth_server_without_a_login_is_never_opened_by_search(tmp_pat
     servers = {
         "alpha": stdio(),
         "wiki": {
-            "transport": "http",
             "url": "https://mcp.login.invalid/mcp",
             "auth": {"type": "oauth"},
             "mode": "proxy",
@@ -315,10 +311,7 @@ async def test_two_entries_for_one_server_keep_their_own_logins(tmp_path: Path) 
     async with fixture as port:
         url = f"http://127.0.0.1:{port}/mcp"
         env = keyring_env(tmp_path)
-        servers = {
-            name: {"transport": "http", "url": url, "auth": {"type": "oauth"}}
-            for name in ("dev", "prod")
-        }
+        servers = {name: {"url": url, "auth": {"type": "oauth"}} for name in ("dev", "prod")}
         dev = await sign_in(url, "dev", env)
         async with connected(tmp_path / "a", {"servers": servers}, env=env) as (client, _, _):
             assert (await execute(client, "return await dev.whoami()")).data == {"result": dev}
@@ -353,7 +346,7 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
 
         await sign_in(url, "remote", env)
 
-        servers = {"remote": {"transport": "http", "url": url, "auth": {"type": "oauth"}}}
+        servers = {"remote": {"url": url, "auth": {"type": "oauth"}}}
         async with (
             connected(tmp_path / "a", {"servers": servers}, env=env) as (first, _, _),
             connected(tmp_path / "b", {"servers": servers}, env=env) as (second, _, _),
@@ -377,10 +370,10 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
 
 def test_check_config_prints_the_hint(tmp_path: Path) -> None:
     config = tmp_path / "c.yaml"
-    config.write_text(config_yaml({"servers": {"a": {"command": "x"}}}))
+    config.write_text(config_yaml({"servers": {"a": {"description": "d"}}}))
     result = onetool("check-config", "--config", str(config), cwd=tmp_path)
     assert result.returncode == 2
-    assert "write transport: stdio or transport: http" in result.stderr
+    assert "give a url (HTTP) or a command (stdio)" in result.stderr
 
 
 def test_check_config_warns_about_settings_without_effect(tmp_path: Path) -> None:

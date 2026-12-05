@@ -394,7 +394,6 @@ def variant_config(
     for name in http:
         server = copied["servers"][name]
         server.update(
-            transport="http",
             url="http://localhost:${ONETOOL_PORT}/mcp",  # As the docs say: some bind ::1 only
             share="client",
             args=[*server.get("args", []), "--port", "${ONETOOL_PORT}"],

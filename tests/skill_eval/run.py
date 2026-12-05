@@ -61,7 +61,6 @@ def gateway_config(directory: Path) -> Path:
     for name, spec in servers.items():
         lines += [
             f"  {name}:",
-            "    transport: stdio",
             f"    command: {json.dumps(spec['command'])}",
         ]
         if "args" in spec:

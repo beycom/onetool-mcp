@@ -42,16 +42,10 @@ class Status:
         for backend in proxied:
             if backend.tools is None:
                 continue
-            names = [
-                (
-                    unprefixed(tool.name, backend.name),
-                    backend.renamed.get(unprefixed(tool.name, backend.name)),
-                )
-                for tool in backend.tools
-            ]
-            for rule in backend.config.proxy or ():
-                if not any(matches(rule, new, old or new) for new, old in names):
-                    warnings.append(f"{backend.name}: proxy matches no allowed tool: {rule}")
+            names = [unprefixed(tool.name, backend.name) for tool in backend.tools]
+            for rule in backend.config.proxy_tools or ():
+                if not any(matches(rule, name) for name in names):
+                    warnings.append(f"{backend.name}: proxy_tools matches no kept tool: {rule}")
         return warnings
 
     async def status_report(self, imports: dict[str, bool] | None = None) -> dict[str, Any]:

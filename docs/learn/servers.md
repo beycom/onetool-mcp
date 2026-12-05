@@ -4,13 +4,12 @@ Each upstream MCP server is one named entry under `servers`. Copy its command or
 
 ## A local server
 
-OneTool starts a local server as a child process and talks to it over stdio:
+An entry with a `command` is a local server: OneTool starts it as a child process and talks to it over stdio:
 
 ```yaml
 version: 4
 servers:
   time:
-    transport: stdio
     command: uvx
     args: [mcp-server-time]
     description: Current time and time-zone conversion
@@ -24,7 +23,6 @@ The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, L
 version: 4
 servers:
   git:
-    transport: stdio
     command: mcp-server-git
     inherit_env: [SSH_AUTH_SOCK]
 ```
@@ -48,10 +46,8 @@ A client started from a desktop app does not get your shell's PATH, so give the 
 version: 4
 servers:
   playwright:
-    transport: stdio
     command: ~/Library/pnpm/bin/playwright-mcp
   time:
-    transport: stdio
     command: ~/.local/bin/mcp-server-time
 ```
 
@@ -65,12 +61,11 @@ A hosted server is a URL that speaks Streamable HTTP:
 version: 4
 servers:
   github:
-    transport: http
     url: https://api.githubcopilot.com/mcp/
     description: GitHub repositories, issues and pull requests, read-only
     headers:
       Authorization: Bearer ${GITHUB_TOKEN}
-    allow_tools: ["get_*", "list_*", "search_*"]
+    include_tools: ["get_*", "list_*", "search_*"]
 ```
 
 The URL must be HTTPS; plain HTTP is allowed only to a loopback address, for development. OneTool sends only the headers you configure. It never forwards your client's own credentials upstream.
@@ -83,7 +78,6 @@ Give an HTTP entry a `command`, and OneTool starts that server itself on first u
 version: 4
 servers:
   playwright:
-    transport: http
     url: http://localhost:${ONETOOL_PORT}/mcp
     description: Browser automation, one session per client
     command: playwright-mcp
@@ -103,21 +97,17 @@ A browser holds one agent's pages, tabs and cookies, so each agent needs its own
 version: 4
 servers:
   playwright:
-    transport: http
     url: http://localhost:${ONETOOL_PORT}/mcp
     command: playwright-mcp
     args: ["--port", "${ONETOOL_PORT}", "--headless", "--isolated"]
     share: client
   agent_browser:
-    transport: stdio
     command: agent-browser
     args: ["mcp"]
     env:
-      AGENT_BROWSER_SESSION: ${ONETOOL_CLIENT}
-    share: client
+      AGENT_BROWSER_SESSION: ${ONETOOL_CLIENT}   # implies share: client
     on_close: ["close"]
   devtools:
-    transport: stdio
     command: chrome-devtools-mcp
     args: ["--isolated", "--headless"]
     share: client
@@ -143,6 +133,18 @@ onetool secrets set GITHUB_TOKEN   # prompts without echo, stores the value encr
 onetool check-config               # confirms every reference resolves
 ```
 
+Most local servers read their key from an environment variable with the key's own name. `secrets` passes each named secret to the server under that name, so the server sees only the secrets it lists:
+
+```yaml
+version: 4
+servers:
+  brave:
+    command: brave-search-mcp-server
+    secrets: [BRAVE_API_KEY]
+```
+
+Use `env` instead when the server wants a different name, or a value built from one: `env: {API_URL: "https://${HOST}/api"}`. A name in both is a config error.
+
 A reference is looked up in the secrets file first, then the config's top-level `env`; `${NAME:-fallback}` supplies a default. OneTool's own environment is never read, so a config and its secrets file behave the same on any computer, in any shell and under any client. A missing value fails by name, and the error says how to set it. [Security](security.md#secrets) explains the encryption, rotation and which values are masked.
 
 ## Sign-in servers
@@ -153,14 +155,12 @@ A server that signs in through the browser uses OAuth:
 version: 4
 servers:
   notion:
-    transport: http
     url: https://mcp.notion.com/mcp
     description: Notion pages and databases
-    auth:
-      type: oauth
+    auth: oauth
 ```
 
-Until you have signed in, the server's state is `needs_login`. Search and tool calls skip it and nothing opens a browser on its own. When you want to sign in, call `onetool_servers` with `"action": "enable"` and the server's name; the browser login starts, with 300 seconds to finish. OneTool stores the token in your system keyring (macOS Keychain, Windows Credential Manager, Secret Service or KWallet) and refuses plaintext storage. Each server entry keeps its own login, under its name: two entries for one URL, such as a dev and a prod account, sign in separately, and signing in to one leaves the other alone. Logins stored by an earlier OneTool build are not carried over, so each OAuth server asks for one new sign-in. Every OneTool process on your computer shares an entry's stored login: when one refreshes the token, the others use the new one. If a stored login later needs the browser again, the server goes back to `needs_login` until you enable it. Windows limits a stored value to 2,560 bytes, and a larger token record fails.
+`auth: oauth` asks for the server's default scopes; write `auth: {type: oauth, scopes: [read, write]}` to choose them. Until you have signed in, the server's state is `needs_login`. Search and tool calls skip it and nothing opens a browser on its own. When you want to sign in, call `onetool_servers` with `"action": "enable"` and the server's name; the browser login starts, with 300 seconds to finish. OneTool stores the token in your system keyring (macOS Keychain, Windows Credential Manager, Secret Service or KWallet) and refuses plaintext storage. Each server entry keeps its own login, under its name: two entries for one URL, such as a dev and a prod account, sign in separately, and signing in to one leaves the other alone. Logins stored by an earlier OneTool build are not carried over, so each OAuth server asks for one new sign-in. Every OneTool process on your computer shares an entry's stored login: when one refreshes the token, the others use the new one. If a stored login later needs the browser again, the server goes back to `needs_login` until you enable it. Windows limits a stored value to 2,560 bytes, and a larger token record fails.
 
 Servers that want an email and an API token, such as Atlassian's, use Basic auth. OneTool builds the `Authorization` header and masks it:
 
@@ -168,7 +168,6 @@ Servers that want an email and an API token, such as Atlassian's, use Basic auth
 version: 4
 servers:
   confluence:
-    transport: http
     url: https://mcp.atlassian.com/v1/sse
     auth:
       type: basic
@@ -184,13 +183,11 @@ Give each instance its own name and its own variables, such as a work and a pers
 version: 4
 servers:
   gh_work:
-    transport: http
     url: https://api.githubcopilot.com/mcp/
     description: Work GitHub
     headers:
       Authorization: Bearer ${GITHUB_WORK_TOKEN}
   gh_home:
-    transport: http
     url: https://api.githubcopilot.com/mcp/
     description: Personal GitHub
     headers:
@@ -203,15 +200,25 @@ OneTool's instructions to the client list every enabled server on one line with 
 
 ## Choose which tools the model sees
 
-**Allow only what the task needs.** `allow_tools` lists tool names or `*` patterns. Every other tool is hidden from search and refused if called; nothing is sent upstream. A pattern also admits tools the server adds later, so list exact names where that matters.
+**Keep only what the task needs.** `include_tools` lists tool names or `*` patterns to keep; without it every tool is kept. `exclude_tools` then hides the tools it matches. A hidden tool is left out of search and refused if called; nothing is sent upstream. A pattern also matches tools the server adds later, so list exact names where that matters.
 
-**Rewrite what misleads.** The `tools` mapping changes one tool, or every tool a pattern matches. A `description` you write replaces the server's text everywhere the model sees it, in full. `enabled: false` hides one tool. Each argument can get a new description, a fixed `default` with `hide: true` so the model never sets it, `required: true` or `examples`:
+```yaml
+version: 4
+servers:
+  notion:
+    url: https://mcp.notion.com/mcp
+    description: Notion pages and databases
+    auth: oauth
+    include_tools: [search, fetch, "get_*", "list_*"]
+    exclude_tools: ["*session*", get_file_download_urls]
+```
+
+**Rewrite what misleads.** The `tools` mapping changes one tool, or every tool a pattern matches. A `description` you write replaces the server's text everywhere the model sees it, in full. Each argument can get a new description, a fixed `default` with `hide: true` so the model never sets it, `required: true` or `examples`:
 
 ```yaml
 version: 4
 servers:
   alpha:
-    transport: stdio
     command: python
     args: [tests/fixtures/fixture_server.py]
     description: Fixture arithmetic
@@ -225,25 +232,24 @@ servers:
             hide: true
 ```
 
-**Fix awkward names.** OneTool cleans every name so it can be called from Python: hyphens become underscores, `getPage` becomes `get_page`, and a prefix every tool on a server shares is dropped (`confluence_search` becomes `search`). `naming: as_is` keeps the server's names apart from the hyphens. `rename` maps a name or pattern to a new one, and `*` carries the matched part across:
+**Fix awkward names.** A tool's name is the name the server publishes, cleaned so Python can call it: hyphens become underscores and `getPage` becomes `get_page`. It depends on nothing else, so a tool the server adds never changes another tool's name. `rename_tools` maps a published name or pattern to a new one before cleaning; the first match wins and `*` carries the matched part across. Write rules in the server's own spelling, hyphens and capitals included:
 
 ```yaml
 version: 4
 servers:
-  cnf:
-    transport: stdio
+  conf:
     command: uvx
     args: [mcp-atlassian]
     description: Confluence pages and search, read-only
-    rename:
-      "get_page_*": "page_*"     # get_page_children -> page_children
-      get_space_page_tree: tree
-    allow_tools: [search, "get_*", "page_*", tree]
+    rename_tools:
+      "confluence-get-page-*": "page_*"   # confluence-get-page-children -> conf.page_children()
+      "confluence-*": "*"                 # confluence-search-comments -> conf.search_comments()
+    include_tools: [search, "get_*", "page_*"]
 ```
 
-Renaming happens first, then `allow_tools`, and patterns match either the new name or the server's own. Calling a tool by its old name fails with the new name in the error, unless `fuzzy_rename` is on (below).
+The server key is the namespace, so a server whose tools all share a prefix needs one line such as `"browser_*": "*"` to drop it. A new name must be a Python name and not a keyword. Every other key (`include_tools`, `exclude_tools`, `tools` and `proxy_tools`) matches the final name, the one you call. A rule or pattern that matches no tool is a status warning, and two tools that end up with one name fail with both published names in the message until a rule renames one or a filter hides the name. Calling a tool by another spelling fails with its name in the error, unless `accept_upstream_tool_names` is on (below).
 
-Models often write a tool's upstream name, such as `confluence.confluence_search`. With `fuzzy_rename: true` at the top level of the config, a Python call runs when its wrong name means exactly one tool: an earlier spelling of that tool (its upstream or cleaned name) or the server's name written again before it. The reply starts with a notice naming the call to write, and preflight checks the arguments against the tool, so they are never guessed. A name that could mean two tools, or none, fails as before. It is off by default.
+Models often write a tool's upstream name, such as `conf.confluence_search_comments`. With `accept_upstream_tool_names: true` at the top level of the config, a Python call runs when its name means exactly one tool: that tool's upstream name in its cleaned spelling, or the server's name written again before it. The reply starts with a notice naming the call to write, and preflight checks the arguments against the tool, so they are never guessed. A name that could mean two tools, or none, fails as before. It is off by default.
 
 ## Code mode or proxy mode
 
@@ -255,17 +261,15 @@ Proxy mode also lists a server's tools to the client, so the model can call them
 - You want your client's approval prompt on each call to that tool.
 - The agent calls one tool so often that a direct call saves a step. [Usage counts](operations.md#usage-counts) suggest these for you.
 
-`proxy` lists the tools to show, by name or pattern, and puts the server in proxy mode. Everything allowed stays callable from Python as well. `listing` sets how much of each tool the client loads: `compact`, the default, is the first sentence and the argument names; `full` is everything the server sends; `name` is the name alone. `code: false` keeps a tool out of Python, so its every use passes your client's approval:
+`proxy_tools` lists the tools to show, by name or pattern, and puts the server in proxy mode. Every kept tool stays callable from Python as well. `listing` sets how much of each tool the client loads: `compact`, the default, is the first sentence and the argument names; `full` is everything the server sends; `name` is the name alone. `code: false` keeps a tool out of Python, so its every use passes your client's approval:
 
 ```yaml
 version: 4
 servers:
   gh:
-    transport: http
     url: https://api.githubcopilot.com/mcp/
     description: Work GitHub
-    mode: proxy
-    proxy: [get_latest_release, "search_*"]
+    proxy_tools: [get_latest_release, "search_*"]
     tools:
       get_latest_release:
         listing: full

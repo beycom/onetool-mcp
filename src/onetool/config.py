@@ -6,16 +6,26 @@ import base64
 import difflib
 import ipaddress
 import json
+import keyword
 import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from yaml.nodes import MappingNode, Node, SequenceNode
 from yaml.tokens import AliasToken, AnchorToken
 
@@ -83,11 +93,13 @@ def own_reference(name: str) -> re.Pattern[str]:
 PROJECT_REFERENCE = own_reference(PROJECT)
 CLIENT_REFERENCE = own_reference(CLIENT)
 PORT_REFERENCE = own_reference(PORT)
+SECRET_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Where OneTool's own variables resolve in a server entry.
+LAUNCH_KEYS = ("args", "env", "cwd", "on_close")
 
 
 class ToolCuration(StrictModel):
     description: str | None = None
-    enabled: bool = True
     listing: Listing | None = None
     code: bool = True
     read_only: bool | None = None
@@ -105,26 +117,54 @@ class Server(StrictModel):
     tools: dict[str, ToolCuration] = Field(default_factory=dict)
     include_tags: list[str] | None = None
     exclude_tags: list[str] | None = None
-    allow_tools: list[str] | None = None
-    naming: Literal["clean", "as_is"] = "clean"
-    rename: dict[str, str] = Field(default_factory=dict)
+    # Matched against the name the server publishes; every later key sees the final name.
+    rename_tools: dict[str, str] = Field(default_factory=dict)
+    include_tools: list[str] | None = None
+    exclude_tools: list[str] | None = None
     mode: Mode | None = None
-    proxy: list[str] | None = None
+    proxy_tools: list[str] | None = None
     listing: Listing = "compact"
     share: Share = "gateway"
 
     @model_validator(mode="before")
     @classmethod
-    def project_share(cls, data: Any) -> Any:
-        """A server naming ${ONETOOL_PROJECT} gets one instance per project by default."""
+    def secrets_to_env(cls, data: Any) -> Any:
+        """`secrets: [NAME]` is `env: {NAME: ${NAME}}`: the child gets that secret under its
+        own name, and it resolves, masks and is reported like any reference."""
+        if not isinstance(data, dict) or "secrets" not in data:
+            return data
+        names = data["secrets"]
+        if not isinstance(names, list) or not all(
+            isinstance(name, str) and SECRET_NAME.fullmatch(name) for name in names
+        ):
+            raise ValueError("secrets: a list of variable names, such as [BRAVE_API_KEY]")
+        if getattr(cls, "transport", None) == "http" and data.get("command") is None:
+            raise ValueError("secrets needs a command: a server OneTool does not start has no env")
+        env = dict(data.get("env") or {})
+        if clash := sorted(set(names) & set(env)):
+            raise ValueError(f"{', '.join(clash)}: in both secrets and env; keep one")
+        if own := sorted(set(names) & {PROJECT, CLIENT, PORT}):
+            raise ValueError(f"{', '.join(own)}: OneTool's own variable, not a secret")
+        rest = {key: value for key, value in data.items() if key != "secrets"}
+        return {**rest, "env": {**env, **{name: f"${{{name}}}" for name in names}}}
+
+    @model_validator(mode="before")
+    @classmethod
+    def implied_share(cls, data: Any) -> Any:
+        """With no `share`, a server whose launch uses ${ONETOOL_CLIENT} gets one instance
+        per client, and one using ${ONETOOL_PROJECT} one per project. Only the keys where
+        the variables resolve count, so a description naming one changes nothing."""
         if isinstance(data, dict) and "share" not in data:
-            if PROJECT_REFERENCE.search(json.dumps(data, default=str)):
+            launch = json.dumps([data.get(key) for key in LAUNCH_KEYS], default=str)
+            if CLIENT_REFERENCE.search(launch):
+                return {**data, "share": "client"}
+            if PROJECT_REFERENCE.search(launch):
                 return {**data, "share": "project"}
         return data
 
     def effective_mode(self, default: Mode) -> Mode:
-        """Its own mode; a `proxy` list implies proxy mode; else the top-level `default`."""
-        return self.mode or ("proxy" if self.proxy is not None else default)
+        """Its own mode; a `proxy_tools` list implies proxy mode; else the top-level `default`."""
+        return self.mode or ("proxy" if self.proxy_tools is not None else default)
 
     @field_validator("tools")
     @classmethod
@@ -133,24 +173,24 @@ class Server(StrictModel):
             raise ValueError("tool names must not be empty")
         return value
 
-    @field_validator("allow_tools", "proxy")
+    @field_validator("include_tools", "exclude_tools", "proxy_tools")
     @classmethod
     def nonempty_patterns(cls, value: list[str] | None) -> list[str] | None:
         if value is not None and any(not name.strip() for name in value):
             raise ValueError("names and patterns must not be empty")
         return value
 
-    @field_validator("rename")
+    @field_validator("rename_tools")
     @classmethod
     def rename_rules(cls, value: dict[str, str]) -> dict[str, str]:
         for source, target in value.items():
             stars = source.count("*")
             if not source.strip() or stars > 1 or target.count("*") > stars:
                 raise ValueError(
-                    "rename: at most one * per side; a target * needs one in its pattern"
+                    "rename_tools: at most one * per side; a target * needs one in its pattern"
                 )
-            if not target.replace("*", "x").isidentifier():
-                raise ValueError("rename targets must be Python names")
+            if not target.replace("*", "x").isidentifier() or keyword.iskeyword(target):
+                raise ValueError(f"rename_tools: {target!r} is not a Python name")
         return value
 
     enabled: bool = True
@@ -163,7 +203,7 @@ InheritEnv = bool | list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$
 
 
 class StdioServer(Server):
-    transport: Literal["stdio"]
+    transport: ClassVar[str] = "stdio"  # Inferred: a command and no url.
     command: Annotated[str, Field(min_length=1)]
     args: list[str] = Field(default_factory=list)
     cwd: str | None = None
@@ -178,6 +218,14 @@ class StdioServer(Server):
         return literal_command(value)
 
 
+def server_kind(value: Any) -> str | None:
+    """A url makes an entry HTTP, a command without one stdio; FastMCP's own MCP config
+    infers it the same way, but its models are not strict, so OneTool cannot reuse them."""
+    if isinstance(value, dict):
+        return "http" if "url" in value else "stdio" if "command" in value else None
+    return getattr(value, "transport", None)
+
+
 def literal_command(value: str) -> str:
     if not value.strip() or "${" in value or "\x00" in value:
         raise ValueError("command must be a literal executable name or path")
@@ -185,7 +233,7 @@ def literal_command(value: str) -> str:
 
 
 class HttpServer(Server):
-    transport: Literal["http"]
+    transport: ClassVar[str] = "http"  # Inferred: a url, with or without a command.
     url: str
     headers: dict[str, str] = Field(default_factory=dict)
     auth: Annotated[OAuthConfig | BasicAuth, Field(discriminator="type")] | None = None
@@ -200,6 +248,19 @@ class HttpServer(Server):
     @classmethod
     def command_not_blank(cls, value: str | None) -> str | None:
         return None if value is None else literal_command(value)
+
+    @field_validator("auth", mode="before")
+    @classmethod
+    def auth_shorthand(cls, value: Any) -> Any:
+        """`auth: oauth` is `{type: oauth}` with the server's default scopes."""
+        if value == "oauth":
+            return {"type": "oauth"}
+        if isinstance(value, str):
+            raise ValueError(
+                "write auth: oauth, {type: oauth, scopes: [...]} or "
+                "{type: basic, username: ..., password: ...}"
+            )
+        return value
 
     @model_validator(mode="after")
     def auth_conflict(self) -> Self:
@@ -216,6 +277,16 @@ class HttpServer(Server):
         if self.command is not None and host not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("a server OneTool starts must have a localhost url")
         return self
+
+
+ServerEntry = Annotated[
+    Annotated[StdioServer, Tag("stdio")] | Annotated[HttpServer, Tag("http")],
+    Discriminator(
+        server_kind,
+        custom_error_type="server_kind",
+        custom_error_message="give a url (HTTP) or a command (stdio)",
+    ),
+]
 
 
 class Execution(StrictModel):
@@ -292,12 +363,12 @@ class GatewayConfig(StrictModel):
     mode: Mode = "code"
     # How search hits and server listings show arguments: names, or each one's meaning.
     search_return_args: Literal["names", "full"] = "names"
-    # Run a call whose name is a known wrong spelling of exactly one tool, with a notice.
-    fuzzy_rename: bool = False
+    # Run a call written with a tool's upstream name, or its server's name twice, with a notice.
+    accept_upstream_tool_names: bool = False
     # Answer tool lists and search from a small cache, and start a server on first use.
     fast_start: bool = True
     version: int
-    servers: dict[str, Annotated[StdioServer | HttpServer, Field(discriminator="transport")]]
+    servers: dict[str, ServerEntry]
     execution: Execution = Field(default_factory=Execution)
     session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -319,7 +390,7 @@ class GatewayConfig(StrictModel):
                 not item.code for item in server.tools.values()
             ):
                 raise ValueError(
-                    "code: false needs the server in proxy mode (mode: proxy or a proxy list); "
+                    "code: false needs the server in proxy mode (mode: proxy or proxy_tools); "
                     "otherwise nothing could call the tool"
                 )
         return self
@@ -379,18 +450,19 @@ def _schema_error(
 
 
 def _hint(item: Any) -> str:
-    """What to write instead: the nearest key, the allowed values, or the transport."""
+    """What to write instead: the nearest key, the allowed values, or a url or command."""
     kind, context = item["type"], item.get("ctx") or {}
     if kind == "extra_forbidden" and item["loc"]:
-        near = difflib.get_close_matches(str(item["loc"][-1]), sorted(_KEYS), n=1)
+        name = str(item["loc"][-1])
+        near = difflib.get_close_matches(name, sorted(_KEYS - {name}), n=1)
         return f" (did you mean {near[0]}?)" if near else " (not a known key)"
     if kind == "literal_error" and "expected" in context:
         return f" (use {context['expected']})"
     if kind == "value_error" and "error" in context:
         # Only OneTool's own validators raise these, with messages that hold no input.
         return f" ({context['error']})"
-    if kind in {"union_tag_not_found", "union_tag_invalid"}:
-        return " (write transport: stdio or transport: http)"
+    if kind == "server_kind":
+        return " (give a url (HTTP) or a command (stdio))"
     return ""
 
 
@@ -643,7 +715,8 @@ def own_scoped(server: StdioServer | HttpServer) -> None:
             f"${{{PROJECT}}} is for stdio servers: a started HTTP server is one process for "
             "every project"
         )
-    if server.share == "gateway":
+    launch = json.dumps([getattr(server, key, None) for key in LAUNCH_KEYS])
+    if server.share == "gateway" and PROJECT_REFERENCE.search(launch):
         raise ConfigError(
             f"${{{PROJECT}}} needs share: project or client; with share: gateway one instance "
             "serves every project"
@@ -762,7 +835,11 @@ def requirements(config: LoadedConfig) -> dict[str, str]:
 
     report = {}
     for name, template in config.templates.items():
-        names = sorted(set(REFERENCE.findall(template.model_dump_json())), key=lambda m: m[0])
+        found = set(REFERENCE.findall(template.model_dump_json()))
+        # OneTool's own variables get their values per instance, never from the user.
+        names = sorted(
+            (m for m in found if m[0] not in {PROJECT, CLIENT, PORT}), key=lambda m: m[0]
+        )
 
         def state(variable: str, default: str) -> str:
             if config.variables and config.variables.present(variable):
@@ -790,11 +867,15 @@ def requirements(config: LoadedConfig) -> dict[str, str]:
 def warnings(model: GatewayConfig) -> list[str]:
     """Settings that load but will not do what they seem to: for check-config."""
     found = []
+    if "mode" in model.model_fields_set and model.mode == "code":
+        found.append("mode: code is the default; remove it")
     for name, server in model.servers.items():
         if server.enabled and not server.description:
             found.append(f"servers.{name}: no description; the model sees only the name")
-        if server.mode == "code" and server.proxy is not None:
-            found.append(f"servers.{name}.proxy: has no effect with mode: code")
+        if server.mode == "proxy" and server.proxy_tools is not None:
+            found.append(f"servers.{name}.mode: proxy is implied by proxy_tools; remove it")
+        if server.mode == "code" and server.proxy_tools is not None:
+            found.append(f"servers.{name}.proxy_tools: has no effect with mode: code")
         if server.effective_mode(model.mode) != "proxy":
             if "listing" in server.model_fields_set:
                 found.append(f"servers.{name}.listing: has no effect outside proxy mode")

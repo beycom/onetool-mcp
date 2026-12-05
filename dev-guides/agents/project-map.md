@@ -12,7 +12,7 @@ All code is in `src/onetool`. Follow the nearest owning module rather than addin
 | `catalog.py` | The provider over every backend's kept list; name collisions | `test_gateway.py`, `test_proxy.py` |
 | `protection.py` | Both redactors, their one writer and the walker that masks values, results and errors | `test_redaction.py`, `test_secrets.py` |
 | `status.py` | The gateway, server and sandbox status reports | `test_gateway.py`, `test_operations.py` |
-| `names.py` | Clean, rename, allow and curate each server's tool names; `split` finds a tool's server | `test_names.py`, `test_descriptions.py` |
+| `names.py` | Rename, clean, filter and curate each server's tool names; `split` finds a tool's server | `test_names.py`, `test_descriptions.py` |
 | `cache.py` | The fast-start tool-list cache | `test_fast_start.py` |
 | `shared.py` | The shared gateway's discovery file, lock and token, and the attach proxy | `test_shared.py` |
 | `listing.py` | Proxy-mode listing | `test_proxy.py` |

@@ -36,7 +36,6 @@ async def run_case(python: str, fixture: Path, sigint: bool) -> None:
                     "version": 4,
                     "servers": {
                         "alpha": {
-                            "transport": "stdio",
                             "command": python,
                             "args": [str(fixture), "--events", str(events)],
                         }

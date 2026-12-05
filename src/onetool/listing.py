@@ -44,14 +44,11 @@ class Listed(Provider):
 
     def why(self, backend: Backend, name: str) -> str | None:
         """Why the server lists this kept tool, or None when it does not. Copies nothing."""
-        if backend.config.proxy is None:
+        if backend.config.proxy_tools is None:
             return "mode: proxy"
         member = unprefixed(name, backend.name)
-        original = backend.renamed.get(member, member)
-        rule = next(
-            (rule for rule in backend.config.proxy if matches(rule, member, original)), None
-        )
-        return None if rule is None else f"proxy: {rule}"
+        rule = next((rule for rule in backend.config.proxy_tools if matches(rule, member)), None)
+        return None if rule is None else f"proxy_tools: {rule}"
 
     def reasons(self, backend: Backend) -> dict[str, str]:
         """{name: why} for each tool the server lists, from its kept list."""
@@ -161,7 +158,16 @@ class Listed(Provider):
 
     def settings(self) -> dict[str, Any]:
         """Everything in the config that decides what proxy mode lists."""
-        keys = ("mode", "proxy", "listing", "tools", "allow_tools", "naming", "rename", "enabled")
+        keys = (
+            "mode",
+            "proxy_tools",
+            "listing",
+            "tools",
+            "include_tools",
+            "exclude_tools",
+            "rename_tools",
+            "enabled",
+        )
         return {
             name: {key: getattr(backend.config, key) for key in keys}
             for name, backend in self.gateway.backends.items()

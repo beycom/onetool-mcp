@@ -71,3 +71,16 @@ def test_protection_refresh_is_the_one_writer_of_both_value_sets() -> None:
     failed = protection.sanitize_error(failed.model_copy(update={"is_error": True}))
     assert failed.content[0].text == "bad [redacted]"  # type: ignore[union-attr]
     assert failed.structured_content == {"[redacted]": "y"}
+
+
+async def test_a_secrets_list_passes_each_secret_under_its_own_name(tmp_path: Path) -> None:
+    secret = "listed-secret-value"
+    data = {"servers": {"alpha": stdio(secrets=["ONETOOL_FIXTURE_SECRET"])}}
+    plain_secrets(tmp_path, ONETOOL_FIXTURE_SECRET=secret)
+    async with connected(tmp_path, data) as (client, _, stderr):
+        failed = await execute(client, "return await alpha.fail_secret()", raise_on_error=False)
+        status = await client.call_tool("onetool_get_status", {})
+    text = str(failed.content)
+    assert failed.is_error and "[redacted]" in text and "no-secret" not in text, "it arrived"
+    for sink in [text, str(status), stderr.read_text()]:
+        assert secret not in sink

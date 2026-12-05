@@ -314,7 +314,7 @@ class Discovery:
             )
         new = backend.former.get(member)
         if new is not None:
-            return f"{name} is now named {server}_{new}; call it as await {server}.{new}(...)"
+            return f"{name} is named {server}_{new} here; call it as await {server}.{new}(...)"
         return None
 
     def dotted(self, name: str) -> str:
@@ -491,8 +491,8 @@ class Discovery:
         return data
 
     def fuzzy(self, tools: Iterable[str]) -> dict[str, str]:
-        """`fuzzy_rename`'s {wrong name: tool} for these tools; empty unless it is on."""
-        if not self.gateway.config.model.fuzzy_rename:
+        """`accept_upstream_tool_names`' {wrong name: tool} for these tools; empty when off."""
+        if not self.gateway.config.model.accept_upstream_tool_names:
             return {}
         return aliases(tools, {name: b.former for name, b in self.gateway.backends.items()})
 

@@ -203,7 +203,6 @@ async def test_auth_storage_unavailable_does_not_break_healthy_server(tmp_path: 
     servers = {
         "alpha": stdio(),
         "auth": {
-            "transport": "http",
             "url": "http://127.0.0.1:1/mcp",
             "auth": {"type": "oauth", "scopes": ["read"]},
         },
@@ -333,7 +332,6 @@ async def test_status_retains_redacted_error_text(tmp_path: Path) -> None:
         {
             "servers": {
                 "down": {
-                    "transport": "stdio",
                     "command": f"/missing/{secret}",
                     "env": {"TOKEN": secret},
                 }
@@ -499,7 +497,6 @@ async def test_a_pending_sign_in_does_not_hold_up_a_reload(tmp_path: Path) -> No
     initialize stands in for the sign-in."""
     marker = str(tmp_path)
     hang = {
-        "transport": "stdio",
         "command": sys.executable,
         "args": ["-c", "import time; time.sleep(60)", marker],
         "enabled": False,
@@ -529,7 +526,7 @@ async def test_a_server_that_never_started_closes_quietly(tmp_path: Path) -> Non
     """Disable, restart and shutdown close a failed connection without raising (F40)."""
     servers = {
         "alpha": stdio(),
-        "down": {"transport": "stdio", "command": "/missing/owned-command"},
+        "down": {"command": "/missing/owned-command"},
     }
     async with local(tmp_path, {"servers": servers}) as (client, _, _):
         for action in ["enable", "disable", "restart"]:
@@ -547,7 +544,7 @@ def test_backend_owns_its_state_transitions(tmp_path: Path) -> None:
     from onetool.gateway import build_gateway
 
     config = tmp_path / "config.yaml"
-    missing = {"transport": "stdio", "command": str(tmp_path / "no-such-server")}
+    missing = {"command": str(tmp_path / "no-such-server")}
     servers = {"alpha": stdio(), "gone": missing}
     config.write_text(yaml.safe_dump({"version": 4, "servers": servers}))
 
@@ -599,7 +596,7 @@ async def test_failure_category_comes_from_the_owning_server(tmp_path: Path) -> 
 
 
 async def test_status_help_and_controls(tmp_path: Path) -> None:
-    servers = {"alpha": stdio(proxy=["add"], allow_tools=["add", "echo"]), "idle": stdio()}
+    servers = {"alpha": stdio(proxy_tools=["add"], include_tools=["add", "echo"]), "idle": stdio()}
     data = {"servers": servers, "session": {"max_memory_bytes": 50_000_000}}
     async with local(tmp_path, data) as (client, config, _):
         listed = {tool.name for tool in await client.list_tools()}

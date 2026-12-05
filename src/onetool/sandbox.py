@@ -375,7 +375,7 @@ class Execution:
         self.state = state
         self.limit = gateway.config.model.execution.max_tool_calls
         self.tools: dict[str, Any] = {}
-        self.aliases: dict[str, str] = {}  # fuzzy_rename: {wrong name: tool}
+        self.aliases: dict[str, str] = {}  # accept_upstream_tool_names: {wrong name: tool}
         self.catalog_loaded = False
         self.catalog_lock = asyncio.Lock()
         self.pending: dict[asyncio.Task[Any], str] = {}
@@ -495,8 +495,8 @@ class Execution:
             raise
 
     def renamed(self, name: str) -> str:
-        """`fuzzy_rename`: the one tool a wrong name means, counted as a stumble and named
-        in a notice so the next call is written right."""
+        """`accept_upstream_tool_names`: the one tool a wrong name means, counted as a
+        stumble and named in a notice so the next call is written right."""
         discovery, target = self.gateway.discovery, self.aliases[name]
         self.gateway.stats.stumble(discovery.kind(name), name)
         self.state.capture(
@@ -507,7 +507,7 @@ class Execution:
         return target
 
     def checkable(self) -> dict[str, Any]:
-        """The tools preflight checks calls against: a fuzzy_rename wrong name is checked as
+        """The tools preflight checks calls against: an accepted upstream name is checked as
         the tool it means, arguments included."""
         return {**self.tools, **{alias: self.tools[tool] for alias, tool in self.aliases.items()}}
 

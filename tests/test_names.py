@@ -1,4 +1,4 @@
-"""Clean names, rename rules, wildcard allow lists, kept tool lists and the ot namespace."""
+"""Rename then clean, include and exclude filters, kept tool lists and the ot namespace."""
 
 import json
 from pathlib import Path
@@ -6,11 +6,12 @@ from typing import Any
 
 from test_gateway import eventually, execute, local, stdio
 
-from onetool.names import aliases, clean, rename, shared_prefix, split, unprefixed
+from onetool.names import aliases, clean, rename, split, unprefixed
 
 
 def vendor(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
-    server = stdio(events, **overrides)
+    """The vendor fixture, with the one rule that drops its `acme_` prefix unless overridden."""
+    server = stdio(events, **{"rename_tools": {"acme_*": "*"}, **overrides})
     server["args"] = [*server["args"], "--vendor"]
     return server
 
@@ -24,44 +25,43 @@ def dispatched(events: Path) -> list[str]:
 
 
 def test_clean_rules() -> None:
-    names = ["acme_getPage", "acme_list-items", "acme_HTTPStatus"]
-    assert clean(names, "clean") == {
-        "acme_getPage": "get_page",
-        "acme_list-items": "list_items",
-        "acme_HTTPStatus": "http_status",
-    }
-    assert clean(names, "as_is")["acme_list-items"] == "acme_list_items"
-    # Two tools keep their verb; a remainder that is not a Python name keeps the prefix.
-    assert shared_prefix(["get_weather", "get_forecast"]) == ""
-    assert shared_prefix(["x_a", "x_b", "x_1"]) == ""
+    assert clean("acme_getPage") == "acme_get_page"
+    assert clean("list-items") == "list_items"
+    assert clean("HTTPStatus") == "http_status"
     assert rename("get_page_children", {"get_page_*": "page_*", "get_*": "x_*"}) == "page_children"
     assert rename("tree", {"get_*": "x_*", "tree": "outline"}) == "outline"
 
 
-async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Path) -> None:
+async def test_names_are_the_published_name_cleaned_after_rename_tools(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    servers = {"acme": vendor(events), "raw": vendor(naming="as_is")}
+    # A rule matches the published name only: the cleaned spelling `acme_get_page` matches
+    # no tool, and the hyphen in `acme_list-items` must be written.
+    rules = {"acme_list-items": "items", "acme_get_page": "page", "acme-*": "*"}
+    servers = {"acme": vendor(events), "raw": vendor(rename_tools=rules)}
     async with local(tmp_path, {"servers": servers}) as (client, _, _):
         found = (
             await client.call_tool("search", {"query": "page", "detail": "names", "limit": 20})
         ).data
-        assert {"acme_get_page", "acme_get_page_children", "raw_acme_getPage"} <= set(
+        assert {"acme_get_page", "acme_get_page_children", "raw_acme_get_page"} <= set(
             found["tools"]
         )
         assert (await execute(client, 'return await acme.list_items(value="v")')).data == {
             "tool": "acme_list-items",
             "value": "v",
         }
-        assert (await execute(client, "return await raw.acme_list_items()")).data["tool"] == (
+        assert (await execute(client, "return await raw.items()")).data["tool"] == (
             "acme_list-items"
         )
         status = await client.call_tool("onetool_get_status", {})
         assert "renamed" not in status.data["servers"]["acme"], "renames are in the detail"
+        for rule in ["acme_get_page", "acme-*"]:
+            assert f"raw: rename_tools matches nothing: {rule}" in status.data["warnings"]
         detail = await client.call_tool("onetool_servers", {"action": "describe", "name": "acme"})
         assert detail.data["renamed"]["get_page"] == "acme_getPage"
         overview = (await client.call_tool("help", {})).structured_content
-        # Compact JSON bytes: 1,225 before the overview left out renames and status detail.
-        assert len(json.dumps(overview, separators=(",", ":"))) <= 800
+        # Compact JSON bytes: 1,225 before the overview left out renames and status detail;
+        # 817 with raw's two rule warnings.
+        assert len(json.dumps(overview, separators=(",", ":"))) <= 850
         python = await execute(client, 'return await ot.describe_tool("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"
@@ -69,7 +69,8 @@ async def test_default_names_are_clean_and_as_is_only_fixes_hyphens(tmp_path: Pa
 
 async def test_rename_rules_and_old_names_are_refused(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    server = vendor(events, rename={"get_page_*": "page_*", "search": "find"})
+    rules = {"acme_get_page_*": "page_*", "acme_search": "find", "acme_*": "*"}
+    server = vendor(events, rename_tools=rules)
     async with local(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
         assert (await execute(client, "return await acme.find()")).data["tool"] == "acme_search"
         names = (await client.call_tool("help", {"query": "acme", "detail": "names"})).data
@@ -77,12 +78,12 @@ async def test_rename_rules_and_old_names_are_refused(tmp_path: Path) -> None:
         assert (await execute(client, "return await acme.find()")).data["tool"] == "acme_search"
         before = dispatched(events)
         for code in [
-            "return await acme.search()",
-            'return await call_tool("acme_search", {})',
-            "return await acme.get_page_children()",
+            "return await acme.acme_search()",
+            'return await call_tool("acme_acme_search", {})',
+            "return await acme.acme_get_page_children()",
         ]:
             refused = await execute(client, code, raise_on_error=False)
-            assert refused.is_error and "is now named" in str(refused.content), code
+            assert refused.is_error and "is named" in str(refused.content), code
         direct = await client.call_tool("acme_search", {}, raise_on_error=False)
         assert direct.is_error
         assert dispatched(events) == before, "an old name never reaches the server"
@@ -103,11 +104,11 @@ def test_fuzzy_aliases_name_exactly_one_tool() -> None:
     assert aliases(["acme_acme_x", "acme_x"], {"acme": {}}) == {"acme_acme_acme_x": "acme_acme_x"}
 
 
-async def test_fuzzy_rename_runs_the_one_tool_a_wrong_name_means(tmp_path: Path) -> None:
-    """`fuzzy_rename: true`: the upstream name, as a dot call or through call_tool, runs that
-    tool once and says what to write; an unknown name still runs nothing."""
+async def test_accepted_upstream_names_run_the_one_tool_they_mean(tmp_path: Path) -> None:
+    """`accept_upstream_tool_names: true`: the upstream name, as a dot call or through
+    call_tool, runs that tool once and says what to write; an unknown name runs nothing."""
     events = tmp_path / "events.jsonl"
-    data = {"fuzzy_rename": True, "servers": {"acme": vendor(events)}}
+    data = {"accept_upstream_tool_names": True, "servers": {"acme": vendor(events)}}
     async with local(tmp_path, data) as (client, _, _):
         for code in [
             "return await acme.acme_search()",
@@ -128,33 +129,44 @@ async def test_fuzzy_rename_runs_the_one_tool_a_wrong_name_means(tmp_path: Path)
 
 
 async def test_names_that_collide_fail_with_both_originals(tmp_path: Path) -> None:
-    server = vendor(rename={"search": "get_page"})
-    async with local(tmp_path, {"servers": {"acme": server}}) as (client, _, _):
+    clash = {"acme_search": "get_page", "acme_*": "*"}
+    servers = {
+        "acme": vendor(rename_tools=clash),
+        # A rule for one of the two fixes it, and so does excluding the name they share.
+        "fixed": vendor(rename_tools={"acme_getPage": "page", **clash}),
+        "hidden": vendor(rename_tools=dict(clash), exclude_tools=["get_page"]),
+    }
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
         result = await execute(client, "return await acme.get_page()", raise_on_error=False)
         text = str(result.content) + str(
             (await client.call_tool("onetool_get_status", {})).data["servers"]["acme"]
         )
         assert result.is_error
         assert "acme_getPage" in text and "acme_search" in text
+        assert (await execute(client, "return await fixed.page()")).data["tool"] == "acme_getPage"
+        fixed = await execute(client, "return await fixed.get_page()")
+        assert fixed.data["tool"] == "acme_search"
+        kept = await execute(client, "return await hidden.list_items()")
+        assert kept.data["tool"] == "acme_list-items"
 
 
-async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) -> None:
+async def test_include_and_exclude_tools_and_no_dispatch_when_hidden(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    server = vendor(events, allow_tools=["get_*", "acme_announce", "nothing_*"])
+    server = vendor(
+        events,
+        include_tools=["get_*", "announce", "acme_announce", "nothing_*"],
+        exclude_tools=["get_page_children", "delete_*"],
+    )
     log = tmp_path / "gateway.log"
-    servers = {"acme": server, "alpha": stdio(allow_tools=["add"])}
+    servers = {"acme": server, "alpha": stdio(include_tools=["add"])}
     data = {"servers": servers, "logging": {"file": str(log), "format": "json"}}
     async with local(tmp_path, data) as (client, _, _):
-        # allow_tools hides tools only: a server's resources and prompts stay visible.
+        # The filters hide tools only: a server's resources and prompts stay visible.
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert [str(r.uri) for r in await client.list_resources()] == ["fixture://alpha/value"]
         assert [p.name for p in await client.list_prompts()] == ["alpha_greeting"]
         names = await execute(client, 'return await ot.list_tools("acme.*", "names")')
-        assert json.loads(names.content[0].text) == [
-            "acme_announce",
-            "acme_get_page",
-            "acme_get_page_children",
-        ]
+        assert json.loads(names.content[0].text) == ["acme_announce", "acme_get_page"]
         # A bare server name gives that server's tools; a name that is neither still gives [].
         bare = await execute(client, 'return await ot.list_tools("acme", "names")')
         assert bare.content[0].text == names.content[0].text
@@ -164,6 +176,7 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
             "return await acme.delete_page()",
             'return await call_tool("acme_delete_page", {})',
             'return await call_tool("acme_acme_delete_page", {})',
+            "return await acme.get_page_children()",
         ]:
             assert (await execute(client, code, raise_on_error=False)).is_error, code
         assert (await client.call_tool("acme_delete_page", {}, raise_on_error=False)).is_error
@@ -177,7 +190,10 @@ async def test_wildcard_allow_tools_and_no_dispatch_when_hidden(tmp_path: Path) 
 
         await eventually(exposed)
         status = (await client.call_tool("onetool_get_status", {})).data
-        assert "acme: allow_tools matches nothing: nothing_*" in status["warnings"]
+        # A pattern matches the final name only; the published `acme_announce` matches nothing.
+        for rule in ["nothing_*", "acme_announce"]:
+            assert f"acme: include_tools matches nothing: {rule}" in status["warnings"]
+        assert "acme: exclude_tools matches nothing: delete_*" not in status["warnings"]
     changes = [json.loads(line) for line in log.read_text().splitlines() if "tools_changed" in line]
     assert [(item["server"], item["tool"]) for item in changes] == [("acme", "+get_extra")]
 
@@ -263,7 +279,7 @@ async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
 async def test_a_tool_on_an_unavailable_server_names_the_state(tmp_path: Path) -> None:
     servers = {
         "alpha": stdio(),
-        "down": {"transport": "stdio", "command": "/missing/owned-command"},
+        "down": {"command": "/missing/owned-command"},
         "off": stdio(enabled=False),
     }
     async with local(tmp_path, {"servers": servers}) as (client, _, _):
@@ -305,22 +321,16 @@ def test_split_takes_the_longest_server_that_prefixes_the_name() -> None:
     assert unprefixed("a_b_add", "a_b") == "add"
 
 
-async def test_a_new_prefix_breaking_tool_is_logged(tmp_path: Path) -> None:
-    """A tool without the shared prefix renames the others, and says so."""
-    data = {
-        "servers": {"acme": vendor()},
-        "logging": {"file": "runtime/logs/onetool.log", "format": "json"},
-    }
-    async with local(tmp_path, data) as (client, _, _):
-        assert (await execute(client, "return await acme.search()")).data["tool"] == "acme_search"
-        await execute(client, "return await acme.add_unprefixed()")
+async def test_a_tool_the_server_adds_changes_no_other_name(tmp_path: Path) -> None:
+    """Names depend on each tool's own published name, never on the server's other tools."""
+    async with local(tmp_path, {"servers": {"raw": vendor(rename_tools={})}}) as (client, _, _):
+        searched = await execute(client, "return await raw.acme_search()")
+        assert searched.data["tool"] == "acme_search"
+        await execute(client, "return await raw.acme_add_unprefixed()")
 
-        async def renamed() -> bool:
-            result = await execute(client, "return await acme.acme_search()", raise_on_error=False)
-            return not result.is_error and result.data["tool"] == "acme_search"
+        async def added() -> bool:
+            result = await execute(client, "return await raw.other_tool()", raise_on_error=False)
+            return not result.is_error
 
-        await eventually(renamed)
-    log = tmp_path / "runtime" / "logs" / "onetool.log"
-    changes = [json.loads(line) for line in log.read_text().splitlines() if "names_changed" in line]
-    assert changes and changes[0]["severity"] == "WARNING"
-    assert "search->acme_search" in changes[0]["tool"]
+        await eventually(added)
+        assert (await execute(client, "return await raw.acme_search()")).data == searched.data

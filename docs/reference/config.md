@@ -16,7 +16,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `mode` | `code` | `proxy` puts every server without its own `mode` in proxy mode |
 | `fast_start` | `true` | Answer tool lists and search from the [cache](../learn/operations.md#fast-start) |
 | `client_hints` | `true` | See [client hints](#client-hints) |
-| `fuzzy_rename` | `false` | Run a Python call whose wrong name means exactly one tool, with a notice naming the right call; see [fix awkward names](../learn/servers.md#choose-which-tools-the-model-sees) |
+| `accept_upstream_tool_names` | `false` | Run a Python call written with a tool's upstream name, or with its server's name twice, when it means exactly one tool, with a notice naming the right call; see [fix awkward names](../learn/servers.md#choose-which-tools-the-model-sees) |
 | `search_return_args` | `names` | `full` lists every argument in search hits and server listings, with its type, whether it is required or its default, and the first sentence of its description; a description you wrote wins. A search reply stays near 4,000 characters, so fewer hits fit: on the fixture servers the median reply is 871 bytes either way and the largest grows from 1,923 to 2,089. See [find a tool](../learn/python.md#find-a-tool) |
 | `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server and every started HTTP server. Never masked. |
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
@@ -27,9 +27,10 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 
 ## Servers
 
+An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool when it also has a `command`. An entry with a `command` and no `url` is a stdio server. An entry needs one or the other.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `transport` | required | `stdio` or `http` (Streamable HTTP) |
 | `enabled` | `true` | Include the server |
 | `timeout_seconds` | `30` | Per-call timeout, up to 3,600; also how long OneTool waits for a started HTTP server to listen |
 | `description` | none | One line the model reads first; `check-config` warns when an enabled server has none |
@@ -37,14 +38,14 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `source` | none | Where the server comes from, for you |
 | `fast_start` | top level | Override the top-level `fast_start` |
 | `mode` | top level | `code` or `proxy` |
-| `proxy` | all allowed | Tools to list to the client, by name or `*` pattern; implies `mode: proxy` |
+| `proxy_tools` | all kept | Tools to list to the client, by name or `*` pattern; implies `mode: proxy`, so `check-config` warns when both are set |
 | `listing` | `compact` | How listed tools look: `compact`, `full` or `name` |
-| `naming` | `clean` | `as_is` keeps the server's names apart from hyphens |
-| `rename` | `{}` | Pattern to new name, first match wins; `*` carries the match. At most one `*` on each side, a `*` in the new name needs one in the pattern, and new names must be Python names |
-| `allow_tools` | all | Tools the server may use, by name or `*` pattern |
+| `rename_tools` | `{}` | Published name or pattern to new name, before cleaning; first match wins and `*` carries the match. At most one `*` on each side, a `*` in the new name needs one in the pattern, and new names must be Python names that are not keywords |
+| `include_tools` | all | Tools to keep, by name or `*` pattern |
+| `exclude_tools` | none | Tools to hide, after `include_tools` |
 | `tools` | `{}` | Changes per tool or pattern; see [tool entries](#tool-entries) |
 | `include_tags`, `exclude_tags` | none | Filter tools by the server's tags |
-| `share` | `gateway`; `project` when the server uses `${ONETOOL_PROJECT}` | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). With `shared.enabled: false` it has no effect at run time, but it is still validated: `${ONETOOL_CLIENT}` needs `client`, and `${ONETOOL_PROJECT}` refuses `gateway` |
+| `share` | `gateway`; `client` when the server's `args`, `env`, `cwd` or `on_close` use `${ONETOOL_CLIENT}`, else `project` when they use `${ONETOOL_PROJECT}` | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). With `shared.enabled: false` it has no effect at run time, but it is still validated: `${ONETOOL_CLIENT}` needs `client`, and `${ONETOOL_PROJECT}` refuses `gateway` |
 
 **Stdio only:**
 
@@ -54,6 +55,7 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | `args` | `[]` | Arguments, passed without a shell |
 | `cwd` | none | The child's working folder, relative to the folder of the config file that declares it, or starting `~/`. On a shared gateway, a `share: client` server with a `cwd` runs in a temporary subfolder of it per client, removed with everything in it when that client's instance closes. An argument that names an existing file or folder in `cwd` is passed as its full path, so it is still found from the subfolder |
 | `env` | `{}` | Extra environment variables for the child |
+| `secrets` | none | Names of secrets, such as `[BRAVE_API_KEY]`, each passed to the child under its own name; the same as `env: {NAME: ${NAME}}`, and a name may not also be in `env` |
 | `inherit_env` | `false` | `true` passes OneTool's whole environment to the child; a list of names (letters, digits and underscores, not starting with a digit), such as `[SSH_AUTH_SOCK]`, passes just those that are set, masked like secrets |
 | `on_close` | none | Arguments for `command`, run without a shell when OneTool closes an instance normally, with its environment and folder, for at most 10 seconds; only the outcome is logged. See [browser servers](../learn/servers.md#browser-servers) |
 
@@ -63,11 +65,11 @@ Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`
 | --- | --- | --- |
 | `url` | required | HTTPS, or HTTP to a loopback address. No user, password or fragment. |
 | `headers` | `{}` | Header values |
-| `auth` | none | `{type: oauth, scopes: [...]}`, or `{type: basic, username, password}`; not beside an `Authorization` header |
+| `auth` | none | `oauth`, or `{type: oauth, scopes: [...]}` to choose scopes, or `{type: basic, username, password}`; not beside an `Authorization` header |
 | `command` | none | Start this [local server](../learn/servers.md#a-local-http-server-onetool-starts) on first use and stop it with OneTool; `url` must then be `localhost`, `127.0.0.1` or `::1` |
-| `args`, `cwd`, `env`, `inherit_env` | as for stdio | How `command` starts; only with `command`. `on_close` is for stdio servers only |
+| `args`, `cwd`, `env`, `secrets`, `inherit_env` | as for stdio | How `command` starts; only with `command`. `on_close` is for stdio servers only |
 
-Patterns in `proxy`, `allow_tools` and `tools` match the cleaned name or the server's own. A `proxy` pattern never shows a tool `allow_tools` hides. A pattern that matches nothing is a status warning.
+A tool's name is its published name after `rename_tools`, with hyphens as underscores and capitals in snake case. Patterns in `include_tools`, `exclude_tools`, `tools` and `proxy_tools` match that final name only. `proxy_tools` never shows a tool a filter hides. A rule or pattern that matches nothing is a status warning.
 
 ## Tool entries
 
@@ -76,7 +78,6 @@ Keys under `tools` are tool names or `*` patterns, without the server name; the 
 | Key | Meaning |
 | --- | --- |
 | `description` | Replaces the server's description everywhere the model sees it, in full |
-| `enabled` | `false` hides the tool |
 | `arguments` | Changes per argument; see below |
 | `listing` | `compact`, `full` or `name`, for this tool in proxy mode |
 | `code` | `false` keeps the tool out of Python; proxy mode only |
@@ -124,7 +125,6 @@ OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them l
 version: 4
 servers:
   files:
-    transport: stdio
     command: mcp-server-filesystem
     args: ["${ONETOOL_PROJECT}"]
     share: project
@@ -134,7 +134,7 @@ With a private gateway it is the folder OneTool started in. On a [shared gateway
 
 Two more names are OneTool's own, filled for each server instance:
 
-- `${ONETOOL_CLIENT}` is the client's ID: on a shared gateway the attach process's, made when it starts, and on a private gateway one per process. It works only in a `share: client` stdio server's `env`, `args` and `cwd`, so one value belongs to one instance; anywhere else is a config error. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
+- `${ONETOOL_CLIENT}` is the client's ID: on a shared gateway the attach process's, made when it starts, and on a private gateway one per process. It works only in a stdio server's `env`, `args` and `cwd`, and gives that server `share: client` unless it sets `share`; another `share`, or the variable anywhere else, is a config error, because one value belongs to one instance. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
 - `${ONETOOL_PORT}` is a free loopback port, chosen when OneTool [starts an HTTP server](../learn/servers.md#a-local-http-server-onetool-starts). It works only in that server's `url` and `args`.
 
 Like `ONETOOL_PROJECT`, neither may be defined in `env` or the secrets file.

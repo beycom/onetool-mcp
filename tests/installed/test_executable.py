@@ -53,7 +53,7 @@ async def test_serve_runs_python_through_the_bundled_worker(tmp_path: Path) -> N
     home = tmp_path / "home with spaces"
     env = bare_environment(home)
     config = home / "config with spaces.yaml"
-    server = {"transport": "stdio", "command": sys.executable, "args": [str(FIXTURE)]}
+    server = {"command": sys.executable, "args": [str(FIXTURE)]}
     config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": server}}))
     transport = StdioTransport(
         executable(), ["serve", "--config", str(config)], env=env, cwd=str(home)

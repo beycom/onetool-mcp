@@ -26,14 +26,14 @@ def config_yaml(data: dict[str, Any], *, shared: bool = False) -> str:
     """A test config with sharing pinned: off unless the test shares, so no test starts a
     background gateway it did not ask for. A `shared.enabled` in `data` wins."""
     pinned = {"enabled": shared, **data.get("shared", {})}
-    return yaml.safe_dump({"version": 4, **data, "shared": pinned})
+    return yaml.safe_dump({"version": 4, **data, "shared": pinned}, sort_keys=False)
 
 
 def stdio(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
     args = [str(FIXTURE.resolve())]
     if events:
         args += ["--events", str(events)]
-    return {"transport": "stdio", "command": sys.executable, "args": args, **overrides}
+    return {"command": sys.executable, "args": args, **overrides}
 
 
 @asynccontextmanager
@@ -160,7 +160,7 @@ async def test_status_is_lazy_and_secret_free(tmp_path: Path) -> None:
         {
             "servers": {
                 "fixture": stdio(events, env={"TOKEN": "private-sentinel"}),
-                "down": {"transport": "stdio", "command": "/does-not-exist-onetool-fixture"},
+                "down": {"command": "/does-not-exist-onetool-fixture"},
             }
         },
     ) as (client, _, stderr):
@@ -262,7 +262,7 @@ async def test_availability(tmp_path: Path) -> None:
         {
             "servers": {
                 "alpha": stdio(),
-                "down": {"transport": "stdio", "command": "/does-not-exist-onetool-fixture"},
+                "down": {"command": "/does-not-exist-onetool-fixture"},
             }
         },
     ) as (client, _, _):
@@ -287,7 +287,6 @@ async def test_loopback_http_upstream(tmp_path: Path) -> None:
     async with http_fixture("--transport", "http", "--events", str(events)) as port:
         servers = {
             "remote": {
-                "transport": "http",
                 "url": f"http://127.0.0.1:{port}/mcp",
                 "headers": {"X-Fixture-Token": "${HTTP_TOKEN}"},
             }

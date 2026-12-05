@@ -2,9 +2,10 @@
 
 It also keeps the server's prompts, resources and resource templates, so listing them never
 starts a server. It holds the least that listing and search need, as the server sent it:
-never anything from the config, results, secrets or logins. The config's naming, allow,
-proxy and listing rules run on it at every start. Several gateway processes may share one
-config folder: each write is atomic, and an unreadable or unknown-format file is ignored.
+never anything from the config, results, secrets or logins. The config's rename_tools,
+filter, proxy_tools and listing rules run on it at every start. Several gateway processes
+may share one config folder: each write is atomic, and an unreadable or unknown-format file
+is ignored.
 """
 
 from __future__ import annotations

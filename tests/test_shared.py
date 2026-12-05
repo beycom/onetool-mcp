@@ -508,7 +508,6 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
 def started(port: int, events: Path, **overrides: Any) -> dict[str, Any]:
     """An HTTP fixture server that OneTool starts itself."""
     return {
-        "transport": "http",
         "url": f"http://127.0.0.1:{port}/mcp",
         "command": sys.executable,
         "args": [str(FIXTURE), "--transport", "http", "--port", str(port), "--events", str(events)],
@@ -776,7 +775,6 @@ async def test_cli_exit_codes(tmp_path: Path) -> None:
 async def test_each_private_gateway_starts_its_server_on_its_own_port(tmp_path: Path) -> None:
     """${ONETOOL_PORT}: two private gateways with one server definition never collide."""
     server = {
-        "transport": "http",
         "url": "http://127.0.0.1:${ONETOOL_PORT}/mcp",
         "command": sys.executable,
         "args": [str(FIXTURE), "--transport", "http", "--port", "${ONETOOL_PORT}"],

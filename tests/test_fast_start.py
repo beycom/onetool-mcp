@@ -46,7 +46,9 @@ async def run(directory: Path, data: dict, code: str | None = None, **secrets: s
 async def test_second_start_needs_no_server_and_the_cache_holds_little(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     data = {
-        "servers": {"alpha": stdio(events, proxy=["add"], env={"ONETOOL_FIXTURE_SECRET": "${KEY}"})}
+        "servers": {
+            "alpha": stdio(events, proxy_tools=["add"], env={"ONETOOL_FIXTURE_SECRET": "${KEY}"})
+        }
     }
     await run(tmp_path, data, f'return await alpha.echo(value="{SECRET}")', KEY="env-" + SECRET)
     stored = json.loads(cache_file(tmp_path).read_text())
@@ -302,11 +304,13 @@ async def test_a_cached_tool_the_server_dropped_says_so(tmp_path: Path) -> None:
     assert gone.is_error and "alpha.extra is no longer offered by alpha" in str(gone.content)
 
 
-async def test_tightening_allow_tools_hides_a_cached_tool_without_a_server(tmp_path: Path) -> None:
+async def test_tightening_include_tools_hides_a_cached_tool_without_a_server(
+    tmp_path: Path,
+) -> None:
     events = tmp_path / "events.jsonl"
     await run(tmp_path, {"servers": {"alpha": stdio(events)}})
     count = started(events)
-    data = {"servers": {"alpha": stdio(events, allow_tools=["echo"])}}
+    data = {"servers": {"alpha": stdio(events, include_tools=["echo"])}}
     async with connected(tmp_path, data) as (client, _, _):
         found = (await client.call_tool("search", {"query": "add", "detail": "names"})).data
         assert "alpha_add" not in str(found)
@@ -320,7 +324,7 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
     logs.mkdir(parents=True)
     # Fill the log to just under its rotation size, so the run forces one rotation.
     (logs / "onetool.log").write_text("x" * (10 * 1024 * 1024 - 2000) + "\n")
-    data = {"servers": {"alpha": stdio(proxy=["add"]), "beta": stdio()}, "logging": LOG}
+    data = {"servers": {"alpha": stdio(proxy_tools=["add"]), "beta": stdio()}, "logging": LOG}
     config = folder / "config with spaces.yaml"
     config.write_text(yaml.safe_dump({"version": 4, **data}))
 

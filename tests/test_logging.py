@@ -20,8 +20,8 @@ def default_log(directory: Path) -> Path:
 
 async def test_log_file_is_readable_and_follows_a_session(tmp_path: Path) -> None:
     servers = {
-        "alpha": stdio(mode="proxy", proxy=["add"]),
-        "down": {"transport": "stdio", "command": "/missing/owned-command", "mode": "proxy"},
+        "alpha": stdio(mode="proxy", proxy_tools=["add"]),
+        "down": {"command": "/missing/owned-command", "mode": "proxy"},
     }
     data = {"servers": servers, "logging": {"file": LOG}}
     async with connected(tmp_path, data) as (client, _, _):

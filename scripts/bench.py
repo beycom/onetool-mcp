@@ -169,9 +169,9 @@ MIB = 1 << 20
 def probe(url: str, size: int) -> None:
     """--probe: one gateway passes one `size`-byte result; print the peak RSS of this
     process's children in MiB. Run in its own process so earlier gateways don't count."""
-    server: dict[str, Any] = {"transport": "http", "url": url}
+    server: dict[str, Any] = {"url": url}
     if url == "stdio":
-        server = {"transport": "stdio", "command": sys.executable, "args": [str(FIXTURE)]}
+        server = {"command": sys.executable, "args": [str(FIXTURE)]}
     with tempfile.TemporaryDirectory() as temporary:
         config = Path(temporary) / "onetool.yaml"
         config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": server}}))

@@ -16,7 +16,6 @@ servers:
   # A local server OneTool starts over stdio. The description is what the model reads
   # first, so say what the server is for.
   time:
-    transport: stdio
     command: uvx
     args: [mcp-server-time]
     description: Current time and time-zone conversion
@@ -24,11 +23,14 @@ servers:
   # A hosted server. Uncomment the block below, then store its token beside this file:
   # onetool secrets init, then onetool secrets set GITHUB_TOKEN.
   # github:
-  #   transport: http
   #   url: https://api.githubcopilot.com/mcp/
   #   description: GitHub repositories, issues and pull requests
   #   headers:
   #     Authorization: Bearer ${GITHUB_TOKEN}
+  #   # Tool names are the server's own, cleaned for Python (getPage -> get_page).
+  #   # rename_tools renames by the published name: "confluence-*": "*" turns
+  #   # confluence-search-comments into conf.search_comments() on a Confluence server.
+  #   include_tools: ["get_*", "list_*", "search_*"]
 """
 
 

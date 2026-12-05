@@ -63,7 +63,7 @@ def stub(directory: Path, **stats: object) -> usage.Usage:
 
 async def test_counts_split_by_path_and_survive_a_restart(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
-    data = {"servers": {"alpha": stdio(events, mode="proxy", proxy=["add"])}}
+    data = {"servers": {"alpha": stdio(events, mode="proxy", proxy_tools=["add"])}}
     async with connected(tmp_path, data) as (client, _, _):
         await execute(client, "return [await alpha.add(a=1, b=2), await alpha.add(a=2, b=2)]")
         assert (await execute(client, "return await alpha.fail()", raise_on_error=False)).is_error
@@ -90,7 +90,7 @@ async def test_suggestions_name_the_tool_file_and_lines(tmp_path: Path) -> None:
     data = {
         "servers": {
             "alpha": stdio(),
-            "beta": stdio(mode="proxy", proxy=["add", "echo"]),
+            "beta": stdio(mode="proxy", proxy_tools=["add", "echo"]),
         }
     }
     async with connected(tmp_path, data) as (client, config, _):
@@ -106,10 +106,10 @@ async def test_suggestions_name_the_tool_file_and_lines(tmp_path: Path) -> None:
         proxy = by_server["alpha"]
         assert proxy["tools"] == ["alpha_add"] and proxy["counts"] == {"alpha_add": 20}
         assert proxy["file"] == str(config)
-        assert proxy["yaml"] == "servers:\n  alpha:\n    proxy: [add]"
+        assert proxy["yaml"] == "servers:\n  alpha:\n    proxy_tools: [add]"
         unlist = by_server["beta"]
         assert "beta_echo" in unlist["tools"] and "beta_add" not in unlist["tools"]
-        assert unlist["yaml"] == "servers:\n  beta:\n    proxy: [add]"
+        assert unlist["yaml"] == "servers:\n  beta:\n    proxy_tools: [add]"
         # A report for one tool still suggests from every record.
         one = await execute(client, 'return await ot.get_usage(tool="beta.add")')
         assert '"alpha"' in one.content[0].text

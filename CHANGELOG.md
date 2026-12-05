@@ -6,11 +6,11 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 
 ### Configuration
 
-- One YAML file, `version: 4`, with local (stdio) and hosted (HTTP) servers, `${NAME}` references and local includes. A reference reads the secrets file and the config's `env`, never OneTool's environment, so a config works the same on any computer. `inherit_env: [names]` passes session values such as `SSH_AUTH_SOCK` to one server. With no `--config`, OneTool uses `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml`; `onetool init` writes to the same file.
+- One YAML file, `version: 4`, with local (stdio) and hosted (HTTP) servers, `${NAME}` references and local includes. A `url` makes a server HTTP and a `command` alone makes it stdio, so there is no transport key. A reference reads the secrets file and the config's `env`, never OneTool's environment, so a config works the same on any computer. `secrets: [BRAVE_API_KEY]` passes named secrets to one server under their own names, and `inherit_env: [names]` passes session values such as `SSH_AUTH_SOCK`. With no `--config`, OneTool uses `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml`; `onetool init` writes to the same file.
 - `onetool init` writes a described starter and a `.gitignore` for the folder. `onetool check-config` reports every unset variable and what each server needs, warns about missing descriptions and settings with no effect, and names the nearest valid key.
 - An encrypted secrets file beside the config, managed with `onetool secrets init`, `set`, `unset`, `encrypt`, `audit` and `rotate`, with each file's key in the system keyring. The commands find the file beside the config `--config` or `$ONETOOL_CONFIG` names.
 - `${ONETOOL_PROJECT}` names the folder the client works in, for servers that take their root folder as an argument.
-- OAuth sign-in through the system keyring, one login per server entry, opened only when you enable the server (`needs_login` until then), and Basic auth built from two values.
+- OAuth sign-in (`auth: oauth`) through the system keyring, one login per server entry, opened only when you enable the server (`needs_login` until then), and Basic auth built from two values.
 
 ### Finding and calling tools
 
@@ -18,14 +18,14 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - `execute` runs Python in a persistent session: names survive between calls until a limit, a reload or `reset`. Calls take keyword or positional arguments; `call_tools` runs bounded batches.
 - Mistakes in tool names, arguments and call form stop before anything runs, with the right form in the error. `check` reviews code without running it.
 - Named sessions: `execute(session=...)` and `onetool run --session` share one set of names between callers.
-- `fuzzy_rename: true` runs a Python call whose wrong name means exactly one tool, with a notice naming the right call.
+- `accept_upstream_tool_names: true` runs a Python call written with a tool's upstream name, or its server's name twice, when it means exactly one tool, with a notice naming the right call.
 - `search_return_args: full` lists every argument in search hits, with its type, whether it is required or its default, and its meaning.
 - The `ot` namespace (`ot.search`, `ot.help`, `ot.list_tools`, `ot.describe_tool`, `ot.list_servers`, `ot.get_status`, `ot.get_usage`) answers lookups inside Python.
 - Results over the inline cap are saved under `runtime/results/` beside the config and come back as a receipt with a handle, read with `onetool_results` or `results` in Python.
 
 ### Shaping what the model sees
 
-- Tool names are cleaned for Python, and `rename` adds pattern rules. `allow_tools` and `tools` take `*` patterns and can rewrite descriptions and arguments. An argument rule FastMCP cannot apply, `required` with a `default` or with `hide`, is a config error.
+- A tool's name is its published name, cleaned for Python (hyphens to underscores, capitals to snake case), and never depends on the server's other tools. `rename_tools` renames by the published name first: `"confluence-*": "*"` turns `confluence-search-comments` into `conf.search_comments()`. `include_tools` and `exclude_tools` keep and hide tools, and `tools` takes `*` patterns and can rewrite descriptions and arguments; all match the final name. An argument rule FastMCP cannot apply, `required` with a `default` or with `hide`, is a config error.
 - Proxy mode lists chosen tools to the client for direct calls, compact by default, so images arrive as images and calls pass the client's approval. `code: false` keeps a tool out of Python.
 - `client_hints` marks OneTool's tools for Claude Code: always loaded, with results OneTool has bounded kept inline. Set it to `false` to leave the hints out.
 - `instructions` and `descriptions` replace OneTool's built-in prompts; `examples/prompts.yaml` holds the defaults.
@@ -33,7 +33,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 ### Running it
 
 - Sharing is on by default: the first `onetool serve` for a config starts a shared gateway in the background and every client attaches to it. It exits `shared.idle_exit_seconds` (10 minutes) after its last client leaves; `shared.enabled: false` runs a private gateway per client with the same registration. A newer OneTool replaces an older idle gateway. `onetool serve --shared` runs the gateway by hand.
-- `share` (`gateway`, `project` or `client`) decides how many instances of a server a shared gateway runs. It defaults to `gateway`, or `project` for a server that uses `${ONETOOL_PROJECT}`. A client that exits or is killed is seen within seconds, and its `client` instances close.
+- `share` (`gateway`, `project` or `client`) decides how many instances of a server a shared gateway runs. It defaults to `gateway`; a server whose launch uses `${ONETOOL_CLIENT}` gets `client`, and one that uses `${ONETOOL_PROJECT}` gets `project`. A client that exits or is killed is seen within seconds, and its `client` instances close.
 - An HTTP server with a `command` is started on first use and stopped with OneTool. `${ONETOOL_PORT}` gives it a free port.
 - `${ONETOOL_CLIENT}` names the client in a `share: client` server's `env`, `args` or `cwd`, and `on_close` runs a command when an instance closes: one agent-browser session per agent, closed with it. The docs give tested configs for Playwright, agent-browser and Chrome DevTools.
 - A private `onetool serve` and an attached one stop cleanly on SIGTERM, running each server's `on_close`.
