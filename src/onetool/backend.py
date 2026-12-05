@@ -242,10 +242,10 @@ class LoginGuard(OAuth):
 
     Search, help and listing never open a browser; an explicit enable does (F16).
 
-    Every OneTool process shares the stored logins, but the MCP SDK refreshes from the
-    copy it read at start, so a refresh token another process rotated would be sent again
-    and rejected. Stand-in for an upstream gap; issue draft: planning
-    [gateway]-login-refresh-across-processes evidence.
+    Stand-in for an MCP SDK gap: every OneTool process shares the stored logins, but the
+    SDK's OAuth refreshes from the copy it read at start, so a refresh token another
+    process rotated would be sent again and rejected; `adopt_stored` re-reads first.
+    Upgrade check: delete it when the SDK re-reads its token storage before a refresh.
     """
 
     backend: Backend
@@ -349,9 +349,10 @@ async def answers(host: str, port: int) -> bool:
 class StartedServer:
     """A local HTTP server OneTool starts on first connect and stops with the backend.
 
-    Stand-in for an upstream FastMCP gap: no transport starts a local process and reaches
-    it over HTTP. Upstream issue draft: planning [gateway]-shared-gateway evidence. One
-    process serves every instance of the server; each instance is its own MCP session.
+    Stand-in for a FastMCP gap: no transport starts a local process and reaches it over
+    HTTP. One process serves every instance of the server; each instance is its own MCP
+    session. Upgrade check: delete it when an HTTP transport or MCPConfig entry can own
+    a command's process, starting it before the first connect and stopping it after.
     """
 
     def __init__(self, backend: Backend):
@@ -467,9 +468,9 @@ class CachedProxyProvider(ProxyProvider):
         self.backend = backend
 
     async def _list_tools(self) -> Sequence[Tool]:
-        # Stand-in for an upstream FastMCP gap: resources/list also lists every tool, to
-        # build Prefab renderer resources, which would start the server. Upstream issue
-        # draft: planning [gateway]-prompt-listing-starts-servers evidence.
+        # Stand-in for a FastMCP gap: resources/list also lists every tool, to build Prefab
+        # renderer resources, which would start the server. Upgrade check: delete it when
+        # a resources or prompts listing no longer lists tools.
         if self.backend.gateway.prompt_or_resource.get():
             return []
         return await super()._list_tools()
@@ -680,6 +681,9 @@ class Backend:
             )
             if isinstance(transport, StdioTransport):
                 # A backend can print secrets or payloads. Do not retain raw startup stderr.
+                # Stand-in for a FastMCP gap: config conversion takes no stderr sink, so the
+                # public transport attribute is set after it. Upgrade check: a log_file
+                # option on StdioMCPServer.
                 transport.log_file = Path(os.devnull)
             client = MetadataClient(transport, timeout=config.timeout_seconds, mode="auto")
             self.opened[key] = time.time()
@@ -687,11 +691,11 @@ class Backend:
             if isinstance(config, HttpServer) and config.command is not None:
                 client.before = partial(self.started.ensure, config)
             self.clients[key] = client
-        # Stand-in for an upstream FastMCP gap: new_stateful() keys sessions by the front
-        # connection, which changes per request on 2026-07-28 connections, so an HTTP
-        # upstream re-handshaked on every request and lost its session state. OneTool keys
-        # its own persistent clients by instance instead.
-        # Upstream issue draft: planning [tooling]-test-both-protocol-eras evidence.
+        # Stand-in for a FastMCP gap: new_stateful() keys sessions by the front connection,
+        # which changes per request on 2026-07-28 connections, so an HTTP upstream
+        # re-handshaked on every request and lost its session state. OneTool keys its own
+        # persistent clients by instance instead. Upgrade check: delete it when
+        # new_stateful() keeps one upstream session per client across 2026-07-28 requests.
         # Only a registered client counts as used: expiry visits clients, not stray keys.
         self.used[key] = time.monotonic()
         return self.clients[key]

@@ -1,6 +1,9 @@
 """One public Monty provider for exact tool calls, bounded prints and batches.
 
-Public seam proved by P18. Upstream drafts: planning/features/done/[gateway]-v4/upstream-gaps.md.
+Stand-in for a FastMCP gap: its MontySandboxProvider takes no print callback, so OneTool
+runs Monty through public AsyncMonty sessions with its own capture. Monty has no
+asyncio.gather(return_exceptions=True), so call_tools gives per-item outcomes. Upgrade
+check: a provider print-callback option, and per-item outcomes in Monty's gather.
 """
 
 from __future__ import annotations
@@ -402,6 +405,9 @@ class Execution:
         self.call = self.guarded(self.call_tool)
 
     async def ensure_catalog(self) -> None:
+        # Stand-in for a FastMCP gap: CodeMode's call_tool reads the whole catalog before
+        # every call; an execution reads it once here. Upgrade check: CodeMode resolving a
+        # known tool name through get_tool, or a catalog snapshot per execution.
         async with self.catalog_lock:
             if not self.catalog_loaded:
                 tools = await Catalog(self.gateway).list_tools()

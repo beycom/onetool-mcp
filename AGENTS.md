@@ -30,7 +30,7 @@ Developer guidance: [dev-guides/index.md](dev-guides/index.md).
 
 ## Rules for V4 code
 
-- Upstream first. Before writing a module, check what FastMCP already does. A gap becomes an upstream issue or pull request where possible. A local stand-in is small, links the upstream issue, and is deleted when upstream ships.
+- Upstream first. Before writing a module, check what FastMCP already does. A local stand-in for a gap is small and carries a code comment saying what it works around. When FastMCP or the MCP SDK is upgraded, check each stand-in and delete it if upstream now covers it.
 - Never reach into private FastMCP or MCP SDK attributes.
 - Prove unproven upstream behavior with a POC script before building on it.
 - Report production, test and docs lines per record. There is no line budget; judge excess code per feature.

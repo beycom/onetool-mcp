@@ -36,4 +36,22 @@ Runtime ContextVars carry the execution deadline, the request ID for log correla
 
 ## Stand-ins for upstream gaps
 
-Where FastMCP or the MCP SDK lacks a public hook, OneTool keeps a small local stand-in and a drafted upstream issue in planning (`planning/features/done/[gateway]-v4/upstream-gaps.md`). Each stand-in's comment names its draft. Delete the stand-in when a tested upstream API replaces it. The source builds without planning.
+Where FastMCP or the MCP SDK lacks a public hook, OneTool keeps a small local stand-in. Its comment says what it works around, so an upgrade can check whether it is still needed. No upstream issue is required. Delete the stand-in when a tested upstream API replaces it.
+
+### The current stand-ins
+
+Start an upgrade of FastMCP or the MCP SDK here. Each entry names the upstream behaviour that would let the stand-in go; its code comment says the same.
+
+| Stand-in | Gap | Delete when |
+| --- | --- | --- |
+| `LoginGuard.adopt_stored` (`backend.py`) | The SDK's OAuth refreshes from the tokens it read at start, so another process's rotated refresh token is sent again | The SDK re-reads token storage before a refresh |
+| `StartedServer` (`backend.py`) | No transport starts a local process and reaches it over HTTP | An HTTP transport or MCPConfig entry owns a command's process |
+| `CachedProxyProvider._list_tools` guard (`backend.py`) | `resources/list` lists every tool to build Prefab renderer resources, starting the server | Resource and prompt listings no longer list tools |
+| Instance-keyed clients in `Backend.get_client` (`backend.py`) | `new_stateful()` keys sessions by the front connection, which changes per request on 2026-07-28 connections | `new_stateful()` keeps one upstream session per client across requests |
+| Stdio `log_file` set after conversion (`backend.py`) | `StdioMCPServer.to_transport()` takes no stderr sink | Config conversion accepts a `log_file` |
+| `Catalog` collision check (`catalog.py`) | `AggregateProvider` warns on a duplicate tool name and serves one | An option rejects duplicates |
+| Backend swap behind `Catalog` (`operations.py`) | No public way to replace providers in one step | A public atomic remove-or-replace provider API |
+| `Execution.ensure_catalog` (`sandbox.py`) | CodeMode's `call_tool` reads the whole catalog before every call | CodeMode resolves a known name with `get_tool`, or snapshots the catalog per execution |
+| `OneToolSandbox` and `call_tools` (`sandbox.py`) | `MontySandboxProvider` takes no print callback; Monty's `gather` has no `return_exceptions` | A provider print-callback option and per-item gather outcomes |
+| `rank` (`discovery.py`) | FastMCP's BM25 index is private and its Search renderer cannot carry a call line | A public search index, or a renderer with extra fields per hit |
+| Unawaited-call report (`sandbox.py`) | Monty does not report futures the code never awaited ([pydantic/monty#172](https://github.com/pydantic/monty/issues/172), [#821](https://github.com/pydantic/monty/issues/821)) | Monty reports them |

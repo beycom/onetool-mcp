@@ -20,7 +20,11 @@ if TYPE_CHECKING:
 
 
 class Catalog(Provider):
-    """Replaceable native providers; reject namespace collisions before deduplication."""
+    """Replaceable native providers; reject namespace collisions before deduplication.
+
+    Stand-in for a FastMCP gap: AggregateProvider only warns when two providers list one
+    tool name, and serves one of them; OneTool refuses, naming both sources. Upgrade check:
+    an AggregateProvider option that rejects duplicates."""
 
     def __init__(self, gateway: Gateway):
         super().__init__()

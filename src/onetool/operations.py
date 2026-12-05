@@ -1,7 +1,9 @@
-"""Small lifecycle glue proved in P5; upstream owns connections and processes.
+"""Small lifecycle glue; upstream owns connections and processes.
 
-Replacement uses documented Provider extension points. Gap draft:
-planning/features/done/[gateway]-v4/upstream-gaps.md#collision-rejection-and-whole-composition-replacement
+Stand-in for a FastMCP gap: there is no public way to replace a server's providers in
+one step, so reload and restart swap the backends behind the Catalog provider, which
+serves them through documented Provider methods. Upgrade check: a public atomic
+remove-or-replace provider API.
 """
 
 from __future__ import annotations

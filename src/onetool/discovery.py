@@ -133,8 +133,9 @@ def document(tool: Tool, context: str) -> list[str]:
 def rank(tools: list[Tool], documents: list[list[str]], query: str) -> list[Tool]:
     """BM25 over each tool's document.
 
-    Stand-in: FastMCP's BM25 index is private and its Search renderer cannot carry a call
-    line. Upstream gap: planning [gateway]-proxied-tools evidence.md, search.
+    Stand-in for a FastMCP gap: its BM25 index is private and its Search renderer cannot
+    carry a call line. Upgrade check: a public search index, or a Search renderer that
+    takes extra fields per hit.
     """
     if not documents:
         return []

@@ -1,7 +1,7 @@
 """One process, native proxy providers and CodeMode. No execution engine.
 
-The small catalog and lifecycle stand-ins correspond to the upstream gap drafts in
-planning/features/done/[gateway]-v4/upstream-gaps.md.
+Each stand-in for an upstream gap carries a comment naming the gap and what to check on
+an upgrade; dev-guides/project/architecture.md lists them.
 """
 
 from __future__ import annotations
