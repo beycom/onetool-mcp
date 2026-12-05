@@ -100,7 +100,7 @@ ERRORS = {
         "for i in range(3):\n    await alpha.add(a=1, b=i)",
         "Tool call limit of 2 reached; this call was not dispatched",
     ),
-    "timeout": ("while True:\n    pass", "outcomes are unknown. Do not replay"),
+    "timeout": ("while True:\n    pass", "no tool call was dispatched, so no outcome is unknown"),
     "wrapped result": (
         "n = await alpha.square(n=3)\nreturn n.bit_length()",
         'take ["result"] first',

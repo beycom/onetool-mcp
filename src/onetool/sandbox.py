@@ -191,6 +191,8 @@ class Presentation:
     truncated: bool = False
     format: str = "json"
     value: Any = None
+    # Tool calls sent upstream, so a timeout can say whether any outcome is unknown.
+    dispatched: int = 0
 
     def capture(self, stream: str, text: str) -> None:
         if stream in {"notice", "requested"}:
@@ -495,6 +497,7 @@ class Execution:
                     "execution.max_tool_calls in the config."
                 )
             self.count += 1
+            self.state.dispatched += 1
             assert self.upstream is not None
             path = gateway.call_path.set("python")
             try:
@@ -604,6 +607,7 @@ class Execution:
             for i, (n, _) in enumerate(parsed)
         ]
         cursor = 0
+        skipped = f"not dispatched: execution.max_tool_calls ({self.limit}) reached"
 
         async def run_call_worker() -> None:
             nonlocal cursor
@@ -612,11 +616,13 @@ class Execution:
                 cursor += 1
                 name, arguments = parsed[i]
                 if self.count >= self.limit:
+                    outcomes[i]["error"] = skipped
                     continue
                 try:
                     value = await self.call(name, arguments)
                     outcomes[i] = dict(index=i, tool=name, status="ok", value=value)
                 except CallBudgetExceeded:
+                    outcomes[i]["error"] = skipped
                     continue
                 except asyncio.CancelledError:
                     outcomes[i] = dict(
@@ -744,7 +750,7 @@ class OneToolSandbox:
         model = self.gateway.config.model
         limits: ResourceLimits = {
             "max_feed_duration_secs": model.execution.timeout_seconds,
-            "max_memory": model.session.max_memory_bytes if persistent else 100_000_000,
+            "max_memory": model.session.max_memory_bytes,
         }
         if persistent:
             limits["max_suspensions"] = model.session.max_host_calls

@@ -48,7 +48,7 @@ That is preflight doing its job. A misspelled tool or argument, a missing requir
 
 ## A call timed out or the connection dropped
 
-The call may have happened. OneTool reports its outcome as unknown and never retries it. Check the target's state, such as whether the issue was created or the file written, before anything else, even for a call that looks read-only. Then start a new operation if needed; it reconnects a server that dropped.
+The call may have happened. OneTool reports its outcome as unknown and never retries it. When a whole `execute` runs past `execution.timeout_seconds`, the error says how many tool calls it had dispatched; with none, nothing is unknown. Check the target's state, such as whether the issue was created or the file written, before anything else, even for a call that looks read-only. Then start a new operation if needed; it reconnects a server that dropped.
 
 ## The answer came back as a receipt
 

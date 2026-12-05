@@ -488,3 +488,39 @@ async def test_batch_bound_across_servers(tmp_path: Path) -> None:
         )
         peak = max(peak, running)
     assert running == 0 and 0 < peak <= 4
+
+
+async def test_a_timeout_says_whether_any_call_was_dispatched(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio()}, "execution": {"timeout_seconds": 1}}
+    async with connected(tmp_path, data) as (client, _, _):
+        await client.call_tool("search", {"query": "add"})  # Start the server first.
+        spin = await execute(client, "while True:\n    pass", raise_on_error=False)
+        waited = await execute(
+            client,
+            "await alpha.add(a=1, b=1)\nawait alpha.delay(seconds=30)",
+            raise_on_error=False,
+        )
+    assert spin.is_error and "no tool call was dispatched" in spin.content[0].text
+    assert "unknown" not in spin.content[0].text.split("dispatched")[0]
+    # The session's reset notice for the spin comes first; the error follows.
+    assert waited.is_error and "2 tool calls were dispatched" in waited.content[-1].text
+    assert "timed out after 1 seconds" in waited.content[-1].text
+
+
+async def test_a_batch_names_the_limit_it_stopped_at(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio()}, "execution": {"max_tool_calls": 2}}
+    code = 'return await call_tools([("alpha_add", {"a": i, "b": 1}) for i in range(3)])'
+    async with connected(tmp_path, data) as (client, _, _):
+        batch = json.loads((await execute(client, code)).content[0].text)
+    assert [item["status"] for item in batch] == ["ok", "ok", "cancelled"]
+    assert batch[2]["error"] == "not dispatched: execution.max_tool_calls (2) reached"
+
+
+async def test_the_memory_limit_applies_without_sessions(tmp_path: Path) -> None:
+    data = {
+        "servers": {},
+        "session": {"enabled": False, "max_memory_bytes": 5_000_000},
+    }
+    async with connected(tmp_path, data) as (client, _, _):
+        big = await execute(client, "x = [0] * 5_000_000\nreturn len(x)", raise_on_error=False)
+    assert big.is_error and "MemoryError" in big.content[0].text

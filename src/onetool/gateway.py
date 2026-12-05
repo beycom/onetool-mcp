@@ -334,9 +334,16 @@ class GatewayCalls(Middleware):
                 outcome="unknown",
                 error_category="timeout",
             )
+            seconds = gateway.config.model.execution.timeout_seconds
+            calls = presentation.dispatched
             result = ToolResult(
-                content=(
-                    "Execution timed out; dispatched call outcomes are unknown. Do not replay."
+                content=f"Execution timed out after {seconds:g} seconds (execution."
+                "timeout_seconds); "
+                + (
+                    "no tool call was dispatched, so no outcome is unknown."
+                    if not calls
+                    else f"{calls} tool call{'s were' if calls > 1 else ' was'} dispatched; "
+                    "their outcomes are unknown. Do not replay."
                 ),
                 is_error=True,
             )
