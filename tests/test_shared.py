@@ -1288,7 +1288,8 @@ async def test_onetool_stop_ends_the_gateway_and_runs_on_close(tmp_path: Path) -
         assert (await cli(config, "run", "-c", "return await agent.counter()"))[0] == 0
         pid = json.loads((tmp_path / "runtime" / "onetool" / DISCOVERY).read_text())["pid"]
         code, _, err = await cli(config, "stop")
-        assert code == 0 and f"process {pid}" in err and gone(pid) and out.exists()
+        assert code == 0 and f"process {pid}" in err and out.exists()
+        await eventually(lambda: asyncio.sleep(0, gone(pid)))  # The lock goes just before it
         code, _, err = await cli(config, "stop")
         assert code == 0 and "no shared gateway runs" in err
     finally:

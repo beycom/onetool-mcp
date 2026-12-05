@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -93,7 +94,6 @@ def main() -> int:
 
 def secrets(args: argparse.Namespace) -> int:
     import getpass
-    import json
 
     from onetool.secrets import SecretManager
 
@@ -174,15 +174,16 @@ def check_config(args: argparse.Namespace) -> int:
     config = load(args)
     if config is None:
         return 2
-    print("Config valid" if not config.server_errors else "Config has problems", file=sys.stderr)
+    # The report on stdout; errors and warnings on stderr.
+    print("Config valid" if not config.server_errors else "Config has problems")
     for source in config.sources:
-        print(f"Source: {source}", file=sys.stderr)
+        print(f"Source: {source}")
     if config.secrets_path:
-        print(f"Secrets: {config.secrets_path}", file=sys.stderr)
+        print(f"Secrets: {config.secrets_path}")
     for name, line in requirements(config).items():
         source = config.server_sources[name]
         where = "" if source == config.path else f" (from {source})"
-        print(f"Server {name}: {line}{where}", file=sys.stderr)
+        print(f"Server {name}: {line}{where}")
     for message in config.server_errors.values():
         print(message, file=sys.stderr)
     for message in warnings(config.model):
@@ -228,7 +229,6 @@ def status(args: argparse.Namespace) -> int:
     """What is connected and running: through the shared gateway when one runs, else the
     configured servers. Never starts a gateway."""
     import asyncio
-    import json
 
     from mcp.shared.exceptions import MCPError
 
@@ -277,8 +277,13 @@ def status(args: argparse.Namespace) -> int:
             name: {key: server[key] for key in SERVER_RUNNING if key in server}
             for name, server in data.get("servers", {}).items()
         }
-    print(json.dumps(view, indent=2))
+    print(as_json(view))
     return 0
+
+
+def as_json(value: Any) -> str:
+    """JSON for a reader at a terminal, indented, or one line for a pipe or a script."""
+    return json.dumps(value, indent=2 if sys.stdout.isatty() else None, ensure_ascii=False)
 
 
 # Each server's on_close may take up to 10 seconds, after in-flight calls drain.
@@ -425,11 +430,16 @@ def print_result(result: CallToolResult) -> int:
             sys.stderr.write(item.text)
         else:
             parts.append(item.text)
+    text = "".join(parts)
     if result.is_error:
-        print("".join(parts), file=sys.stderr)
+        print(text, file=sys.stderr)
         return 1
     if parts:
-        print("".join(parts))
+        try:
+            value = json.loads(text)
+        except ValueError:
+            value = None
+        print(as_json(value) if isinstance(value, dict | list) else text)
     return 0
 
 

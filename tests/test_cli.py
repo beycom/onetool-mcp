@@ -1,6 +1,7 @@
 """V14 and config-only stdout hygiene through the installed entry point."""
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -49,7 +50,8 @@ def test_check_config_no_server_start(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0 and result.stdout == "" and "Config valid" in result.stderr
+    assert result.returncode == 0 and result.stdout.startswith("Config valid\nSource: ")
+    assert result.stderr.startswith("Warning: servers.fixture: no description")  # Only warnings
     assert not marker.exists()
     config.write_text("version: 3\nservers: {}\n")
     result = subprocess.run(
@@ -203,3 +205,31 @@ def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(
     assert len(calls) == 1
     err = capsys.readouterr().err
     assert "within 0.2 seconds" in err and "outcome is unknown" in err
+
+
+def test_json_is_indented_at_a_terminal_and_one_line_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    value = {"a": [1, 2], "b": "é"}
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+    assert cli.as_json(value) == '{"a": [1, 2], "b": "é"}'
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    assert cli.as_json(value).splitlines()[1] == '  "a": ['
+
+
+def test_run_prints_compact_json_and_a_large_result_previews_its_value(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(
+        "version: 4\nservers: {}\nshared: {enabled: false}\nexecution: {max_output_bytes: 4096}\n"
+    )
+
+    def run(code: str) -> subprocess.CompletedProcess[str]:
+        command = [sys.executable, "-m", "onetool", "run", "--config", str(config), "-c", code]
+        return subprocess.run(command, capture_output=True, text=True, cwd=tmp_path)
+
+    small = run('return {"a": 1}')
+    assert small.returncode == 0 and small.stdout == '{"a": 1}\n'
+    large = run('print("note")\nreturn {"rows": ["x" * 50 for i in range(200)]}')
+    receipt = json.loads(large.stdout)
+    assert large.returncode == 0 and receipt["preview"].startswith('{"rows": ["xxx')
+    assert "content" not in receipt["preview"] and "Python session" not in large.stdout

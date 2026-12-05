@@ -74,6 +74,14 @@ def limited_json(value: Any, limit: int) -> bytearray:
     return raw
 
 
+def preview_bytes(value: Any) -> bytes:
+    """The start of a returned value as the receipt previews it: text as it is, anything
+    else as JSON, never more than PREVIEW_BYTES."""
+    if isinstance(value, str):
+        return value[:PREVIEW_BYTES].encode("utf-8")
+    return bytes(limited_json(value, PREVIEW_BYTES))
+
+
 @dataclass(frozen=True)
 class ResultEntry:
     path: Path
@@ -270,11 +278,14 @@ class ResultFiles:
                 break
             del receipt[optional]
             bounded = self.receipt(receipt, "", result.is_error)
-        low, high = 0, min(len(raw), self.cap, PREVIEW_BYTES)
+        # The preview shows the returned value, not the MCP envelope around it with its
+        # print output and notices; a server's own result has only the envelope.
+        shown = raw if native is None else preview_bytes(native)
+        low, high = 0, min(len(shown), self.cap, PREVIEW_BYTES)
         while low <= high:
             middle = (low + high) // 2
             candidate = self.receipt(
-                receipt, raw[:middle].decode("utf-8", errors="ignore"), result.is_error
+                receipt, shown[:middle].decode("utf-8", errors="ignore"), result.is_error
             )
             if len(encoded(candidate)) <= self.cap:
                 bounded = candidate
