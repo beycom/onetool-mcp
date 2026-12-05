@@ -61,9 +61,9 @@ async def test_help_shows_what_python_receives(tmp_path: Path) -> None:
         overview = (await client.call_tool("help", {})).data
         assert square["returns"] == 'dict: {"result": integer}'
         assert (await execute(client, "return await alpha.square(n=3)")).data == {"result": 9}
-        assert echo["returns"].startswith("not declared")
-        assert not echo["returns"].startswith("str")
+        assert "returns" not in echo
         assert any(rule.startswith("return selects the answer") for rule in overview["rules"])
+        assert any(rule.startswith("a tool with no declared return") for rule in overview["rules"])
 
 
 async def test_subset_matches_monty_status_and_docs(tmp_path: Path) -> None:

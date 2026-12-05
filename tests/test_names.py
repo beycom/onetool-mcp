@@ -60,8 +60,8 @@ async def test_names_are_the_published_name_cleaned_after_rename_tools(tmp_path:
         assert detail.data["renamed"]["get_page"] == "acme_getPage"
         overview = (await client.call_tool("help", {})).structured_content
         # Compact JSON bytes: 1,225 before the overview left out renames and status detail;
-        # 817 with raw's two rule warnings.
-        assert len(json.dumps(overview, separators=(",", ":"))) <= 850
+        # 817 with raw's two rule warnings; 919 with the rule for undeclared returns.
+        assert len(json.dumps(overview, separators=(",", ":"))) <= 950
         python = await execute(client, 'return await ot.describe_tool("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"

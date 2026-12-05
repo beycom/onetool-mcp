@@ -52,7 +52,7 @@ async def test_a_hit_is_small_and_the_reply_is_bounded(tmp_path: Path) -> None:
                 {"query": "value name a b n o1 seconds size token", "limit": 50, "detail": "full"},
             )
         ).data
-        assert wide["matched"] > len(wide["tools"]) >= 1 and "more matched" in wide["more"]
+        assert "matched" not in wide and "more matched" in wide["more"]
         assert len(json.dumps(wide["tools"])) <= 4000 or len(wide["tools"]) == 1
 
 

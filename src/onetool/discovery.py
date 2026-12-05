@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import json
+import keyword
 import math
 import re
 import time
@@ -30,6 +31,15 @@ DETAIL_HELP = (
     "names; signatures (one line each); default (call line, returns, description, marks); "
     "full (adds the argument schema and the server's own name)"
 )
+
+
+def server_overview(status: dict[str, Any]) -> dict[str, Any]:
+    """The overview fields help shows; a server never connected and not cached has no
+    tool count yet, and says so."""
+    found = {key: status[key] for key in OVERVIEW if key in status}
+    if "allowed" not in found and status.get("state") == "lazy":
+        found["allowed"] = "not connected yet"
+    return found
 
 
 def did_you_mean(suggestions: list[str]) -> str:
@@ -66,12 +76,17 @@ def singular(word: str) -> str:
 
 
 def words(text: str) -> list[str]:
-    return [singular(word) for word in re.findall(r"[a-z0-9]+", snake(text))]
+    """Letters and digits in any script, so a query matches text in its own language."""
+    return [singular(word) for word in re.findall(r"[^\W_]+", snake(text))]
+
+
+# A full stop after one of these does not end a sentence.
+ABBREVIATIONS = r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)"
 
 
 def first_sentence(text: str | None) -> str:
     line = (text or "").strip().split("\n")[0]
-    match = re.search(r"[.!?](\s|$)", line)
+    match = re.search(ABBREVIATIONS + r"[.!?](\s|$)", line)
     return line[: match.start() + 1] if match else line
 
 
@@ -233,7 +248,10 @@ class Discovery:
         member = unprefixed(tool.name, server)
         properties = tool.parameters.get("properties", {})
         required = [name for name in tool.parameters.get("required", []) if name in properties]
-        if dot_callable(server, member):
+        # An argument such as `from` or `page-size` cannot be a keyword argument.
+        if dot_callable(server, member) and all(
+            name.isidentifier() and not keyword.iskeyword(name) for name in required
+        ):
             return f"await {server}.{member}(" + ", ".join(f"{n}=..." for n in required) + ")"
         arguments = "{" + ", ".join(f'"{n}": ...' for n in required) + "}"
         return f'await call_tool("{tool.name}", {arguments})'
@@ -262,7 +280,8 @@ class Discovery:
             arguments = [n for n in properties if n in required] + [f"{n}=None" for n in shown]
             arguments += [more] if more else []
             flags = "".join(f" [{mark}]" for mark in marks(tool))
-            return f"{head}({', '.join(arguments)}) -> {returns}{flags}  # {brief}"
+            arrow = f" -> {returns}" if returns else ""
+            return f"{head}({', '.join(arguments)}){arrow}{flags}  # {brief}"
         if detail == "full":
             member = unprefixed(tool.name, backend.name)
             return compact(
@@ -406,7 +425,6 @@ class Discovery:
             size += cost
         data: dict[str, Any] = {
             "tools": shown,
-            "matched": len(hits),
             "of": len(tools),
             "unavailable": self.unavailable(),
         }
@@ -426,9 +444,8 @@ class Discovery:
         def overview() -> dict[str, dict[str, Any]]:
             """Every server's overview fields; built only where help shows servers."""
             return {
-                name: {key: status[key] for key in OVERVIEW if key in status}
+                name: server_overview(gateway.reports.server_status(name))
                 for name in gateway.backends
-                if (status := gateway.reports.server_status(name))
             }
 
         if not query:
@@ -443,7 +460,10 @@ class Discovery:
                     "return selects the answer; print is for diagnostics, captured and bounded",
                     "ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and "
                     "ot.get_status work inside execute too",
-                    "Python here is the Monty subset; onetool_get_status lists what is unsupported",
+                    'Python here is the Monty subset; onetool_get_status(detail="full") lists '
+                    "what is unsupported",
+                    "a tool with no declared return gives a dict for structured content, "
+                    "otherwise text",
                     "never replay a call whose outcome is unknown",
                 ],
                 "admin": [

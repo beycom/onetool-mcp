@@ -24,7 +24,7 @@ from mcp.types import ToolAnnotations
 if TYPE_CHECKING:
     from onetool.config import HttpServer, StdioServer
 
-FORMAT = 3  # 3: return shapes name anyOf types
+FORMAT = 4  # 3: return shapes name anyOf types; 4: none when a tool declares none
 # Listings kept beside the tools: the server's own MCP entries, None until first read.
 LISTINGS = ("prompts", "resources", "resource_templates")
 
@@ -40,7 +40,7 @@ def fingerprint(server: StdioServer | HttpServer) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
-def entry(tool: Tool, returns: str) -> dict[str, Any]:
+def entry(tool: Tool, returns: str | None) -> dict[str, Any]:
     hints = tool.annotations
     return {
         "name": tool.name,
@@ -145,11 +145,12 @@ def type_name(schema: dict[str, Any]) -> str:
     return "object" if "$ref" in schema or "properties" in schema else "any"
 
 
-def return_shape(tool: Tool) -> str:
-    """What Python receives: structured content with an output schema."""
+def return_shape(tool: Tool) -> str | None:
+    """What Python receives: structured content with an output schema. None when the tool
+    declares nothing; help states that default once, not every hit."""
     schema = tool.output_schema
     if not schema:
-        return "not declared: a dict when the tool sends structured content, otherwise text"
+        return None
     properties = schema.get("properties") or {}
     if schema.get("x-fastmcp-wrap-result"):
         return f'dict: {{"result": {type_name(properties.get("result", {}))}}}'

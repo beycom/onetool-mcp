@@ -66,6 +66,22 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
     server.add_tool(
         FreeFormTool(name="freeform", parameters={"type": "object", "additionalProperties": True})
     )
+    if os.environ.get("ONETOOL_FIXTURE_WORDING"):
+        # An argument named by a Python keyword, and a description with an abbreviation
+        # and words outside ASCII.
+        server.add_tool(
+            FreeFormTool(
+                name="window",
+                description="Return the rows in a range, e.g. 1 to 5, inclusive. "
+                "Zählt die Größe des Bereichs.",
+                parameters={
+                    "type": "object",
+                    "properties": {"from": {"type": "integer"}, "to": {"type": "integer"}},
+                    "required": ["from", "to"],
+                    "additionalProperties": False,
+                },
+            )
+        )
 
     @server.tool
     def add(a: int, b: int) -> dict:

@@ -57,7 +57,7 @@ The `returns` line in a search hit tells you the shape:
 | `result` and a type | The value wrapped in a dict, as `{"result": 9}` |
 | Named fields | A dict with those keys |
 | `value` (object) | A dict whose keys the server did not declare; the description usually names them |
-| `not declared` | A dict if the tool sends structured content, otherwise its text as a `str` |
+| no `returns` | The tool declares nothing: a dict if it sends structured content, otherwise its text as a `str` |
 
 ```python
 square = await alpha.square(n=3)

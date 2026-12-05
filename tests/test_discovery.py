@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from mcp import types as mt
-from test_gateway import execute, local, stdio
+from test_gateway import connected, execute, local, stdio
 
 
 async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path: Path) -> None:
@@ -114,3 +114,20 @@ async def test_help_and_namespaces_share_dot_callability(tmp_path: Path) -> None
         assert (await execute(client, 'return await call_tool("len_add", {"a":1,"b":2})')).data == {
             "value": 3
         }
+
+
+async def test_search_hits_are_short_and_their_call_lines_run(tmp_path: Path) -> None:
+    servers = {"alpha": stdio(env={"ONETOOL_FIXTURE_WORDING": "1"}), "beta": stdio()}
+    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+        overview = (await client.call_tool("help", {})).structured_content
+        found = (await client.call_tool("search", {"query": "rows in a range"})).structured_content
+        native = (await client.call_tool("search", {"query": "größe"})).structured_content
+        window = next(hit for hit in found["tools"] if hit["name"] == "alpha_window")
+        ran = await execute(client, "return " + window["call"].replace("...", "2"))
+    assert overview["servers"]["beta"]["allowed"] == "not connected yet"
+    assert any("no declared return" in rule for rule in overview["rules"])
+    assert window["call"] == 'await call_tool("alpha_window", {"from": ..., "to": ...})'
+    assert window["description"] == "Return the rows in a range, e.g. 1 to 5, inclusive."
+    assert "returns" not in window and "matched" not in found
+    assert native["tools"][0]["name"] == "alpha_window"
+    assert ran.structured_content == {"from": 2, "to": 2}
