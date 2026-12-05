@@ -1337,3 +1337,29 @@ def test_a_new_gateway_clears_a_crashed_ones_files(tmp_path: Path) -> None:
         assert not list(runtime.glob(".gateway-*.json"))
     finally:
         gateway.close()
+
+
+async def test_session_less_runs_are_throwaway_and_run_side_by_side(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {"alpha": stdio(events)}}, shared=True))
+    try:
+        assert (await cli(config, "run", "-c", "return 1"))[0] == 0  # Gateway up first
+        delay = "return await alpha.delay(seconds=1)"
+        results = await asyncio.gather(*(cli(config, "run", "-c", delay) for _ in range(2)))
+        assert [code for code, _, _ in results] == [0, 0]
+        kinds = [json.loads(line)["event"] for line in events.read_text().splitlines()]
+        delays = [kind for kind in kinds if kind.startswith("delay-")]
+        assert delays[:2] == ["delay-start", "delay-start"], "both ran at once"
+
+        assert (await cli(config, "run", "-c", "x = 1\nreturn x"))[0] == 0
+        code, _, err = await cli(config, "run", "-c", "return x")
+        assert code == 1 and "NameError" in err, "a throwaway session keeps no names"
+        assert (await cli(config, "run", "--session", "kept", "-c", "y = 2"))[0] == 0
+        code, out, _ = await cli(config, "run", "--session", "kept", "-c", "return y")
+        assert code == 0 and out.strip() == "2", "a named session keeps its names"
+        status = "return (await ot.get_status())['sandbox']['session']"
+        code, out, _ = await cli(config, "run", "-c", status)
+        assert code == 0 and json.loads(out)["active"] is False, "no client session was made"
+    finally:
+        stop_gateway(tmp_path)

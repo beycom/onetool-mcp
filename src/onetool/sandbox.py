@@ -721,6 +721,9 @@ class OneToolSandbox:
         # a pool worker; at most session.max_sessions are.
         self.sessions: dict[tuple[str, str | None], PythonSession] = {}
         self.selected: ContextVar[str | None] = ContextVar("session_name", default=None)
+        # A call that asked for a session of its own: run fresh, keep nothing, replace no
+        # session at session.max_sessions.
+        self.throwaway: ContextVar[bool] = ContextVar("throwaway", default=False)
         self.opening = asyncio.Lock()
 
     def limits(self, *, persistent: bool) -> ResourceLimits:
@@ -890,7 +893,7 @@ class OneToolSandbox:
         }
 
         async def feed() -> Any:
-            if not gateway.config.model.session.enabled:
+            if not gateway.config.model.session.enabled or self.throwaway.get():
                 pool = await self.open()
                 async with pool.checkout(
                     limits=self.limits(persistent=False), script_name="submitted.py"

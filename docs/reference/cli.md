@@ -26,7 +26,7 @@
 | `--shared` | `serve` | Off. Run the shared gateway, serving every client over HTTP on `127.0.0.1`; one per config. Plain `serve` starts it when sharing is on. |
 | `--force` | `init` | Off |
 | `-c CODE`, `-f FILE` | `run` | The code on stdin |
-| `--session NAME` | `run` | `$ONETOOL_SESSION`, else none: each call starts with no names, and calls from one folder queue |
+| `--session NAME` | `run` | `$ONETOOL_SESSION`, else none: each call runs in a session of its own, starts with no names and keeps none, and calls run side by side |
 | `--project DIR` | `run`, `search`, `help` | The current folder |
 
 ## Calls from a shell
@@ -42,7 +42,7 @@ onetool search "add two numbers"
 
 With sharing on, each call goes to the config's [shared gateway](../learn/operations.md#one-gateway-for-every-client), over the gateway's normal endpoint; the first call starts the gateway when none runs. Calls from one project folder are one client, so they reuse that client's warm servers: a call costs a few milliseconds plus the tool's own time, on top of the command's start-up of about half a second. With `shared.enabled: false`, or when the gateway cannot start or runs another version, the call runs once in the command's own process, which pays the gateway's full start-up and every server's; a gateway that could not be used is named on stderr.
 
-The result goes to stdout as the MCP tool returns it: the returned value, as JSON for a dict or list, or the receipt with a `handle` and file `path` for a large result. `print` output, errors and diagnostics go to stderr. Without `--session`, a call clears the project folder's session before it runs, so it keeps no names for the next call; two such calls from one folder run one after the other. With `--session`, calls share that [named session](../learn/python.md#named-sessions) and run beside other callers, so give each parallel caller its own name. Other session notices, such as `[Python session w1 created.]`, go to stderr with the print output; the reset a call without `--session` asks for is not reported. In its own process, only warnings and errors from the run's gateway reach stderr. The commands introduce themselves to the gateway as `onetool-cli`, the name its logs and status show. `--project` is the folder `${ONETOOL_PROJECT}` names.
+The result goes to stdout as the MCP tool returns it: the returned value, as JSON for a dict or list, or the receipt with a `handle` and file `path` for a large result. `print` output, errors and diagnostics go to stderr. Without `--session`, a call runs in a Python session of its own that ends with it, so it starts with no names and keeps none, and parallel calls run at the same time. Such a session never counts toward or replaces one at `session.max_sessions`. With `--session`, calls share that [named session](../learn/python.md#named-sessions) and run beside other callers, so give each parallel caller its own name. Session notices, such as `[Python session w1 created.]`, go to stderr with the print output. In its own process, only warnings and errors from the run's gateway reach stderr. The commands introduce themselves to the gateway as `onetool-cli`, the name its logs and status show. `--project` is the folder `${ONETOOL_PROJECT}` names.
 
 Ctrl-C cancels the execution on the gateway. Its outcome is then unknown, and nothing is retried. OneTool's admin tools, such as `onetool_servers` and `onetool_reload`, are not commands.
 

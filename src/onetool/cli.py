@@ -64,7 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--session",
                 default=os.environ.get("ONETOOL_SESSION") or None,
-                help="a named Python session to keep names in; default: $ONETOOL_SESSION",
+                help="a named Python session to keep names in; default: $ONETOOL_SESSION. "
+                "Without one, names are cleared after each call",
             )
         else:
             command.add_argument("query", nargs=None if name == "search" else "?")
@@ -323,14 +324,12 @@ def run(args: argparse.Namespace) -> int:
         return 2
     else:
         code = sys.stdin.read()
-    # Without a named session, each call clears the project's CLI session first; calls
-    # from one project queue on it.
+    # Without a named session, each call runs in a session of its own that the gateway
+    # discards when it ends, so calls from one folder start clean and run side by side.
     arguments: dict[str, Any] = {"code": code}
     if args.session:
         arguments["session"] = args.session
-    else:
-        arguments["reset"] = True
-    return call(args, "execute", arguments)
+    return call(args, "execute", arguments, throwaway=not args.session)
 
 
 def search(args: argparse.Namespace) -> int:
@@ -341,7 +340,9 @@ def help_command(args: argparse.Namespace) -> int:
     return call(args, "help", {"query": args.query} if args.query else {})
 
 
-def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
+def call(
+    args: argparse.Namespace, tool: str, arguments: dict[str, Any], *, throwaway: bool = False
+) -> int:
     """One tool call: with sharing on, to the shared gateway, started when none runs;
     else, or when it cannot start, once in this process.
 
@@ -375,7 +376,8 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
             # One client ID per project folder, so its `client`-shared servers stay warm.
             client_id = "cli-" + hashlib.sha256(str(project).encode()).hexdigest()[:16]
             timeout = config.model.execution.timeout_seconds + CALL_MARGIN
-            call = shared.call(info, tool, arguments, client_id, str(project))
+            meta = {shared.THROWAWAY: True} if throwaway else None
+            call = shared.call(info, tool, arguments, client_id, str(project), meta)
             try:
                 result = asyncio.run(asyncio.wait_for(call, timeout))
             except TimeoutError:
@@ -383,7 +385,8 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
                     f"the shared gateway did not answer within {timeout:g} seconds"
                 ) from None
         else:
-            # The private gateway's project folder is the one it starts in.
+            # The private gateway's project folder is the one it starts in; its one session
+            # goes with the process, so it is a throwaway already.
             os.chdir(project)
             from onetool.gateway import call_once
 
@@ -404,14 +407,13 @@ def call(args: argparse.Namespace, tool: str, arguments: dict[str, Any]) -> int:
         reason = Redactor(config.secret_values)(str(exc))[:500]
         print(f"call failed: {type(exc).__name__}: {reason}", file=sys.stderr)
         return 1
-    return print_result(result, reset=arguments.get("reset") is True)
+    return print_result(result)
 
 
-def print_result(result: CallToolResult, *, reset: bool) -> int:
+def print_result(result: CallToolResult) -> int:
     """The result on stdout as the MCP tool returns it; print output and errors on stderr.
 
     `execute` marks the code's print output, and its session notices, as content of its own.
-    The notice of a reset this command asked for is left out.
     """
     from onetool import shared
 
@@ -419,8 +421,6 @@ def print_result(result: CallToolResult, *, reset: bool) -> int:
     for item in result.content:
         if item.type != "text":
             parts.append(item.model_dump_json(by_alias=True))
-        elif reset and (item.meta or {}).get(shared.NOTICE) == "requested":
-            continue
         elif (item.meta or {}).get(shared.PRINTED) or (item.meta or {}).get(shared.NOTICE):
             sys.stderr.write(item.text)
         else:

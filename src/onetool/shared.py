@@ -81,6 +81,9 @@ PRINTED = "onetool/printed"
 # The `_meta` key marking a session notice; its value is "requested" for the reset the
 # caller asked for, else "notice".
 NOTICE = "onetool/notice"
+# The request `_meta` key asking for a Python session of the call's own, discarded when it
+# ends: how `onetool run` without --session starts clean and runs beside other calls.
+THROWAWAY = "onetool/throwaway"
 # How `onetool run`, `search` and `help` introduce themselves.
 CLI_CLIENT = Implementation(name="onetool-cli", version=__version__)
 
@@ -540,13 +543,14 @@ async def call(
     arguments: dict[str, Any],
     client_id: str,
     project: str,
+    meta: dict[str, Any] | None = None,
 ) -> CallToolResult:
     """One tool call to the shared gateway, over a session of its own."""
     transport = StreamableHttpTransport(info["url"], headers=headers(info, client_id, project))
     client = Client(transport, client_info=CLI_CLIENT)
     try:
         async with client:
-            return await client.call_tool_mcp(tool, arguments)
+            return await client.call_tool_mcp(tool, arguments, meta=meta)
     except MCPError:
         raise
     except Exception as exc:

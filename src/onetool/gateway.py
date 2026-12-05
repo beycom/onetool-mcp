@@ -67,6 +67,7 @@ from onetool.shared import (
     CLIENT_ID,
     PROJECT_HEADER,
     STALE_CONFIG,
+    THROWAWAY,
     SharedGateway,
     Unavailable,
     attach_proxy,
@@ -314,6 +315,11 @@ class GatewayCalls(Middleware):
         presentation = Presentation(gateway.config.model.execution.max_output_bytes)
         presentation_token = gateway.sandbox.presentation.set(presentation)
         session_token = gateway.sandbox.selected.set(name)
+        # FastMCP keeps the request's _meta on the request context, not on the message.
+        ctx = context.fastmcp_context
+        meta = ctx.request_context.meta if ctx is not None and ctx.request_context else None
+        throwaway = bool((meta or {}).get(THROWAWAY))
+        throwaway_token = gateway.sandbox.throwaway.set(throwaway and name is None)
         try:
             async with gateway.operations.track_execution(), asyncio.timeout_at(deadline):
                 result = await call_next(context)
@@ -362,6 +368,7 @@ class GatewayCalls(Middleware):
             gateway.catalog_scope.reset(scope_token)
             gateway.sandbox.presentation.reset(presentation_token)
             gateway.sandbox.selected.reset(session_token)
+            gateway.sandbox.throwaway.reset(throwaway_token)
         log_event(
             gateway.logger,
             "execution_completed",
