@@ -393,8 +393,18 @@ class GatewayConfig(StrictModel):
         "in one execute, returning only the answer. Inside execute, ot.search, ot.help and "
         "ot.describe_tool look things up. help shows servers and their state, onetool_servers "
         "controls them, onetool_get_status diagnoses, and onetool_results reads stored output. "
-        "Never replay unknown outcomes. The ot agent skill describes these workflows."
+        "Never replay unknown outcomes."
     )
+    # The `help` overview's rules: read on demand, so longer guidance belongs here.
+    help_rules: list[str] = [
+        "return selects the answer; print is for diagnostics, captured and bounded",
+        "await ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and "
+        "ot.get_status inside execute too",
+        'Python here is the Monty subset; onetool_get_status(detail="full") lists what is '
+        "unsupported and which modules import",
+        "a tool with no declared return gives a dict for structured content, otherwise text",
+        "never replay a call whose outcome is unknown",
+    ]
     descriptions: dict[str, str] = Field(default_factory=dict)
     client_hints: bool = True
     mode: Mode = "code"

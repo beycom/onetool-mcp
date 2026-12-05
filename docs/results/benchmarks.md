@@ -22,6 +22,8 @@ Each set-up was run with every server in code mode, and compared with every tool
 
 The tool counts include OneTool's own eight tools. Token counts are the input tokens of a one-line `claude -p` request on Haiku, with OneTool connected, minus the same request with no MCP servers. They include OneTool's instructions, which list each server on one line, so they grow a little with the number of servers. Tool search was turned off (`ENABLE_TOOL_SEARCH=false`) so that every tool loads up front. Claude Code can instead defer tools behind its own tool search, which lowers the direct-listing cost; not every client can.
 
+The table is from the run above. Since then OneTool's listing has grown with its tools' descriptions. On 2026-12-05 the fixtures measured 3,570 tokens (7,933 bytes) before the built-in guidance was made to work without the `ot` skill, and 3,618 tokens (8,090 bytes) after: 48 tokens more, for capping peeks at unfamiliar data and the missing `io` module in `execute`'s description.
+
 ## Start-up and search
 
 | Real set-up, code mode | Without the cache | With the cache |

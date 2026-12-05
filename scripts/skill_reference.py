@@ -115,7 +115,7 @@ def render(listed: list[Any]) -> str:
         "- `await ot.search(query, detail, limit, read_only)`, `ot.help(query, detail)`,",
         "  `ot.list_tools(pattern, detail)`, `ot.describe_tool(name)`,",
         "  `ot.list_servers(pattern)` and `ot.get_status(detail)`: the same lookups as the",
-        "  client tools, inside Python.",
+        "  client tools, inside Python. Each needs `await`.",
         "- `await ot.get_usage(period, tool)`: usage counts per tool, call-form stumbles and",
         "  suggested config changes. Connects nothing.",
         "",

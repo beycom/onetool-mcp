@@ -83,7 +83,7 @@ ERRORS = {
     "unknown tool": ('return await call_tool("alpha_ad", {})', "Find exact names with search"),
     "bad argument": (
         "return await alpha.add(a=1, c=2)",
-        'Required: a, b. ot.describe_tool("alpha.add")',
+        'Required: a, b. await ot.describe_tool("alpha.add")',
     ),
     "built-in subclass": ("class E(Exception): pass", "Subclass only your own classes"),
     "super": (

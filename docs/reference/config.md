@@ -21,6 +21,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server and every started HTTP server. Never masked. |
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
 | `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
+| `help_rules` | built in | Replace the rules the `help` overview shows; see [prompts](#prompts) |
 | `execution`, `session`, `logging`, `usage`, `shared` | | See below |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
@@ -161,8 +162,9 @@ OneTool's instructions and its tools' descriptions are the first thing the model
 
 - `instructions` replaces the built-in instructions. OneTool still adds one line per enabled server and each server's own `instructions`.
 - `descriptions` replaces the description of `execute`, `search`, `help`, `check`, `onetool_get_status`, `onetool_reload`, `onetool_servers` or `onetool_results`.
+- `help_rules` replaces the list of rules the `help` overview shows. The model reads it only when it calls `help`, so it suits longer guidance than the instructions, which every session pays for.
 
-In both, `{example}` becomes a call line with one of your server names. `examples/prompts.yaml` in the checkout holds the built-in texts, and a test keeps it current. Copy it beside your config, include it and edit what you want:
+In `instructions` and `descriptions`, `{example}` becomes a call line with one of your server names. `examples/prompts.yaml` in the checkout holds the built-in texts, and a test keeps it current. Copy it beside your config, include it and edit what you want:
 
 ```yaml
 version: 4

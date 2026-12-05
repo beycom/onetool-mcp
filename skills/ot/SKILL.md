@@ -19,7 +19,7 @@ OneTool adds to your own tools; it does not replace them. Its Python can call th
 
 ## The fast path: one search, one execute
 
-Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line with its required arguments, a few optional ones, and what it returns. `help(name, detail="full")` or `ot.describe_tool(name)` shows every argument when you need one the hit leaves out:
+Each call costs a turn, so don't chain `help` and `search`. One `search` returns each tool's exact call line with its required arguments, a few optional ones, and what it returns. `help(name, detail="full")` or `await ot.describe_tool(name)` shows every argument when you need one the hit leaves out:
 
 ```json
 {"tool": "search", "arguments": {"query": "add two numbers"}}
@@ -76,7 +76,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
   A limit, timeout or reload clears them, and the next result starts with a line saying so. Pass `"reset": true` to start clean.
 - **A subagent works in a named session.** Pass `"session": "worker-orders"` to `execute` to use a session apart from your parent's; the parent passes the same name to read what the subagent left there. The first call says the session was created, so a misspelt name shows at once.
 - **It is a Python subset.** No subclassing of built-ins (`class MyError(Exception)`), `super()`, `@property`/`@staticmethod`/`@classmethod`, `yield` or `del`; no files, environment variables or third-party packages; and modules such as `textwrap`, `enum`, `uuid`, `heapq` and `io` are missing. [reference.md](reference.md#python-subset) has the full list with what to write instead. Read it before writing anything beyond plain functions, loops and dicts.
-- **Look things up without leaving Python.** `await ot.search("words")`, `ot.describe_tool("alpha.add")`, `ot.list_tools("alpha")` (a server's tools, or a pattern such as `"alpha.get_*"`) and `ot.list_servers()` return what the client tools return. `search(...)` on its own is not defined here.
+- **Look things up without leaving Python.** `await ot.search("words")`, `await ot.describe_tool("alpha.add")`, `await ot.list_tools("alpha")` (a server's tools, or a pattern such as `"alpha.get_*"`) and `await ot.list_servers()` return what the client tools return. `search(...)` on its own is not defined here.
 - **Names are cleaned.** Hyphens become underscores and capitals snake case, so `context7_resolve-library-id` is `context7.resolve_library_id(...)`; the config may rename a tool, for example `confluence-search-comments` to `conf.search_comments(...)`. A tool's upstream name fails with the name to write in the error, unless the config sets `accept_upstream_tool_names: true`: then a call whose name means exactly one tool runs, and the reply starts with a notice naming the call to write.
 
 ## Large results

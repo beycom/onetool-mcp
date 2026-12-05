@@ -364,7 +364,7 @@ class Discovery:
         required = [n for n in tool.parameters.get("required", [])]
         return (
             f"Required: {', '.join(required) or 'none'}. "
-            f'ot.describe_tool("{self.dotted(tool.name)}") shows every argument and its type'
+            f'await ot.describe_tool("{self.dotted(tool.name)}") shows every argument and its type'
         )
 
     def kind(self, name: str) -> str:
@@ -383,7 +383,7 @@ class Discovery:
         suggestions = [self.dotted(s) for s in difflib.get_close_matches(name, list(tools), n=3)]
         return self.missing(name) or (
             f"Unknown tool {self.dotted(name)}; {did_you_mean(suggestions)}"
-            "Find exact names with search or ot.search(words)"
+            "Find exact names with search or await ot.search(words)"
         )
 
     def texts(self, tools: list[Tool]) -> list[list[str]]:
@@ -457,16 +457,7 @@ class Discovery:
                 else {"role": "shared", "clients": len(gateway.shared.presence.clients)},
                 "servers": overview(),
                 "usage": gateway.call_form(),
-                "rules": [
-                    "return selects the answer; print is for diagnostics, captured and bounded",
-                    "ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and "
-                    "ot.get_status work inside execute too",
-                    'Python here is the Monty subset; onetool_get_status(detail="full") lists '
-                    "what is unsupported",
-                    "a tool with no declared return gives a dict for structured content, "
-                    "otherwise text",
-                    "never replay a call whose outcome is unknown",
-                ],
+                "rules": gateway.config.model.help_rules,
                 "admin": [
                     "onetool_get_status",
                     "onetool_servers",
@@ -556,7 +547,7 @@ class Discovery:
         tool = self.known().get(self.resolve(name))
         if tool is None:
             raise LookupError(
-                f"Unknown tool {name}; ot.list_tools() or ot.search(words) finds names"
+                f"Unknown tool {name}; await ot.list_tools() or await ot.search(words) finds names"
             )
         return cast(dict[str, Any], self.tool_detail(tool, "full"))
 

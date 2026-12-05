@@ -61,9 +61,11 @@ EXECUTE_DESCRIPTION = (
     "`ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back "
     'wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here '
     "and return only what is needed; `print` is for diagnostics. Names persist between calls "
-    "unless `reset` is true. This is Monty, a Python subset: no files, environment, network, "
-    "subprocesses or third-party packages; no subclassing of built-in types, super(), method "
-    "decorators, yield or del."
+    "unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as "
+    "in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no "
+    "files, environment, network, subprocesses or third-party packages, and no `io` (csv reads "
+    "a list of lines); no subclassing of built-in types, super(), method decorators, yield or "
+    "del."
 )
 
 

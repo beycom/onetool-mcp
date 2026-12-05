@@ -22,7 +22,7 @@ Check Python against the already-seen tool schemas without running it or connect
 
 ### execute
 
-Run Python that calls the configured MCP servers' tools as `await github.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages; no subclassing of built-in types, super(), method decorators, yield or del.
+Run Python that calls the configured MCP servers' tools as `await github.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages, and no `io` (csv reads a list of lines); no subclassing of built-in types, super(), method decorators, yield or del.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ Find tools by task. Each hit carries the exact line to write in execute. Read-on
 - `await ot.search(query, detail, limit, read_only)`, `ot.help(query, detail)`,
   `ot.list_tools(pattern, detail)`, `ot.describe_tool(name)`,
   `ot.list_servers(pattern)` and `ot.get_status(detail)`: the same lookups as the
-  client tools, inside Python.
+  client tools, inside Python. Each needs `await`.
 - `await ot.get_usage(period, tool)`: usage counts per tool, call-form stumbles and
   suggested config changes. Connects nothing.
 
