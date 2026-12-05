@@ -15,6 +15,7 @@ from fastmcp.tools import Tool
 
 from onetool.backend import failure_category
 from onetool.diagnostics import log_event
+from onetool.discovery import did_you_mean
 from onetool.names import split
 
 if TYPE_CHECKING:
@@ -206,9 +207,15 @@ def references(
 
 
 def analyze(
-    tree: ast.AST, tools: dict[str, Tool], servers: set[str], unknown: set[str]
+    tree: ast.AST,
+    tools: dict[str, Tool],
+    servers: set[str],
+    unknown: set[str],
+    earlier: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, list[dict[str, Any]]]:
-    bound = bound_names(tree)
+    """`earlier`: names bound by the session's earlier executions, which shadow a server
+    as a name bound in this code does."""
+    bound = bound_names(tree) | earlier
     errors: list[dict[str, Any]] = misuses(tree, servers, bound)
     warnings: list[dict[str, Any]] = []
     for node, name, arguments in references(tree, servers, bound):
@@ -250,6 +257,17 @@ def analyze(
                         "parameters": list(schema["properties"]),
                     }
                 )
+        absent = [key for key in schema.get("required", []) if key not in arguments]
+        if absent:
+            errors.append(
+                {
+                    **location,
+                    "message": f"Missing required argument{'s' if len(absent) > 1 else ''} "
+                    f"{', '.join(absent)} for {name}",
+                    "tool": name,
+                    "kind": "missing_argument",
+                }
+            )
     return {"errors": errors, "warnings": warnings}
 
 
@@ -266,8 +284,10 @@ class Preflight:
     def factory(self, get_catalog: Any) -> Tool:
         return Tool.from_function(self.check, name="check")
 
-    def validate(self, tree: ast.AST, tools: dict[str, Tool]) -> None:
-        result = analyze(tree, tools, set(self.gateway.backends), set())
+    def validate(
+        self, tree: ast.AST, tools: dict[str, Tool], earlier: set[str] | frozenset[str]
+    ) -> None:
+        result = analyze(tree, tools, set(self.gateway.backends), set(), earlier)
         if result["errors"]:
             first = result["errors"][0]
             failure = self.gateway.failure_context.get() or {}
@@ -278,7 +298,7 @@ class Preflight:
                 discovery = self.gateway.discovery
                 detail = (
                     f"{first['message'].replace(first['tool'], discovery.dotted(first['tool']))}; "
-                    f"did you mean: {', '.join(first['suggestions']) or 'none'}? "
+                    f"{did_you_mean(first['suggestions'])}"
                     + discovery.parameter_hint(tools[first["tool"]])
                 )
             elif first.get("misuse") and first.get("tool"):
@@ -291,6 +311,9 @@ class Preflight:
                     detail = discovery.missing(name) or first["message"]
             elif "suggestions" in first:
                 detail = self.gateway.discovery.unknown(first["tool"], tools)
+            elif first.get("kind") == "missing_argument":
+                name = first["tool"]
+                detail = first["message"].replace(name, self.gateway.discovery.dotted(name))
             else:
                 detail = first["message"]
             if "kind" in first:
@@ -336,13 +359,16 @@ class Preflight:
             result = analyze(tree, tools, set(gateway.backends), unknown)
         except ToolError as exc:
             result = {"errors": [{"line": 1, "column": 1, "message": str(exc)}], "warnings": []}
-        except SyntaxError as exc:
+        except (SyntaxError, RecursionError, MemoryError) as exc:
+            # Nesting too deep for the parser is a syntax problem too.
             result = {
                 "errors": [
                     {
-                        "line": exc.lineno,
-                        "column": exc.offset,
-                        "message": "Provisional syntax error",
+                        "line": getattr(exc, "lineno", None) or 1,
+                        "column": getattr(exc, "offset", None) or 1,
+                        "message": "Provisional syntax error"
+                        if isinstance(exc, SyntaxError)
+                        else "Provisional syntax error: nested too deeply to parse",
                     }
                 ],
                 "warnings": [],

@@ -37,6 +37,7 @@ from pydantic_monty import (
 
 from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
+from onetool.discovery import did_you_mean
 from onetool.names import dot_callable, split
 from onetool.preflight import bound_names, call_form, misuses, prepare, references
 from onetool.results import ACTIONS, safe_value
@@ -236,14 +237,14 @@ class Dispatch(ClassInstance):
         return method(*args, **kwargs)
 
 
-def scope_catalog(gateway: Gateway, tree: ast.AST) -> bool:
+def scope_catalog(gateway: Gateway, tree: ast.AST, earlier: set[str]) -> bool:
     """Whether the code names a tool or a server, so the catalog must be read for preflight.
 
     When every tool it names is known, the catalog is scoped to the servers it names, so a
     call to one server does not wait for every other server's catalog. Any computed or
     unknown name needs the full catalog, for dispatch and for suggestions.
     """
-    configured, bound = set(gateway.backends), bound_names(tree)
+    configured, bound = set(gateway.backends), bound_names(tree) | earlier
     found = references(tree, configured, bound)
     # Misspelled call forms name the tool they meant; a misused lookup names none.
     misused = [item["tool"] for item in misuses(tree, configured, bound)]
@@ -301,6 +302,18 @@ def error_message(
                 requested = name
             elif name in gateway.backends and f"'{name}' has no" in message:
                 requested, server = name + "_" + node.func.attr, name
+    undefined = re.search(r"name '(\w+)' is not defined", message)
+    if not requested and undefined and gateway.backends:
+        # `gamma.echo()` with no server gamma: name the servers there are.
+        name = undefined.group(1)
+        if any(
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == name
+            for node in (ast.walk(tree) if tree else ())
+        ):
+            servers = ", ".join(gateway.backends)
+            message += f"\n{name} is not a configured server; configured servers: {servers}"
     if requested:
         candidates = list(gateway.backends) if not server else list(tools)
         suggestions = [
@@ -472,8 +485,7 @@ class Execution:
                 suggestions = difflib.get_close_matches(sorted(unknown)[0], list(properties), n=3)
                 raise ToolError(
                     f"Unknown parameter {', '.join(sorted(unknown))} for "
-                    f"{gateway.discovery.dotted(name)}; did you mean: "
-                    f"{', '.join(suggestions) or 'none'}? "
+                    f"{gateway.discovery.dotted(name)}; {did_you_mean(suggestions)}"
                     + gateway.discovery.parameter_hint(tools[name])
                 )
             if self.count >= self.limit:
@@ -852,8 +864,8 @@ class OneToolSandbox:
         # A literal bad format is rejected before any statement can have side effects.
         try:
             tree = ast.parse(source)
-        except SyntaxError:
-            tree = None  # Monty's parser owns syntax diagnostics.
+        except (SyntaxError, RecursionError, MemoryError):
+            tree = None  # Monty's parser owns syntax diagnostics, deep nesting included.
         for node in ast.walk(tree) if tree else ():
             if (
                 isinstance(node, ast.Call)
@@ -869,9 +881,12 @@ class OneToolSandbox:
             gateway.config.model.execution.max_output_bytes
         )
         current = Execution(gateway, state)
-        if tree and scope_catalog(gateway, tree):
+        persistent = gateway.config.model.session.enabled and not self.throwaway.get()
+        # Names the session's earlier executions bound shadow a server, as in Python.
+        earlier = self.session(self.selected.get()).names if persistent else set()
+        if tree and scope_catalog(gateway, tree, earlier):
             await current.ensure_catalog()
-            gateway.preflight.validate(tree, current.checkable())
+            gateway.preflight.validate(tree, current.checkable(), earlier)
         current.upstream = (external_functions or {})["call_tool"]
         namespaces = current.namespaces()
         self.methods.set(
@@ -895,7 +910,7 @@ class OneToolSandbox:
         }
 
         async def feed() -> Any:
-            if not gateway.config.model.session.enabled or self.throwaway.get():
+            if not persistent:
                 pool = await self.open()
                 async with pool.checkout(
                     limits=self.limits(persistent=False), script_name="submitted.py"
@@ -909,6 +924,7 @@ class OneToolSandbox:
                     source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                 ),
                 state.capture,
+                bound_names(tree) if tree else set(),
             )
 
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.

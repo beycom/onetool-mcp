@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -96,11 +97,12 @@ class Protection:
         )
 
     def sanitize_error(self, result: ToolResult) -> ToolResult:
-        """Error text can contain configured credential values supplied by a backend."""
+        """Error text can contain configured credential values supplied by a backend. A
+        validation error's link to the Pydantic docs is dropped: it helps no model."""
         if not result.is_error:
             return result
         content = [
-            block.model_copy(update={"text": self.redact(block.text)})
+            block.model_copy(update={"text": PYDANTIC_LINK.sub("", self.redact(block.text))})
             if isinstance(block, mt.TextContent)
             else block
             for block in result.content
@@ -112,6 +114,11 @@ class Protection:
                 "meta": walk(result.meta, self.redact, never),
             }
         )
+
+
+# The line Pydantic adds to each validation error, such as "For further information visit
+# https://errors.pydantic.dev/2.14/v/missing".
+PYDANTIC_LINK = re.compile(r"\n *For further information visit https://errors\.pydantic\.dev/\S*")
 
 
 def never(_: dict[str, Any]) -> bool:

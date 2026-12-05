@@ -8,6 +8,7 @@ import pytest
 from mcp import types as mt
 from test_gateway import connected, execute, local, stdio
 
+from onetool.discovery import did_you_mean
 from onetool.preflight import bound_names, references
 
 
@@ -118,3 +119,67 @@ async def test_valid_python_is_never_reported_as_an_unknown_tool(tmp_path: Path)
         typo = await execute(client, "return await alhpa.add(a=1, b=2)", raise_on_error=False)
         assert typo.is_error and "Unknown tool alhpa_add" in str(typo.content)
         assert "alpha.add" in str(typo.content)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("return await alpha.echo()", "Missing required argument value for alpha.echo; nothing"),
+        ('return await call_tool("alpha_add", {"a": 1})', "Missing required argument b for"),
+        (
+            'return await call_tool("onetool_reload", {})',
+            "onetool_reload is an MCP tool for the client, not callable from Python",
+        ),
+        (
+            'return await call_tool("onetool_results", {"action": "list"})',
+            "stored results are await results.<action>(...)",
+        ),
+        (
+            'return await gamma.echo(value="x")',
+            "gamma is not a configured server; configured servers: alpha",
+        ),
+    ],
+)
+async def test_call_mistakes_are_named_and_nothing_runs(
+    tmp_path: Path, code: str, expected: str
+) -> None:
+    events = tmp_path / "events.jsonl"
+    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+        result = await execute(client, code, raise_on_error=False)
+    text = result.content[0].text
+    assert result.is_error and expected in text and "did you mean: none" not in text
+    lines = events.read_text().splitlines() if events.exists() else []
+    assert {json.loads(line)["event"] for line in lines} <= {"start", "handshake", "list-tools"}
+
+
+def test_no_suggestion_leaves_out_the_did_you_mean_clause() -> None:
+    assert did_you_mean([]) == ""
+    assert did_you_mean(["alpha.add", "alpha.echo"]) == "did you mean: alpha.add, alpha.echo? "
+
+
+async def test_positional_and_spread_calls_skip_the_required_check(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        positional = await execute(client, "return await alpha.add(1, 2)")
+        spread = await execute(client, 'args = {"a": 1, "b": 2}\nreturn await alpha.add(**args)')
+        typed = await execute(client, 'return await alpha.add(a="x", b=1)', raise_on_error=False)
+    assert positional.data == spread.data == {"value": 3}
+    assert typed.is_error and "errors.pydantic.dev" not in str(typed.content)
+
+
+async def test_a_name_bound_earlier_in_the_session_shadows_a_server(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        await execute(client, 'alpha = {"x": 1}\nreturn 1')
+        assert (await execute(client, 'return alpha.get("x")')).content[0].text == "1"
+        await client.call_tool("execute", {"code": "return 1", "reset": True})
+        reset = await execute(client, 'return alpha.get("x")', raise_on_error=False)
+    assert reset.is_error and "Unknown tool alpha.get" in reset.content[0].text
+
+
+async def test_nesting_too_deep_to_parse_is_a_syntax_error(tmp_path: Path) -> None:
+    deep = "return " + "(" * 5000 + "1" + ")" * 5000
+    async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        checked = (await client.call_tool("check", {"code": deep})).structured_content
+        ran = await execute(client, deep, raise_on_error=False)
+    assert checked is not None and not checked["valid"]
+    assert checked["errors"][0]["message"].startswith("Provisional syntax error")
+    assert ran.is_error

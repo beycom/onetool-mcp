@@ -17,6 +17,7 @@ from pydantic import Field
 
 from onetool.cache import return_shape, type_name
 from onetool.catalog import Catalog
+from onetool.config import OWN_TOOLS
 from onetool.diagnostics import log_event
 from onetool.names import aliases, dot_callable, matches, snake, split, unprefixed
 
@@ -29,6 +30,11 @@ DETAIL_HELP = (
     "names; signatures (one line each); default (call line, returns, description, marks); "
     "full (adds the argument schema and the server's own name)"
 )
+
+
+def did_you_mean(suggestions: list[str]) -> str:
+    """The "did you mean" clause with its trailing space, or nothing without a suggestion."""
+    return f"did you mean: {', '.join(suggestions)}? " if suggestions else ""
 
 
 def compact(value: Any) -> Any:
@@ -297,7 +303,16 @@ class Discovery:
         )
 
     def missing(self, name: str) -> str | None:
-        """Why a tool of a configured server does not resolve: its state, or a rename."""
+        """Why a tool of a configured server does not resolve: its state, or a rename. One
+        of OneTool's own MCP tools is for the client, not for Python."""
+        if name in OWN_TOOLS and name.startswith("onetool_"):
+            instead = {
+                "onetool_results": "; stored results are await results.<action>(...)",
+                "onetool_get_status": "; write await ot.get_status()",
+            }
+            return f"{name} is an MCP tool for the client, not callable from Python" + instead.get(
+                name, ""
+            )
         server = self.gateway.server_of(name)
         if server is None:
             return None
@@ -347,7 +362,7 @@ class Discovery:
         """Why a tool name does not resolve, and what to write instead."""
         suggestions = [self.dotted(s) for s in difflib.get_close_matches(name, list(tools), n=3)]
         return self.missing(name) or (
-            f"Unknown tool {self.dotted(name)}; did you mean: {', '.join(suggestions) or 'none'}? "
+            f"Unknown tool {self.dotted(name)}; {did_you_mean(suggestions)}"
             "Find exact names with search or ot.search(words)"
         )
 

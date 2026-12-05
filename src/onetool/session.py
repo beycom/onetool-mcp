@@ -106,6 +106,8 @@ class PythonSession:
         self.used: float | None = None
         self.lock = asyncio.Lock()
         self.notice: str | None = None
+        # Every name an execution in this session may have bound, for preflight.
+        self.names: set[str] = set()
 
     @property
     def active(self) -> bool:
@@ -121,6 +123,7 @@ class PythonSession:
         """Drop the session; the next execution reports why, once."""
         close, self.close, self.handle = self.close, None, None
         self.started = self.used = None
+        self.names = set()
         if close is not None:
             # Record why first: a cancellation can arrive as the close finishes.
             if reason:
@@ -157,8 +160,10 @@ class PythonSession:
         idle: float,
         run: Callable[[AsyncMontySession], Awaitable[Any]],
         capture: Callable[[str, str], None],
+        names: set[str],
     ) -> Any:
-        """Run one execution in the session, discarding it when its state can't be trusted."""
+        """Run one execution in the session, discarding it when its state can't be trusted.
+        `names` are those the code binds; they stay in the session unless it is discarded."""
         # Concurrent executions queue on the one session and share its names.
         async with self.lock:
             handle = await self.ensure_session(idle)
@@ -190,3 +195,6 @@ class PythonSession:
             except BaseException:
                 await self.discard("an execution was cancelled or timed out")
                 raise
+            finally:
+                if self.handle is handle:
+                    self.names |= names

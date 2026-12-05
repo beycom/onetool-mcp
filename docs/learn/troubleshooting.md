@@ -44,7 +44,7 @@ Run `onetool check-config` and confirm every variable the server needs is set. T
 
 ## The model's Python fails before running
 
-That is preflight doing its job. A misspelled tool or argument, a tool written as a function, or `server.` copied from an example stops the submission before any call, and the error names the right form. Search, or `ot.describe_tool("server.tool")`, shows the exact call.
+That is preflight doing its job. A misspelled tool or argument, a missing required argument, a tool written as a function, `server.` copied from an example, or a OneTool tool such as `onetool_reload` called from Python stops the submission before any call; the error names the right form and ends "nothing was run". Search, or `ot.describe_tool("server.tool")`, shows the exact call. Calls with positional arguments or `**arguments` are checked by the server itself. A name the session bound earlier, such as `alpha = {...}`, is your variable, not the server `alpha`. A name that is neither, such as `gamma.echo()`, fails with the configured server names.
 
 ## A call timed out or the connection dropped
 

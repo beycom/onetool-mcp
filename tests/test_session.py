@@ -204,7 +204,9 @@ def test_python_session_discard_rules() -> None:
                 printed.append(text)
 
             async def feed(code: str, idle: float = 60) -> object:
-                return await session.feed(idle, lambda handle: handle.feed_run(code), capture)
+                return await session.feed(
+                    idle, lambda handle: handle.feed_run(code), capture, set()
+                )
 
             await feed("x = 1")
             with pytest.raises(MontyRuntimeError):
