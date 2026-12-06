@@ -174,6 +174,17 @@ def marks(tool: Tool) -> list[str]:
     ]
 
 
+def related(gateway: Gateway, scope: set[str]) -> set[str]:
+    """The servers in scope and those whose names prefix theirs or extend them, so a tool
+    name splits to the same server inside the scope as outside it."""
+    return {
+        other
+        for other in gateway.backends
+        for server in scope
+        if other == server or other.startswith(server + "_") or server.startswith(other + "_")
+    }
+
+
 class Discovery:
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
@@ -227,11 +238,12 @@ class Discovery:
             for tool in backend.tools or ()
         }
 
-    async def read_all_tools(self) -> dict[str, Tool]:
-        """Every enabled server's tools; reads a server only if it has never been read."""
+    async def read_all_tools(self, scope: set[str] | None = None) -> dict[str, Tool]:
+        """Every enabled server's tools; reads a server only if it has never been read, and
+        with `scope`, only the servers it names (see related)."""
 
         gateway = self.gateway
-        token = gateway.catalog_scope.set(None)
+        token = gateway.catalog_scope.set(scope)
         try:
             await Catalog(gateway).list_tools()
         finally:
@@ -561,10 +573,11 @@ class Discovery:
     async def describe_tool(self, name: str) -> dict[str, Any]:
         resolved = self.resolve(name)
         tool = self.known().get(resolved)
-        if tool is None and self.gateway.server_of(resolved) is not None:
-            # A server not read yet is read, as search does; one that cannot be read (a
+        server = self.gateway.server_of(resolved)
+        if tool is None and server is not None:
+            # Only the owning server is read if it was not; one that cannot be read (a
             # login, a failure) is named with its state rather than called unknown.
-            tool = (await self.read_all_tools()).get(resolved)
+            tool = (await self.read_all_tools(related(self.gateway, {server}))).get(resolved)
         if tool is None:
             raise LookupError(
                 self.missing(resolved)

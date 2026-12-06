@@ -40,7 +40,7 @@ from pydantic_monty import (
 
 from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
-from onetool.discovery import did_you_mean
+from onetool.discovery import did_you_mean, related
 from onetool.names import dot_callable, split
 from onetool.preflight import (
     add_awaits,
@@ -288,17 +288,6 @@ def scope_catalog(gateway: Gateway, tree: ast.AST, earlier: set[str]) -> bool:
     return True
 
 
-def related(gateway: Gateway, scope: set[str]) -> set[str]:
-    """The servers in scope and those whose names prefix theirs or extend them, so a tool
-    name splits to the same server inside the scope as outside it."""
-    return {
-        other
-        for other in gateway.backends
-        for server in scope
-        if other == server or other.startswith(server + "_") or server.startswith(other + "_")
-    }
-
-
 def error_message(
     gateway: Gateway, exc: Exception, tree: ast.AST | None, tools: dict[str, Any]
 ) -> str:
@@ -364,19 +353,26 @@ FUTURE = re.compile(r"<coroutine external_future\(\d+\)>")
 COROUTINE = re.compile(r"<coroutine object ([\w.]+)>")
 
 
-def strings(value: Any) -> list[str]:
-    """Every string in a returned value, keys included."""
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, dict):
-        return [text for key, item in value.items() for text in strings(key) + strings(item)]
-    if isinstance(value, list | tuple):
-        return [text for item in value for text in strings(item)]
-    return []
-
-
-def holds_future(value: Any) -> bool:
-    return any(FUTURE.search(text) for text in strings(value))
+def held(value: Any) -> tuple[bool, set[str]]:
+    """Whether a returned value holds a host call (a future), and the names of the code's own
+    coroutines it holds. One pass, with a stack rather than recursion or a list of strings."""
+    coroutines: set[str] = set()
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if "<coroutine " not in item:  # Both patterns start so; most strings stop here.
+                continue
+            if FUTURE.search(item):
+                return True, coroutines
+            if match := COROUTINE.fullmatch(item):
+                coroutines.add(match.group(1))
+        elif isinstance(item, dict):
+            stack.extend(item)
+            stack.extend(item.values())
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
+    return False, coroutines
 
 
 def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
@@ -388,7 +384,9 @@ def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
     named = ", ".join(
         f"{name} ({count} times)" if count > 1 else name for name, count in Counter(calls).items()
     )
-    if not isinstance(result, ToolResult) and holds_future(result):
+    # A held host call wins over a coroutine, as it may have run.
+    future, coroutines = (False, set()) if isinstance(result, ToolResult) else held(result)
+    if future:
         state.value = None
         return ToolResult(
             content=(
@@ -398,17 +396,12 @@ def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
             ),
             is_error=True,
         )
-    coroutines = [
-        match.group(1)
-        for text in ([] if isinstance(result, ToolResult) else strings(result))
-        if (match := COROUTINE.fullmatch(text))
-    ]
     if coroutines:
         # A coroutine runs only when awaited, so this one never ran: nothing to check.
         state.value = None
         return ToolResult(
             content=(
-                f"The returned value holds {', '.join(sorted(set(coroutines)))}(...) called "
+                f"The returned value holds {', '.join(sorted(coroutines))}(...) called "
                 "without `await`, so it never ran. Write `await` before the call."
             ),
             is_error=True,

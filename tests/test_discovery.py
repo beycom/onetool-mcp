@@ -161,14 +161,19 @@ async def test_help_reads_what_the_servers_tool_no_longer_does(tmp_path: Path) -
 async def test_describe_tool_reads_an_unread_server_and_names_an_unavailable_one(
     tmp_path: Path,
 ) -> None:
+    beta_events = tmp_path / "beta.jsonl"
     servers = {
         "alpha": stdio(),
+        "beta": stdio(beta_events),
         "off": stdio(enabled=False),
         "broken": {"command": str(tmp_path / "no-such-server")},
     }
     async with local(tmp_path, {"servers": servers}) as (client, _, _):
         described = await execute(client, 'return await ot.describe_tool("alpha.add")')
         assert not described.is_error and "alpha.add" in described.content[-1].text
+        assert not beta_events.exists(), "only the owning server is read"
+        await execute(client, 'return await ot.describe_tool("beta.add")')
+        assert beta_events.exists()
         for name, state in [("off.add", "disabled"), ("broken.add", "Server broken is")]:
             failed = await execute(
                 client, f'return await ot.describe_tool("{name}")', raise_on_error=False
