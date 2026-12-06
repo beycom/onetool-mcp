@@ -223,6 +223,8 @@ print("Selected answer:")
 return await alpha.add(a=2, b=3)
 ```
 
+A reply that carries print output, a gateway notice such as a session reset, or a format other than `json` is sent as text only, without structured content. Some clients, Claude Code among them, show a model only the structured content of a reply that has it and treat the text as a copy, so the prints, notices and chosen format would never arrive. A plain answer keeps its structured content.
+
 ## How tool names appear in Python
 
 Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. Calling a tool by its upstream name fails, and the error gives the name to write. There are no fuzzy matches, aliases or abbreviations unless [`accept_upstream_tool_names`](servers.md#choose-which-tools-the-model-sees) is on.

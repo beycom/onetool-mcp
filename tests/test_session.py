@@ -56,13 +56,14 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
         limited = await execute(client, "while True:\n    pass", raise_on_error=False)
         assert limited.is_error
         after = await execute(client, 'return {"v": 2}')
-        assert "cancelled or timed out" in str(after.content) and after.data == {"v": 2}
+        assert "cancelled or timed out" in str(after.content)
+        assert after.content[-1].text == '{"v":2}'
 
         await execute(client, "y = 1")
         grown = "a = []\nwhile True:\n    a.append('x' * 100000)"
         assert (await execute(client, grown, raise_on_error=False)).is_error
         after = await execute(client, 'return {"v": 3}')
-        assert "time or memory limit" in str(after.content) and after.data == {"v": 3}
+        assert "time or memory limit" in str(after.content) and after.content[-1].text == '{"v":3}'
 
         await execute(client, "z = 1")
         await client.call_tool("onetool_reload", {})

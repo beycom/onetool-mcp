@@ -387,11 +387,18 @@ class GatewayCalls(Middleware):
         result = gateway.sandbox.compose(gateway.protection.sanitize_error(result), presentation)
         result = gateway.protection.protect_result(result)
         presentation.value = gateway.protection.protect_value(presentation.value)
-        bounded = await gateway.results.store_result(result, native=presentation.value)
-        if bounded is not result:
-            return bounded  # Reuse the first receipt/error; never retain the same result twice.
-        rendered = gateway.sandbox.render(bounded, presentation)
-        if rendered is not bounded:  # New text from printed output; the rest is protected.
+        # With prints, notices or a chosen format the reply is text only: a client may show
+        # structured content alone (Claude Code does), taking the text for a copy of it.
+        # A stored result keeps its structured content for queries.
+        sent = (
+            result.model_copy(update={"structured_content": None})
+            if presentation.format != "json" or presentation.notices or presentation.output()
+            else result
+        )
+        if len(encoded(sent)) > gateway.results.cap:
+            return await gateway.results.store_result(result, force=True, native=presentation.value)
+        rendered = gateway.sandbox.render(sent, presentation)
+        if rendered is not sent:  # New text from printed output; the rest is protected.
             rendered = gateway.protection.protect_result(rendered)
         if presentation.format != "json" and len(encoded(rendered)) > gateway.results.cap:
             return await gateway.results.store_result(result, force=True, native=presentation.value)

@@ -117,7 +117,8 @@ async def test_accepted_upstream_names_run_the_one_tool_they_mean(tmp_path: Path
         ]:
             before = len(dispatched(events)) if events.exists() else 0
             ran = await execute(client, code)
-            assert ran.data["tool"] == "acme_search", code
+            # The reply carries a notice, so the value is text only.
+            assert json.loads(ran.content[-1].text)["tool"] == "acme_search", code
             assert dispatched(events)[before:] == ["call:acme_search"], "it ran once"
             assert "write await acme.search()" in ran.content[0].text
         checked = (await client.call_tool("check", {"code": code})).data

@@ -1051,11 +1051,7 @@ class OneToolSandbox:
 
     @staticmethod
     def render(result: ToolResult, state: Presentation) -> ToolResult:
-        if (
-            state.format == "json"
-            or result.is_error
-            or (result.structured_content or {}).get("path")
-        ):
+        if state.format == "json" or result.is_error:
             return result
         value = state.value
         if state.format == "json-indent":

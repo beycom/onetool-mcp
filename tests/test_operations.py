@@ -38,7 +38,10 @@ async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
         config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
         reload = await client.call_tool("onetool_reload", {})
         assert reload.data["revision"] == 2 and "state" in reload.data["message"].lower()
-        a3 = (await execute(client, 'return await call_tool("alpha_counter", {})')).data
+        # After a reload the reply carries the reset notice, so the value is text only.
+        a3 = json.loads(
+            (await execute(client, 'return await call_tool("alpha_counter", {})')).content[-1].text
+        )
         assert a3["count"] == 1 and a3["pid"] != a2["pid"]
         await execute(
             client,

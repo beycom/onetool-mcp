@@ -174,16 +174,43 @@ async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> 
         )
 
 
-async def test_formats_preserve_native_value(tmp_path: Path) -> None:
+async def test_formats_render_the_value(tmp_path: Path) -> None:
+    value = {"name": "café", "items": [1, 2]}
     async with local(tmp_path, {"servers": {}}) as (client, _, _):
         for format in ["json", "json-indent", "yaml", "yaml-block", "text"]:
-            result = await execute(
-                client, f'set_format("{format}")\nreturn {{"name":"café","items":[1,2]}}'
-            )
-            assert result.data == {"name": "café", "items": [1, 2]}, format
+            result = await execute(client, f'set_format("{format}")\nreturn {value!r}')
+            # Only the default format keeps structured content; the others are text only.
+            assert result.data == (value if format == "json" else None), format
             if format != "text":
                 decoder = yaml.safe_load if format.startswith("yaml") else json.loads
-                assert decoder(result.content[0].text) == result.data, format
+                assert decoder(result.content[0].text) == value, format
+
+
+async def test_dict_answer_with_extras_is_text_only(tmp_path: Path) -> None:
+    # A client may show structured content alone; prints, notices and format must not be lost.
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
+        plain = await execute(client, 'return {"a": 1}')
+        assert plain.structured_content == {"a": 1} and plain.content[-1].text == '{"a":1}'
+        listed = await execute(client, 'return [{"a": 1}]')
+        assert listed.structured_content is None and listed.content[-1].text == '[{"a":1}]'
+        printed = await execute(client, 'print("note one")\nreturn {"a": 1}')
+        assert printed.structured_content is None
+        assert [block.text for block in printed.content] == ["note one\n", '{"a":1}']
+        formatted = await execute(client, 'set_format("yaml-block")\nreturn {"a": 1, "b": [1]}')
+        assert formatted.structured_content is None
+        assert formatted.content[0].text == "a: 1\nb:\n- 1"
+        for arguments, notice in [
+            ({"session": "probe"}, "[Python session probe created.]"),
+            ({"session": "probe", "reset": True}, "[Python session probe reset"),
+        ]:
+            noticed = await client.call_tool("execute", {"code": 'return {"a": 1}', **arguments})
+            assert noticed.structured_content is None
+            assert noticed.content[0].text.startswith(notice)
+            assert noticed.content[-1].text == '{"a":1}'
+        stored = await execute(client, 'print("p")\nreturn {"large": "x" * 300_000}')
+        assert {"handle", "path"} <= set(stored.structured_content)
+        saved = json.loads(Path(stored.structured_content["path"]).read_text())
+        assert saved["structured_content"] == {"large": "x" * 300_000}
 
 
 async def test_batch_partial_order_budget_and_shape(tmp_path: Path) -> None:
@@ -330,7 +357,10 @@ async def test_dot_client_cancellation_and_next_request(tmp_path: Path) -> None:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert (await execute(client, "return await alpha.add(a=2,b=3)")).data == {"value": 5}
+        after = await execute(client, "return await alpha.add(a=2,b=3)")
+        assert "reset" in after.content[0].text and json.loads(after.content[-1].text) == {
+            "value": 5
+        }
     assert "delay-cancelled" in events.read_text()
 
 
@@ -413,11 +443,11 @@ async def test_formatted_expansion_uses_native_result_file(tmp_path: Path) -> No
         _,
     ):
         result = await execute(
-            client, 'set_format("json-indent")\nreturn {"items":[{"value":x} for x in range(20)]}'
+            client, 'set_format("json-indent")\nreturn {"items":[{"value":x} for x in range(60)]}'
         )
         assert "path" in result.data, result
         saved = json.loads(Path(result.data["path"]).read_text())
-        assert saved["structured_content"] == {"items": [{"value": x} for x in range(20)]}
+        assert saved["structured_content"] == {"items": [{"value": x} for x in range(60)]}
 
 
 async def test_final_unsupported_values_render_without_tags(tmp_path: Path) -> None:
@@ -427,8 +457,8 @@ async def test_final_unsupported_values_render_without_tags(tmp_path: Path) -> N
             'set_format("yaml-block")\nreturn {"set":{1,2},"nan":float("nan"),"inf":float("inf")}',
         )
         assert not result.is_error
-        assert result.data["nan"] == "nan" and result.data["inf"] == "inf"
-        assert yaml.safe_load(result.content[0].text) == result.data
+        data = yaml.safe_load(result.content[0].text)
+        assert data["nan"] == "nan" and data["inf"] == "inf" and data["set"] == "{1, 2}"
         assert "!!python" not in result.content[0].text
 
 
