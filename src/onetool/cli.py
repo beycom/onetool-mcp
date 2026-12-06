@@ -123,8 +123,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args, extra = parser.parse_known_args()
-    if extra:
+    if extra and args.command == "secrets":
+        # Never echo them: a stray argument here is likely a secret value.
         parser.error("unexpected arguments; secret values must be entered at the prompt")
+    if extra:
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
     return COMMANDS[args.command](args)
 
 

@@ -571,3 +571,14 @@ def test_instance_expiry_survives_a_failure_and_runs_again() -> None:
 
     asyncio.run(scenario())
     assert rounds[:2] == ["backend", "backend"]
+
+
+async def test_an_unread_server_is_read_by_search_and_a_disabled_one_enabled(
+    tmp_path: Path,
+) -> None:
+    servers = {"alpha": stdio(), "beta": stdio(enabled=False)}
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
+        alpha = (await client.call_tool("help", {"query": "alpha"})).structured_content
+        beta = (await client.call_tool("help", {"query": "beta"})).structured_content
+    assert alpha["next_action"] == "tools not read yet; search, or a call to the server, reads them"
+    assert beta["next_action"] == 'onetool_manage_servers(action="enable", name="beta")'

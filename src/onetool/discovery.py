@@ -494,6 +494,10 @@ class Discovery:
                     data["capability_warning"] = "Resource/prompt metadata unavailable"
             if backend.tools is None and gateway.lookup_only and backend.enabled:
                 data["next_action"] = NOT_READ
+            elif backend.tools is None and backend.enabled:
+                data["next_action"] = (
+                    "tools not read yet; search, or a call to the server, reads them"
+                )
             elif backend.tools is None:
                 data["next_action"] = f'onetool_manage_servers(action="enable", name="{query}")'
         elif (name := self.resolve(query)) in tools:

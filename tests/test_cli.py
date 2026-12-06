@@ -288,3 +288,23 @@ def test_help_prints_usage_and_run_is_gone(tmp_path: Path) -> None:
     assert onetool("help", "serve").stdout == onetool("serve", "--help").stdout
     gone = onetool("run", "-c", "1")
     assert gone.returncode == 2 and "invalid choice: 'run'" in gone.stderr
+
+
+@pytest.mark.parametrize(
+    "args,message",
+    [
+        (["status", "--bogus"], "unrecognized arguments: --bogus"),
+        (["help", "execute", "extra"], "unrecognized arguments: extra"),
+        (["secrets", "set", "NAME", "value"], "secret values must be entered at the prompt"),
+    ],
+)
+def test_stray_arguments_name_the_secrets_rule_only_for_secrets(
+    args: list[str], message: str, tmp_path: Path
+) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "onetool", *args], cwd=tmp_path, capture_output=True, text=True
+    )
+    error = result.stderr.split("error:")[-1]
+    assert result.returncode == 2 and message in error
+    assert ("secret" in error) == (args[0] == "secrets")
+    assert "value " not in error  # A stray secret value is never echoed
