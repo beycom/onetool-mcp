@@ -43,7 +43,7 @@ def test_version_and_check_config(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
     )
-    assert checked.returncode == 0 and "Config valid" in checked.stderr
+    assert checked.returncode == 0 and "Config valid" in checked.stdout
 
 
 async def test_serve_runs_python_through_the_bundled_worker(tmp_path: Path) -> None:
@@ -54,7 +54,9 @@ async def test_serve_runs_python_through_the_bundled_worker(tmp_path: Path) -> N
     env = bare_environment(home)
     config = home / "config with spaces.yaml"
     server = {"command": sys.executable, "args": [str(FIXTURE)]}
-    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": server}}))
+    # Private, so the worker and its PID end with this client; no shared gateway is left.
+    data = {"version": 4, "servers": {"alpha": server}, "shared": {"enabled": False}}
+    config.write_text(yaml.safe_dump(data))
     transport = StdioTransport(
         executable(), ["serve", "--config", str(config)], env=env, cwd=str(home)
     )
@@ -66,7 +68,9 @@ async def test_serve_runs_python_through_the_bundled_worker(tmp_path: Path) -> N
         assert (await client.call_tool("execute", {"code": "return {'v': kept + 1}"})).data == {
             "v": 42
         }
-        status = (await client.call_tool("onetool_get_status", {"check": "json"})).data
+        status = (
+            await client.call_tool("onetool_get_status", {"check": "json", "detail": "full"})
+        ).data
         assert status["runtime"]["mode"] == "frozen" and status["sandbox"]["imports"]["json"]
         pid = status["runtime"]["pid"]
     await transport.close()
