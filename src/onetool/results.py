@@ -35,7 +35,9 @@ try:
 except ImportError:  # Windows: no lock, so no sweep; an orderly exit still cleans up.
     fcntl = None  # type: ignore[assignment]
 
-# Every onetool_results action, also callable inside Python as `await results.<action>(...)`.
+# Every results action, callable inside Python as `await results.<action>(...)`. The MCP
+# tools split them by risk: READ_ACTIONS on onetool_read_results, MANAGE_ACTIONS on
+# onetool_manage_results; write and append are Python only.
 ACTIONS = {
     "write": "Store a value and return a receipt with its handle",
     "read": "Lines of a stored result: offset, limit (default 100, at most 500) or tail",
@@ -49,6 +51,8 @@ ACTIONS = {
     "delete": "Remove one result",
     "purge": "Remove every result of this client",
 }
+READ_ACTIONS = ("read", "grep", "slice", "outline", "query", "list", "describe")
+MANAGE_ACTIONS = ("delete", "purge")
 
 
 def encoded(result: ToolResult) -> bytes:
@@ -278,7 +282,7 @@ class ResultFiles:
             "size": len(raw),
             "sha256": hashlib.sha256(raw).hexdigest(),
             "message": (
-                "Completed; do not repeat the call. Read it with onetool_results, "
+                "Completed; do not repeat the call. Read it with onetool_read_results, "
                 "results.read(handle) or your file tools."
             ),
         }

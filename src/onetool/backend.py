@@ -727,7 +727,7 @@ class Backend:
     def login_message(self) -> str:
         return (
             f"{self.name} needs a browser login; "
-            f'onetool_servers(action="enable", name="{self.name}") starts it'
+            f'onetool_manage_servers(action="enable", name="{self.name}") starts it'
         )
 
     async def needs_login(self) -> bool:
@@ -1001,7 +1001,7 @@ class Backend:
 
     async def expire(self, idle: float) -> None:
         """Close project and client instances unused for `idle` seconds: how the instances
-        of URL and `onetool run` clients end, as only an attach client's departure is seen.
+        of URL and `onetool execute` clients end, as only an attach client's departure is seen.
         No instance closes while a call runs on it."""
         now = time.monotonic()
         busy = set(self.active.values())

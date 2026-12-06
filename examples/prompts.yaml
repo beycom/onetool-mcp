@@ -2,7 +2,7 @@
 # check-config on it alone fails. Include it and edit what you want to change:
 #   include: [prompts.yaml]
 instructions: |-
-  The configured MCP servers' tools are not listed; call them from Python in execute. For a server named foo, write await foo.<tool>(arg=value): the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.describe_tool look things up. help shows servers and their state, onetool_servers controls them, onetool_get_status diagnoses, and onetool_results reads stored output. Never replay unknown outcomes.
+  The configured MCP servers' tools are not listed; call them from Python in execute. For a server named foo, write await foo.<tool>(arg=value): the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.describe_tool look things up. help shows servers and their state, onetool_manage_servers controls them, onetool_get_status diagnoses, and onetool_read_results reads stored output. Never replay unknown outcomes.
 help_rules:
   - return selects the answer; print is for diagnostics, captured and bounded
   - await ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and ot.get_status inside execute too
@@ -32,13 +32,16 @@ descriptions:
 
     logging.level applies at once; changed execution, session, client_hints, logging.file
     or logging.format settings need a process restart.
-  onetool_servers: |-
-    List servers or describe one; enable, disable, restart or refresh one.
+  onetool_manage_servers: |-
+    Enable, disable, restart or refresh a server.
 
     Disable and restart interrupt that server's running calls. Refresh rereads a server's
-    tool list, or every server's with no name. The config file is not edited.
-  onetool_results: |-
-    Read, search or manage results stored by this gateway process, by handle.
+    tool list, or every server's with no name. The config file is not edited. help and
+    onetool_get_status show a server's state and detail.
+  onetool_read_results: |-
+    Read or search results stored by this gateway process, by handle.
 
     A result over the inline cap arrives as a receipt with a handle; never rerun the call
     that produced it.
+  onetool_manage_results: |-
+    Delete one stored result, or purge every result of this client.

@@ -48,20 +48,32 @@ Role, shared gateway and clients, server state and instances, last failure and t
 | `check` | string | `None` | A module name to test importing in the sandbox |
 | `detail` | one of `summary`, `full` | `'summary'` | summary: role, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage |
 
-### onetool_reload
+### onetool_manage_results
 
-Reread the config file, then reset every server and the Python session. logging.level applies at once; changed execution, session, client_hints, logging.file or logging.format settings need a process restart.
-
-### onetool_results
-
-Read, search or manage results stored by this gateway process, by handle. A result over the inline cap arrives as a receipt with a handle; never rerun the call that produced it.
+Delete one stored result, or purge every result of this client.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `action` | one of `write`, `read`, `grep`, `slice`, `outline`, `query`, `append`, `list`, `describe`, `delete`, `purge` | required |  |
-| `handle` | string | `None` | The receipt's handle; not needed for write, list or purge |
-| `value` | any | `None` | write, append: what to store |
-| `source` | string | `None` | write: a label for the result |
+| `action` | one of `delete`, `purge` | required |  |
+| `handle` | string | `None` | The result to delete; not needed for purge |
+
+### onetool_manage_servers
+
+Enable, disable, restart or refresh a server. Disable and restart interrupt that server's running calls. Refresh rereads a server's tool list, or every server's with no name. The config file is not edited. help and onetool_get_status show a server's state and detail.
+
+| Argument | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `action` | one of `enable`, `disable`, `restart`, `refresh` | required |  |
+| `name` | string | `None` | Server name; refresh and restart take every server without one |
+
+### onetool_read_results
+
+Read or search results stored by this gateway process, by handle. A result over the inline cap arrives as a receipt with a handle; never rerun the call that produced it. Read-only.
+
+| Argument | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `action` | one of `read`, `grep`, `slice`, `outline`, `query`, `list`, `describe` | required |  |
+| `handle` | string | `None` | The receipt's handle; not needed for list |
 | `offset` | integer | `0` | read: lines to skip |
 | `limit` | integer | `100` | read: lines; grep: matches; 1 to 500 |
 | `tail` | boolean | `False` | read: count lines from the end |
@@ -72,14 +84,9 @@ Read, search or manage results stored by this gateway process, by handle. A resu
 | `expression` | string | `None` | query: a JMESPath expression |
 | `select` | string | `None` | slice: "N:M" lines, "#N" section, or heading text |
 
-### onetool_servers
+### onetool_reload
 
-List servers or describe one; enable, disable, restart or refresh one. Disable and restart interrupt that server's running calls. Refresh rereads a server's tool list, or every server's with no name. The config file is not edited.
-
-| Argument | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `action` | one of `list`, `describe`, `enable`, `disable`, `restart`, `refresh` | required |  |
-| `name` | string | `None` | Server name; not needed for list |
+Reread the config file, then reset every server and the Python session. logging.level applies at once; changed execution, session, client_hints, logging.file or logging.format settings need a process restart.
 
 ### search
 
@@ -142,37 +149,37 @@ Modules that do not: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `ope
 ## Stored results
 
 A result over the inline cap is saved, and a receipt with `handle`, `path`, `size`,
-`sha256` and `preview` is returned instead. Use `onetool_results(action=...)`, or
-`await results.<action>(...)` inside Python.
+`sha256` and `preview` is returned instead. Inside Python every action is
+`await results.<action>(...)`. As MCP tools, `onetool_read_results(action=...)` reads
+(read-only) and `onetool_manage_results(action=...)` deletes; `write` and `append` are
+Python only.
 
-| Action | In Python | Meaning |
-| --- | --- | --- |
-| `write` | `results.write(value)` | Store a value and return a receipt with its handle |
-| `read` | `results.read(handle)` | Lines of a stored result: offset, limit (default 100, at most 500) or tail |
-| `grep` | `results.grep(handle, pattern)` | Lines matching a regular expression, with optional context lines |
-| `slice` | `results.slice(handle, select)` | Lines "N:M", Markdown section "#N", or the section whose heading contains the text |
-| `outline` | `results.outline(handle)` | Markdown headings, or the keys, types and sizes of structured data |
-| `query` | `results.query(handle, expression)` | A JMESPath expression over stored JSON or YAML |
-| `append` | `results.append(handle, value)` | Add text to a stored result, keeping its handle |
-| `list` | `results.list()` | Every handle of this client, with format and source |
-| `describe` | `results.describe(handle)` | Format, size, line count and error flag of one result |
-| `delete` | `results.delete(handle)` | Remove one result |
-| `purge` | `results.purge()` | Remove every result of this client |
+| Action | In Python | MCP tool | Meaning |
+| --- | --- | --- | --- |
+| `write` | `results.write(value)` | Python only | Store a value and return a receipt with its handle |
+| `read` | `results.read(handle)` | `onetool_read_results` | Lines of a stored result: offset, limit (default 100, at most 500) or tail |
+| `grep` | `results.grep(handle, pattern)` | `onetool_read_results` | Lines matching a regular expression, with optional context lines |
+| `slice` | `results.slice(handle, select)` | `onetool_read_results` | Lines "N:M", Markdown section "#N", or the section whose heading contains the text |
+| `outline` | `results.outline(handle)` | `onetool_read_results` | Markdown headings, or the keys, types and sizes of structured data |
+| `query` | `results.query(handle, expression)` | `onetool_read_results` | A JMESPath expression over stored JSON or YAML |
+| `append` | `results.append(handle, value)` | Python only | Add text to a stored result, keeping its handle |
+| `list` | `results.list()` | `onetool_read_results` | Every handle of this client, with format and source |
+| `describe` | `results.describe(handle)` | `onetool_read_results` | Format, size, line count and error flag of one result |
+| `delete` | `results.delete(handle)` | `onetool_manage_results` | Remove one result |
+| `purge` | `results.purge()` | `onetool_manage_results` | Remove every result of this client |
 
 ## Server controls
 
-`onetool_servers(action, name)`:
+`onetool_manage_servers(action, name)`:
 
 | Action | Meaning |
 | --- | --- |
-| `list` | Every configured server with its state; connects to nothing |
-| `describe` | One server's state, tool count and last sanitized error; connects to nothing |
 | `enable` | Connect a server now for this session and report its tool count |
 | `disable` | Remove a server from discovery for this session and close it |
 | `restart` | Reread one server's definition from disk and reconnect it, or every enabled server with no name; the Python session is kept |
 | `refresh` | Read one server's tool list again, or every enabled server's with no name |
 
-Server states in `onetool_get_status` and `onetool_servers`:
+Server states in `onetool_get_status` and `help`:
 
 | State | Meaning |
 | --- | --- |

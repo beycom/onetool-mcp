@@ -56,7 +56,7 @@ async def test_check_is_cached_nonexecuting_and_computed_calls_run(tmp_path: Pat
         assert not events.exists()
         assert first["catalog"]["unknown_servers"] == ["alpha"]
         assert first["warnings"] and "Provisional" in first["syntax"]
-        await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
+        await client.call_tool("onetool_manage_servers", {"action": "enable", "name": "alpha"})
         before = events.read_text()
         bad = await check("await alpha.add(a=1,b=2)\nreturn await alpha.typo()")
         assert not bad["valid"] and bad["errors"][0]["line"] == 2
@@ -131,7 +131,7 @@ async def test_valid_python_is_never_reported_as_an_unknown_tool(tmp_path: Path)
             "onetool_reload is an MCP tool for the client, not callable from Python",
         ),
         (
-            'return await call_tool("onetool_results", {"action": "list"})',
+            'return await call_tool("onetool_read_results", {"action": "list"})',
             "stored results are await results.<action>(...)",
         ),
         (

@@ -379,8 +379,9 @@ OWN_TOOLS = (
     "check",
     "onetool_get_status",
     "onetool_reload",
-    "onetool_servers",
-    "onetool_results",
+    "onetool_manage_servers",
+    "onetool_read_results",
+    "onetool_manage_results",
 )
 
 
@@ -394,8 +395,9 @@ class GatewayConfig(StrictModel):
         "then the tool name as search shows it. One "
         "search returns each tool's exact call line and what it returns; then do the whole job "
         "in one execute, returning only the answer. Inside execute, ot.search, ot.help and "
-        "ot.describe_tool look things up. help shows servers and their state, onetool_servers "
-        "controls them, onetool_get_status diagnoses, and onetool_results reads stored output. "
+        "ot.describe_tool look things up. help shows servers and their state, "
+        "onetool_manage_servers controls them, onetool_get_status diagnoses, and "
+        "onetool_read_results reads stored output. "
         "Never replay unknown outcomes."
     )
     # The `help` overview's rules: read on demand, so longer guidance belongs here.

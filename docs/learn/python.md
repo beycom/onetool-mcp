@@ -138,14 +138,14 @@ These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collectio
 
 A result over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead: a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. A 1 MB result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
 
-The model can then read just the part it needs, with `onetool_results` or with `results` inside Python:
+The model can then read just the part it needs, with `onetool_read_results` or with `results` inside Python:
 
 ```python
 saved = await results.write({"items": [{"name": "first", "count": 2}]}, source="example")
 return await results.query(saved["handle"], expression="items[0].count")
 ```
 
-Its actions (`read`, `grep`, `slice`, `outline`, `query`, `write`, `append`, `list`, `describe`, `delete` and `purge`) are listed in [tools](../reference/tools.md).
+Inside Python, `results` has every action: `read`, `grep`, `slice`, `outline`, `query`, `list` and `describe` read; `write` and `append` store; `delete` and `purge` remove. As MCP tools, `onetool_read_results` has the reads and is marked read-only, and `onetool_manage_results` has `delete` and `purge`; `write` and `append` are Python only. [Tools](../reference/tools.md) lists each.
 
 None of these reruns the original call. The files live under `runtime/<config>/results/` beside the config (`<config>` is the config file's name without its extension), one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 4,096 results and 256 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. It does not keep a single result over 16 MiB. A removed handle says whether it was evicted or deleted; its file goes with it, so never rerun the call to get it back. Handles last until the process exits, and an orderly exit deletes the folder.
 

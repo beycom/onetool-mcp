@@ -286,7 +286,7 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
             )
             saved = await execute(client, f'return await results.write({{"secret":{hidden!r}}})')
             read = await client.call_tool(
-                "onetool_results", {"action": "read", "handle": saved.data["handle"]}
+                "onetool_read_results", {"action": "read", "handle": saved.data["handle"]}
             )
             for sentinel in [plain, hidden]:
                 assert sentinel not in str(status) + str(exposed) + str(read)
@@ -443,7 +443,7 @@ async def test_a_restart_keeps_another_servers_decrypted_secret_masked(
             assert gateway.protection.redact(hidden) == "[redacted]", (
                 "alpha's first connect adds the mask"
             )
-            await client.call_tool("onetool_servers", {"action": "restart", "name": "beta"})
+            await client.call_tool("onetool_manage_servers", {"action": "restart", "name": "beta"})
             error = gateway.protection.sanitize_error(
                 ToolResult(content=f"failed: {hidden}", is_error=True)
             )

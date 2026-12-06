@@ -203,7 +203,7 @@ def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(
     monkeypatch.setattr(shared, "ensure", lambda config: {"url": "http://127.0.0.1:1/mcp"})
     monkeypatch.setattr(shared, "call", silent)
     monkeypatch.setattr(cli, "CALL_MARGIN", 0.1)
-    monkeypatch.setattr(sys, "argv", ["onetool", "run", "--config", str(config), "-c", "1"])
+    monkeypatch.setattr(sys, "argv", ["onetool", "execute", "--config", str(config), "-c", "1"])
     assert cli.main() == 3
     assert len(calls) == 1
     err = capsys.readouterr().err
@@ -220,14 +220,14 @@ def test_json_is_indented_at_a_terminal_and_one_line_otherwise(
     assert cli.as_json(value).splitlines()[1] == '  "a": ['
 
 
-def test_run_prints_compact_json_and_a_large_result_previews_its_value(tmp_path: Path) -> None:
+def test_execute_prints_compact_json_and_a_large_result_previews_its_value(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(
         "version: 4\nservers: {}\nshared: {enabled: false}\nexecution: {max_output_bytes: 4096}\n"
     )
 
     def run(code: str) -> subprocess.CompletedProcess[str]:
-        command = [sys.executable, "-m", "onetool", "run", "--config", str(config), "-c", code]
+        command = [sys.executable, "-m", "onetool", "execute", "--config", str(config), "-c", code]
         return subprocess.run(command, capture_output=True, text=True, cwd=tmp_path)
 
     small = run('return {"a": 1}')
@@ -272,3 +272,19 @@ def test_a_piped_secret_loses_only_its_line_ending(
 ) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO(piped))
     assert cli.piped_line() == value
+
+
+def test_help_prints_usage_and_run_is_gone(tmp_path: Path) -> None:
+    def onetool(*args: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "ONETOOL_CONFIG": str(tmp_path / "absent.yaml")}
+        command = [sys.executable, "-m", "onetool", *args]
+        return subprocess.run(command, capture_output=True, text=True, cwd=tmp_path, env=env)
+
+    usage, flag = onetool("help"), onetool("--help")
+    assert (usage.returncode, usage.stdout) == (0, flag.stdout)
+    words = " ".join(usage.stdout.split())
+    for tool in ["execute", "search", "help"]:
+        assert f"as the {tool} tool does" in words
+    assert onetool("help", "serve").stdout == onetool("serve", "--help").stdout
+    gone = onetool("run", "-c", "1")
+    assert gone.returncode == 2 and "invalid choice: 'run'" in gone.stderr

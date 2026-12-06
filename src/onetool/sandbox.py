@@ -993,7 +993,7 @@ class OneToolSandbox:
 
     @staticmethod
     def compose(result: ToolResult, state: Presentation) -> ToolResult:
-        # Marked, so a client such as `onetool run` can tell them from the value.
+        # Marked, so a client such as `onetool execute` can tell them from the value.
         marked = [
             TextContent(type="text", text=text, _meta={NOTICE: kind})
             for kind, text in state.notices

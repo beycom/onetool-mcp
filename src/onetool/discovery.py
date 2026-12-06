@@ -327,7 +327,8 @@ class Discovery:
         of OneTool's own MCP tools is for the client, not for Python."""
         if name in OWN_TOOLS and name.startswith("onetool_"):
             instead = {
-                "onetool_results": "; stored results are await results.<action>(...)",
+                "onetool_read_results": "; stored results are await results.<action>(...)",
+                "onetool_manage_results": "; stored results are await results.<action>(...)",
                 "onetool_get_status": "; write await ot.get_status()",
             }
             return f"{name} is an MCP tool for the client, not callable from Python" + instead.get(
@@ -338,7 +339,7 @@ class Discovery:
             return None
         backend = self.gateway.backends[server]
         member = unprefixed(name, server)
-        enable = f'onetool_servers(action="enable", name="{server}")'
+        enable = f'onetool_manage_servers(action="enable", name="{server}")'
         if not backend.enabled:
             return f"Server {server} is disabled for this session; {enable} turns it on"
         if backend.tools is None:
@@ -460,14 +461,15 @@ class Discovery:
                 "rules": gateway.config.model.help_rules,
                 "admin": [
                     "onetool_get_status",
-                    "onetool_servers",
+                    "onetool_manage_servers",
                     "onetool_reload",
-                    "onetool_results",
+                    "onetool_read_results",
+                    "onetool_manage_results",
                 ],
             }
-        elif (name := self.resolve(query)) in tools:
-            data = self.tool_detail(tools[name], detail)
         elif query in gateway.backends:
+            # Before tools: a tool whose name is also a server name is still reachable by its
+            # dotted form, and the server by no other name.
             backend = gateway.backends[query]
             data = {
                 **gateway.reports.server_detail(query),
@@ -488,7 +490,9 @@ class Discovery:
                 except Exception:
                     data["capability_warning"] = "Resource/prompt metadata unavailable"
             if backend.tools is None:
-                data["next_action"] = f'onetool_servers(action="enable", name="{query}")'
+                data["next_action"] = f'onetool_manage_servers(action="enable", name="{query}")'
+        elif (name := self.resolve(query)) in tools:
+            data = self.tool_detail(tools[name], detail)
         else:
             lowered = query.casefold()
             servers = overview()

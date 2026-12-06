@@ -70,10 +70,10 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
         assert "the config was reloaded" in str(reloaded.content)
 
         await execute(client, "w = 1")
-        await client.call_tool("onetool_servers", {"action": "restart", "name": "alpha"})
+        await client.call_tool("onetool_manage_servers", {"action": "restart", "name": "alpha"})
         restarted = await execute(client, "return w + 3")
         assert restarted.content[-1].text == "4" and "reset" not in str(restarted.content)
-        everything = await client.call_tool("onetool_servers", {"action": "restart"})
+        everything = await client.call_tool("onetool_manage_servers", {"action": "restart"})
         assert set(everything.data["servers"]) == {"alpha"}
         assert (await execute(client, "return w")).content[-1].text == "1"
 
@@ -159,7 +159,7 @@ async def test_later_executions_reach_new_and_slow_tools(tmp_path: Path) -> None
         slow = await execute(client, "return await alpha.delay(seconds=0.3)")
         assert "completed" in str(slow.content)
         await execute(client, "return await alpha.change_catalog(enabled=True)")
-        await client.call_tool("onetool_servers", {"action": "refresh", "name": "alpha"})
+        await client.call_tool("onetool_manage_servers", {"action": "refresh", "name": "alpha"})
         assert "dynamic" in str((await execute(client, "return await alpha.dynamic()")).content)
         saved = await execute(client, 'return await results.write({"k": 1})')
         read = await execute(client, f'return await results.query("{saved.data["handle"]}", "k")')

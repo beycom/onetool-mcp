@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -11,6 +12,11 @@ from fastmcp.tools import ToolResult
 from test_gateway import connected, execute, runtime_of, stdio
 
 from onetool.results import ResultFiles, encoded
+
+
+async def write(client: Any, value: Any) -> Any:
+    """Store a value as a model does: results.write is Python only, not an MCP action."""
+    return await execute(client, f"return await results.write({value!r})")
 
 
 def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
@@ -110,7 +116,7 @@ async def test_cancelled_query_keeps_worker_slot_until_real_completion(
             assert time.monotonic() - begin < 0.8
             next_query = asyncio.create_task(
                 client.call_tool(
-                    "onetool_results",
+                    "onetool_read_results",
                     {
                         "action": "query",
                         "handle": saved["handle"],
@@ -147,7 +153,7 @@ async def test_result_handles_recover_once_and_share_python_store(tmp_path: Path
             ("query", {"expression": "appended"}),
         ]:
             recovered = await client.call_tool(
-                "onetool_results", {"action": action, "handle": handle, **options}
+                "onetool_read_results", {"action": action, "handle": handle, **options}
             )
             assert not recovered.is_error, recovered
         assert recovered.data["value"] is True
@@ -159,18 +165,18 @@ async def test_result_handles_recover_once_and_share_python_store(tmp_path: Path
         assert error.is_error and error.structured_content["handle"]
         inspected = (
             await client.call_tool(
-                "onetool_results",
+                "onetool_read_results",
                 {"action": "describe", "handle": error.structured_content["handle"]},
             )
         ).data
         assert inspected["is_error"]
-        await client.call_tool("onetool_results", {"action": "delete", "handle": handle})
+        await client.call_tool("onetool_manage_results", {"action": "delete", "handle": handle})
         deleted = await client.call_tool(
-            "onetool_results", {"action": "read", "handle": handle}, raise_on_error=False
+            "onetool_read_results", {"action": "read", "handle": handle}, raise_on_error=False
         )
         assert deleted.is_error and "Handle deleted" in str(deleted.content)
         crafted = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {"action": "read", "handle": "../../private-file"},
             raise_on_error=False,
         )
@@ -187,51 +193,49 @@ async def test_result_paging_sections_and_typed_queries(tmp_path: Path) -> None:
         _,
     ):
         value = "# First\nαβ\n## Child\nneedle\n# Second\n" + "😀" * 700
-        handle = (
-            await client.call_tool("onetool_results", {"action": "write", "value": value})
-        ).data["handle"]
+        handle = (await write(client, value)).data["handle"]
         outline = (
-            await client.call_tool("onetool_results", {"action": "outline", "handle": handle})
+            await client.call_tool("onetool_read_results", {"action": "outline", "handle": handle})
         ).data["sections"]
         assert [x["title"] for x in outline] == ["First", "Child", "Second"]
         page = (
             await client.call_tool(
-                "onetool_results", {"action": "read", "handle": handle, "offset": 1, "limit": 1}
+                "onetool_read_results",
+                {"action": "read", "handle": handle, "offset": 1, "limit": 1},
             )
         ).data
         assert page["text"] == "αβ"
         tail = (
             await client.call_tool(
-                "onetool_results", {"action": "read", "handle": handle, "tail": True, "limit": 1}
+                "onetool_read_results",
+                {"action": "read", "handle": handle, "tail": True, "limit": 1},
             )
         ).data
         assert "[+200 chars]" in tail.get("text", tail.get("preview", "")) or tail.get("truncated")
         section = (
             await client.call_tool(
-                "onetool_results", {"action": "slice", "handle": handle, "select": "#2"}
+                "onetool_read_results", {"action": "slice", "handle": handle, "select": "#2"}
             )
         ).data
         assert "needle" in section["text"] and "# Second" not in section["text"]
         grep = (
             await client.call_tool(
-                "onetool_results",
+                "onetool_read_results",
                 {"action": "grep", "handle": handle, "pattern": "NEEDLE", "context": 1},
             )
         ).data
         assert grep["matches"] == [4]
         for value in [{"items": [1, 2]}, "items: [1, 2]\n"]:
-            stored = (
-                await client.call_tool("onetool_results", {"action": "write", "value": value})
-            ).data
+            stored = (await write(client, value)).data
             queried = (
                 await client.call_tool(
-                    "onetool_results",
+                    "onetool_read_results",
                     {"action": "query", "handle": stored["handle"], "expression": "items[1]"},
                 )
             ).data
             assert queried["value"] == 2
         failed = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {"action": "query", "handle": handle, "expression": "["},
             raise_on_error=False,
         )
@@ -240,7 +244,8 @@ async def test_result_paging_sections_and_typed_queries(tmp_path: Path) -> None:
         assert appended.data["handle"] == handle
         last = (
             await client.call_tool(
-                "onetool_results", {"action": "read", "handle": handle, "tail": True, "limit": 1}
+                "onetool_read_results",
+                {"action": "read", "handle": handle, "tail": True, "limit": 1},
             )
         ).data
         assert last["text"] == "last line"
@@ -336,14 +341,10 @@ def test_the_total_is_the_size_of_the_indexed_files(tmp_path: Path) -> None:
 
 async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -> None:
     async with connected(tmp_path, {"servers": {}}) as (client, _, _):
-        handle = (
-            await client.call_tool(
-                "onetool_results", {"action": "write", "value": "a" * 10000 + "!"}
-            )
-        ).data["handle"]
+        handle = (await write(client, "a" * 10000 + "!")).data["handle"]
         work = asyncio.create_task(
             client.call_tool(
-                "onetool_results",
+                "onetool_read_results",
                 {"action": "grep", "handle": handle, "pattern": "(a+)+$", "timeout_seconds": 0.01},
                 raise_on_error=False,
             )
@@ -354,7 +355,7 @@ async def test_regex_timeout_is_safe_and_loop_stays_responsive(tmp_path: Path) -
         assert timeout.is_error and "timed out" in str(timeout.content)
         assert "(a+)+$" not in str(timeout.content) and "a" * 100 not in str(timeout.content)
         oversized = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {"action": "grep", "handle": handle, "pattern": "a" * 1025},
             raise_on_error=False,
         )
@@ -395,22 +396,24 @@ async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Pa
         _,
         _,
     ):
-        saved = await client.call_tool("onetool_results", {"action": "write", "value": "界" * 500})
+        saved = await write(client, "界" * 500)
         handle = saved.data["handle"]
         for action in ["read", "describe"]:
-            page = await client.call_tool("onetool_results", {"action": action, "handle": handle})
+            page = await client.call_tool(
+                "onetool_read_results", {"action": action, "handle": handle}
+            )
             from fastmcp.tools import ToolResult
 
             from onetool.results import encoded
 
             assert len(encoded(ToolResult(content=page.data, structured_content=page.data))) <= cap
-        empty = (await client.call_tool("onetool_results", {"action": "write", "value": ""})).data
+        empty = (await write(client, "")).data
         read = await client.call_tool(
-            "onetool_results", {"action": "read", "handle": empty["handle"]}
+            "onetool_read_results", {"action": "read", "handle": empty["handle"]}
         )
         assert read.data["text"] == ""
         no_match = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {
                 "action": "grep",
                 "handle": empty["handle"],
@@ -418,11 +421,9 @@ async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Pa
             },
         )
         assert no_match.data["matches"] == []
-        structured = (
-            await client.call_tool("onetool_results", {"action": "write", "value": {"v": 1}})
-        ).data
+        structured = (await write(client, {"v": 1})).data
         invalid = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {
                 "action": "query",
                 "handle": structured["handle"],
@@ -432,7 +433,7 @@ async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Pa
         )
         assert invalid.is_error and "Invalid query" in str(invalid.content)
         missing = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {
                 "action": "slice",
                 "handle": handle,
@@ -443,7 +444,7 @@ async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Pa
         assert missing.is_error and "not found" in str(missing.content)
     async with connected(tmp_path, {"servers": {}}) as (client, _, _):
         stale = await client.call_tool(
-            "onetool_results",
+            "onetool_read_results",
             {
                 "action": "read",
                 "handle": handle,
@@ -455,18 +456,10 @@ async def test_result_response_cap_empty_invalid_and_process_expiry(tmp_path: Pa
 
 async def test_markdown_section_number_is_not_a_heading_substring(tmp_path: Path) -> None:
     async with connected(tmp_path, {"servers": {}}) as (client, _, _):
-        stored = (
-            await client.call_tool(
-                "onetool_results",
-                {
-                    "action": "write",
-                    "value": "# Reference #2\nfirst\n# Actual second\nsecond",
-                },
-            )
-        ).data
+        stored = (await write(client, "# Reference #2\nfirst\n# Actual second\nsecond")).data
         selected = (
             await client.call_tool(
-                "onetool_results",
+                "onetool_read_results",
                 {
                     "action": "slice",
                     "handle": stored["handle"],
@@ -523,3 +516,51 @@ def test_text_reads_back_intact_and_append_keeps_the_owner(tmp_path: Path) -> No
             store.close()
 
     asyncio.run(scenario())
+
+
+async def test_results_actions_split_by_risk_and_all_stay_in_python(tmp_path: Path) -> None:
+    async with connected(tmp_path, {"servers": {}}) as (client, _, _):
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        schema = {
+            name: tools[name].input_schema["properties"]
+            for name in ["onetool_read_results", "onetool_manage_results"]
+        }
+        read, manage = schema["onetool_read_results"], schema["onetool_manage_results"]
+        assert read["action"]["enum"] == [
+            "read", "grep", "slice", "outline", "query", "list", "describe"
+        ]  # fmt: skip
+        assert manage["action"]["enum"] == ["delete", "purge"]
+        assert set(manage) == {"action", "handle"} and not {"value", "source"} & set(read)
+        handle = (await write(client, "first")).data["handle"]
+        appended = await execute(client, f'return await results.append("{handle}", "second")')
+        assert appended.data["handle"] == handle
+        code = (
+            f'h = "{handle}"\n'
+            "return {'read': await results.read(h), 'grep': await results.grep(h, 'sec'), "
+            "'slice': await results.slice(h, '1:2'), 'outline': await results.outline(h), "
+            "'describe': await results.describe(h), 'list': await results.list()}"
+        )
+        back = (await execute(client, code)).data
+        assert back["read"]["text"] == "first\nsecond" and back["grep"]["matches"] == [2]
+        assert back["describe"]["lines"] == 2 and back["list"]["results"][0]["handle"] == handle
+        stored = (await write(client, {"items": [1, 2]})).data["handle"]
+        queried = await execute(client, f'return await results.query("{stored}", "items[1]")')
+        assert queried.data["value"] == 2
+        for tool, action, owned in [
+            ("onetool_read_results", "delete", "read, grep"),
+            ("onetool_read_results", "write", "read, grep"),
+            ("onetool_manage_results", "read", "delete, purge"),
+            ("onetool_manage_results", "append", "delete, purge"),
+        ]:
+            wrong = await client.call_tool(
+                tool, {"action": action, "handle": handle}, raise_on_error=False
+            )
+            assert wrong.is_error and owned in str(wrong.content), (tool, action)
+            assert ("purge" in str(wrong.content)) is (tool == "onetool_manage_results")
+        await client.call_tool("onetool_manage_results", {"action": "delete", "handle": handle})
+        gone = await client.call_tool(
+            "onetool_read_results", {"action": "read", "handle": handle}, raise_on_error=False
+        )
+        assert gone.is_error and "Handle deleted" in str(gone.content)
+        purged = await execute(client, "return await results.purge()")
+        assert purged.data == {"deleted": 1}

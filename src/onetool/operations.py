@@ -25,10 +25,9 @@ if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
 
-# Every onetool_servers action.
+# Every onetool_manage_servers action; each changes state. A server's state and detail are
+# read with help and onetool_get_status.
 SERVER_ACTIONS = {
-    "list": "Every configured server with its state; connects to nothing",
-    "describe": "One server's state, tool count and last sanitized error; connects to nothing",
     "enable": "Connect a server now for this session and report its tool count",
     "disable": "Remove a server from discovery for this session and close it",
     "restart": "Reread one server's definition from disk and reconnect it, or every enabled "
@@ -173,16 +172,14 @@ class Operations:
         gateway = self.gateway
         if action not in SERVER_ACTIONS:
             raise ToolError("action must be one of: " + ", ".join(SERVER_ACTIONS))
-        every = {"list": self.list_all, "refresh": self.refresh_all, "restart": self.restart_all}
-        if action == "list" or (name is None and action in every):
+        every = {"refresh": self.refresh_all, "restart": self.restart_all}
+        if name is None and action in every:
             return {"servers": await every[action]()}
         if name not in gateway.backends:
             if name is None:
                 example = next(iter(gateway.backends), "foo")
                 raise ToolError(f'{action} needs a server name, such as name="{example}"')
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
-        if action == "describe":
-            return gateway.reports.server_detail(name)
         one = {
             "refresh": self.refresh_one,
             "enable": self.enable,
@@ -190,10 +187,6 @@ class Operations:
             "restart": self.restart,
         }
         return await one[action](name)
-
-    async def list_all(self) -> dict[str, Any]:
-        gateway = self.gateway
-        return {name: gateway.reports.server_status(name) for name in gateway.backends}
 
     async def refresh_all(self) -> dict[str, Any]:
         # Concurrently: one slow or dead server must not hold up the others' re-read.

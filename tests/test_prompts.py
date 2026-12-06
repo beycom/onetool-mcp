@@ -53,9 +53,10 @@ async def test_overrides_reach_the_client_and_reload_reports_them(tmp_path: Path
         assert tools["execute"] == "Changed."
 
 
-def test_an_unknown_tool_under_descriptions_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["run", "onetool_servers", "onetool_results"])
+def test_an_unknown_tool_under_descriptions_fails(tmp_path: Path, name: str) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({"version": 4, "servers": {}, "descriptions": {"run": "x"}}))
+    path.write_text(yaml.safe_dump({"version": 4, "servers": {}, "descriptions": {name: "x"}}))
     with pytest.raises(ConfigError, match="descriptions"):
         load_config(path)
 
@@ -96,7 +97,7 @@ async def test_the_call_example_is_fixed_and_disabled_servers_are_named(tmp_path
             if name == "none":
                 assert "Disabled:" not in instructions and "Servers:" not in instructions
                 nameless = await client.call_tool(
-                    "onetool_servers", {"action": "enable"}, raise_on_error=False
+                    "onetool_manage_servers", {"action": "enable"}, raise_on_error=False
                 )
                 assert 'such as name="foo"' in str(nameless.content)
                 placeholder = await client.call_tool(

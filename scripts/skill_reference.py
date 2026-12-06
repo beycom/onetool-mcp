@@ -19,7 +19,7 @@ from onetool.config import Execution, SessionConfig, load_config
 from onetool.diagnostics import NEXT_ACTIONS, Identity, Redactor
 from onetool.gateway import Gateway
 from onetool.operations import SERVER_ACTIONS
-from onetool.results import ACTIONS
+from onetool.results import ACTIONS, MANAGE_ACTIONS, READ_ACTIONS
 from onetool.sandbox import FORMATS, MODULES, PROBED, RESULT_ARGUMENTS, UNSUPPORTED
 
 TARGET = Path(__file__).resolve().parent.parent / "skills/ot/reference.md"
@@ -143,29 +143,36 @@ def render(listed: list[Any]) -> str:
         "## Stored results",
         "",
         "A result over the inline cap is saved, and a receipt with `handle`, `path`, `size`,",
-        "`sha256` and `preview` is returned instead. Use `onetool_results(action=...)`, or",
-        "`await results.<action>(...)` inside Python.",
+        "`sha256` and `preview` is returned instead. Inside Python every action is",
+        "`await results.<action>(...)`. As MCP tools, `onetool_read_results(action=...)` reads",
+        "(read-only) and `onetool_manage_results(action=...)` deletes; `write` and `append` are",
+        "Python only.",
         "",
     ]
+    tool = {
+        **dict.fromkeys(READ_ACTIONS, "`onetool_read_results`"),
+        **dict.fromkeys(MANAGE_ACTIONS, "`onetool_manage_results`"),
+    }
     out += table(
-        ["Action", "In Python", "Meaning"],
+        ["Action", "In Python", "MCP tool", "Meaning"],
         [
             [
                 f"`{name}`",
                 f"`results.{name}({', '.join(RESULT_ARGUMENTS.get(name, ('handle',)))})`"
                 if name not in {"list", "purge"}
                 else f"`results.{name}()`",
+                tool.get(name, "Python only"),
                 meaning,
             ]
             for name, meaning in ACTIONS.items()
         ],
     )
-    out += ["## Server controls", "", "`onetool_servers(action, name)`:", ""]
+    out += ["## Server controls", "", "`onetool_manage_servers(action, name)`:", ""]
     out += table(
         ["Action", "Meaning"],
         [[f"`{name}`", meaning] for name, meaning in SERVER_ACTIONS.items()],
     )
-    out += ["Server states in `onetool_get_status` and `onetool_servers`:", ""]
+    out += ["Server states in `onetool_get_status` and `help`:", ""]
     out += table(["State", "Meaning"], [[f"`{name}`", text] for name, text in STATES.items()])
     out += [
         "## Failures",

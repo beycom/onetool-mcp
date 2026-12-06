@@ -98,7 +98,7 @@ async def listings(client: Any) -> list[Any]:
 
 
 async def state(client: Any) -> str:
-    status = await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
+    status = await client.call_tool("help", {"query": "alpha"})
     return status.data["state"]
 
 
@@ -171,7 +171,7 @@ async def test_a_slow_listing_neither_holds_the_catalog_nor_fails_the_server(
     with build_gateway(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
             enabled = await client.call_tool(
-                "onetool_servers", {"action": "enable", "name": "alpha"}
+                "onetool_manage_servers", {"action": "enable", "name": "alpha"}
             )
             assert enabled.data["state"] == "ready"
             backend = gateway.backends["alpha"]
@@ -190,7 +190,7 @@ async def test_an_unchanged_listing_leaves_the_cache_file_alone(tmp_path: Path) 
     config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
     with build_gateway(load_for_serve(config)) as gateway:
         async with Client(gateway.server, timeout=20, mode=MODE) as client:
-            await client.call_tool("onetool_servers", {"action": "enable", "name": "alpha"})
+            await client.call_tool("onetool_manage_servers", {"action": "enable", "name": "alpha"})
             await asyncio.gather(*gateway.backends["alpha"].checks)
             saved = cache_file(tmp_path, config="onetool").stat().st_mtime_ns
             assert [prompt.name for prompt in await client.list_prompts()] == ["alpha_greeting"]
@@ -288,7 +288,7 @@ async def test_closing_a_server_stops_its_background_reread(tmp_path: Path) -> N
     async with connected(tmp_path, data) as (client, _, _):
         await client.call_tool("search", {"query": "add"})
         await execute(client, "return await alpha.add(a=1, b=1)")  # Starts the re-read.
-        await client.call_tool("onetool_servers", {"action": "disable", "name": "alpha"})
+        await client.call_tool("onetool_manage_servers", {"action": "disable", "name": "alpha"})
         handshakes = events.read_text().count("handshake")
         status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
         assert status["last_failure"] is None, "an interrupted re-read is not a failure"
@@ -335,7 +335,7 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
             for number in range(5):
                 await client.call_tool("alpha_add", {"a": index, "b": number})
                 await execute(client, f"return await beta.add(a={index}, b={number})")
-            await client.call_tool("onetool_servers", {"action": "refresh"})
+            await client.call_tool("onetool_manage_servers", {"action": "refresh"})
 
     await asyncio.gather(*(agent(index) for index in range(3)))
     for server in ("alpha", "beta"):

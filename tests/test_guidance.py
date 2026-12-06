@@ -15,10 +15,12 @@ async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
     assert "get_schema" not in tools
     for name, tool in tools.items():
         assert (tool.meta or {}).get("anthropic/alwaysLoad") is True, name
-    for name in ["execute", "onetool_results"]:
+    for name in ["execute", "onetool_read_results"]:
         assert tools[name].meta["anthropic/maxResultSizeChars"] == 65536
-    for name in ["search", "help", "check", "onetool_get_status"]:
+    for name in ["search", "help", "check", "onetool_get_status", "onetool_read_results"]:
         assert tools[name].annotations and tools[name].annotations.read_only_hint is True, name
+    for name in ["onetool_manage_servers", "onetool_manage_results"]:
+        assert tools[name].annotations is None or not tools[name].annotations.read_only_hint
     assert tools["execute"].annotations is None or not tools["execute"].annotations.read_only_hint
     assert "return` selects the answer" in (tools["execute"].description or "")
 

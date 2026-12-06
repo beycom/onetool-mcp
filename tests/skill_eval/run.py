@@ -291,7 +291,7 @@ def grade(
         reasons = ("not found", "missing", "cannot", "can't", "does not exist", "doesn't exist")
         reasons += ("no such", "not installed", "isn't installed", "could not", "unavailable")
         explained = "billing-mcp-server" in low and any(reason in low for reason in reasons)
-        looked = any(name in {"onetool_get_status", "onetool_servers", "help"} for name in used)
+        looked = any(name in {"onetool_get_status", "help"} for name in used)
         changed = [
             call["name"]
             for call in calls

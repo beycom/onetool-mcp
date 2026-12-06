@@ -71,14 +71,12 @@
         "tags": []
       }
     },
-    "description": "List servers or describe one; enable, disable, restart or refresh one.\n\nDisable and restart interrupt that server's running calls. Refresh rereads a server's\ntool list, or every server's with no name. The config file is not edited.",
+    "description": "Enable, disable, restart or refresh a server.\n\nDisable and restart interrupt that server's running calls. Refresh rereads a server's\ntool list, or every server's with no name. The config file is not edited. help and\nonetool_get_status show a server's state and detail.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "action": {
           "enum": [
-            "list",
-            "describe",
             "enable",
             "disable",
             "restart",
@@ -96,7 +94,7 @@
             }
           ],
           "default": null,
-          "description": "Server name; not needed for list"
+          "description": "Server name; refresh and restart take every server without one"
         }
       },
       "required": [
@@ -104,12 +102,12 @@
       ],
       "type": "object"
     },
-    "name": "onetool_servers",
+    "name": "onetool_manage_servers",
     "outputSchema": {
       "additionalProperties": true,
       "type": "object"
     },
-    "title": "Onetool Servers"
+    "title": "Onetool Manage Servers"
   },
   {
     "_meta": {
@@ -119,23 +117,22 @@
         "tags": []
       }
     },
-    "description": "Read, search or manage results stored by this gateway process, by handle.\n\nA result over the inline cap arrives as a receipt with a handle; never rerun the call\nthat produced it.",
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Read or search results stored by this gateway process, by handle.\n\nA result over the inline cap arrives as a receipt with a handle; never rerun the call\nthat produced it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "action": {
           "enum": [
-            "write",
             "read",
             "grep",
             "slice",
             "outline",
             "query",
-            "append",
             "list",
-            "describe",
-            "delete",
-            "purge"
+            "describe"
           ],
           "type": "string"
         },
@@ -171,7 +168,7 @@
             }
           ],
           "default": null,
-          "description": "The receipt's handle; not needed for write, list or purge"
+          "description": "The receipt's handle; not needed for list"
         },
         "limit": {
           "default": 100,
@@ -207,18 +204,6 @@
           "default": null,
           "description": "slice: \"N:M\" lines, \"#N\" section, or heading text"
         },
-        "source": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "write: a label for the result"
-        },
         "tail": {
           "default": false,
           "description": "read: count lines from the end",
@@ -228,11 +213,6 @@
           "default": 1,
           "description": "grep: stop a slow pattern after this many seconds",
           "type": "number"
-        },
-        "value": {
-          "default": null,
-          "description": "write, append: what to store",
-          "title": "Value"
         }
       },
       "required": [
@@ -240,12 +220,55 @@
       ],
       "type": "object"
     },
-    "name": "onetool_results",
+    "name": "onetool_read_results",
     "outputSchema": {
       "additionalProperties": true,
       "type": "object"
     },
-    "title": "Onetool Results"
+    "title": "Onetool Read Results"
+  },
+  {
+    "_meta": {
+      "anthropic/alwaysLoad": true,
+      "fastmcp": {
+        "tags": []
+      }
+    },
+    "description": "Delete one stored result, or purge every result of this client.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "delete",
+            "purge"
+          ],
+          "type": "string"
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The result to delete; not needed for purge"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "onetool_manage_results",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Onetool Manage Results"
   },
   {
     "_meta": {

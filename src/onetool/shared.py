@@ -65,7 +65,7 @@ LOCK = "gateway.lock"
 CLIENT_HEADER = "x-onetool-client"
 PROJECT_HEADER = "x-onetool-project"
 # Sent by an attach process: its connection is the client's presence, so its close means
-# the client left. URL clients and `onetool run` calls go by idle expiry instead.
+# the client left. URL clients and `onetool execute` calls go by idle expiry instead.
 ATTACH_HEADER = "x-onetool-attach"
 # How long an attach client may have no open request before it counts as gone, so a
 # reconnect keeps its instances.
@@ -75,16 +75,16 @@ START_SECONDS = 10.0
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The statuses FastMCP's Host and Origin guard refuses with, and what each refuses.
 REFUSALS = {421: "host", 403: "origin"}
-# The `_meta` key marking `execute`'s print output, so a client such as `onetool run` can
+# The `_meta` key marking `execute`'s print output, so a client such as `onetool execute` can
 # tell it from the returned value.
 PRINTED = "onetool/printed"
 # The `_meta` key marking a session notice; its value is "requested" for the reset the
 # caller asked for, else "notice".
 NOTICE = "onetool/notice"
 # The request `_meta` key asking for a Python session of the call's own, discarded when it
-# ends: how `onetool run` without --session starts clean and runs beside other calls.
+# ends: how `onetool execute` without --session starts clean and runs beside other calls.
 THROWAWAY = "onetool/throwaway"
-# How `onetool run`, `search` and `help` introduce themselves.
+# How `onetool execute`, `search` and `info` introduce themselves.
 CLI_CLIENT = Implementation(name="onetool-cli", version=__version__)
 
 
@@ -192,7 +192,7 @@ class SharedGateway:
         middleware sees its refusals; this wrapper does, and logs them. It also sees every
         request open and close, which is how the gateway knows who is connected.
         """
-        import uvicorn  # Only the serving side needs it; `onetool run` stays light.
+        import uvicorn  # Only the serving side needs it; `onetool execute` stays light.
 
         logger = self.auth.logger
         presence = self.presence
@@ -580,7 +580,7 @@ def attach_proxy(
     gateway this client is still here. Nothing is retried: when the gateway goes away, the
     request that meets it fails, and the next finds or starts a gateway and opens anew.
     """
-    # Only attach needs the proxy; `onetool run` imports this module and stays light.
+    # Only attach needs the proxy; `onetool execute` imports this module and stays light.
     from fastmcp.server.dependencies import get_context
     from fastmcp.server.middleware import Middleware
     from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient

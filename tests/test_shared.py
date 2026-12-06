@@ -171,16 +171,18 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
                 )
                 assert result.structured_content == {"value": 3}
 
-            stored = await first.call_tool("onetool_results", {"action": "write", "value": "x"})
+            stored = await first.call_tool("execute", {"code": 'return await results.write("x")'})
             handle = stored.structured_content["handle"]
-            mine = await first.call_tool("onetool_results", {"action": "list"})
-            theirs = await second.call_tool("onetool_results", {"action": "list"})
+            mine = await first.call_tool("onetool_read_results", {"action": "list"})
+            theirs = await second.call_tool("onetool_read_results", {"action": "list"})
             assert [item["handle"] for item in mine.structured_content["results"]] == [handle]
             assert theirs.structured_content["results"] == []
-            purged = await second.call_tool("onetool_results", {"action": "purge"})
+            purged = await second.call_tool("onetool_manage_results", {"action": "purge"})
             assert purged.structured_content == {"deleted": 0}
             # A handle reads from any client: the creator handed it over.
-            read = await second.call_tool("onetool_results", {"action": "read", "handle": handle})
+            read = await second.call_tool(
+                "onetool_read_results", {"action": "read", "handle": handle}
+            )
             assert read.structured_content["handle"] == handle and not read.is_error
 
             await sessions(first, second)
@@ -436,7 +438,7 @@ async def test_a_client_server_without_cwd_works_in_its_own_runtime_folder(
             await execute(client, "return await c.counter()")
         assert len(list(work.glob("*/events.jsonl"))) == 2, "one folder per client"
         assert not (tmp_path / "events.jsonl").exists()
-        await first.call_tool("onetool_servers", {"action": "restart", "name": "c"})
+        await first.call_tool("onetool_manage_servers", {"action": "restart", "name": "c"})
 
         async def one_left() -> bool:  # The restarted instance's folder goes with it
             return len(list(work.iterdir())) == 1
@@ -500,7 +502,7 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         assert await instances("c") == 2 and await instances("g") == 1
         # A control acts on every instance of its server; restart reconnects only the
         # caller's, so the other client's starts afresh on its next call.
-        await first.call_tool("onetool_servers", {"action": "restart", "name": "c"})
+        await first.call_tool("onetool_manage_servers", {"action": "restart", "name": "c"})
         assert await instances("c") == 1
         again = json.loads(
             (await second.call_tool("execute", {"code": "return await c.counter()"}))
@@ -740,33 +742,33 @@ async def test_cli_calls_the_shared_gateway(tmp_path: Path) -> None:
     config.write_text(config_yaml({"servers": {"alpha": stdio(events)}}, shared=True))
     async with shared_gateway(config):
         # Session notices go to stderr with print output; stdout holds the value alone.
-        code, out, err = await cli(config, "run", "-c", "return 1 + 1")
+        code, out, err = await cli(config, "execute", "-c", "return 1 + 1")
         assert (code, out, err) == (0, "2\n", "")
-        code, out, err = await cli(config, "run", "-c", 'print("note")\nreturn {"a": 1}')
+        code, out, err = await cli(config, "execute", "-c", 'print("note")\nreturn {"a": 1}')
         # The notice of the reset the command asked for is left out.
         assert (code, json.loads(out), err) == (0, {"a": 1}, "note\n")
-        code, out, _ = await cli(config, "run", stdin="return await alpha.add(a=1, b=2)")
+        code, out, _ = await cli(config, "execute", stdin="return await alpha.add(a=1, b=2)")
         assert (code, json.loads(out)) == (0, {"value": 3})
 
         # A named session keeps names across calls; without one, each call starts fresh.
-        assert (await cli(config, "run", "--session", "s1", "-c", "x = 41"))[0] == 0
-        assert (await cli(config, "run", "-c", "return x + 1", env={"ONETOOL_SESSION": "s1"}))[
+        assert (await cli(config, "execute", "--session", "s1", "-c", "x = 41"))[0] == 0
+        assert (await cli(config, "execute", "-c", "return x + 1", env={"ONETOOL_SESSION": "s1"}))[
             :2
         ] == (0, "42\n")
-        assert (await cli(config, "run", "-c", "y = 1"))[0] == 0
-        code, out, err = await cli(config, "run", "-c", "return y")
+        assert (await cli(config, "execute", "-c", "y = 1"))[0] == 0
+        code, out, err = await cli(config, "execute", "-c", "return y")
         assert (code, out) == (1, "") and "NameError" in err
 
-        code, out, _ = await cli(config, "run", "-c", 'return "y" * 100000')
+        code, out, _ = await cli(config, "execute", "-c", 'return "y" * 100000')
         receipt = json.loads(out)
         assert code == 0 and Path(receipt["path"]).is_file()
         reading = f"return (await results.read({receipt['handle']!r}))"
-        code, out, _ = await cli(config, "run", "-c", reading)
+        code, out, _ = await cli(config, "execute", "-c", reading)
         assert code == 0 and "yyyy" in out
 
         code, out, _ = await cli(config, "search", "add")
         assert code == 0 and json.loads(out)["tools"][0]["name"] == "alpha_add"
-        code, out, _ = await cli(config, "help")
+        code, out, _ = await cli(config, "info")
         assert code == 0 and "alpha" in json.loads(out)["servers"]
 
         # Ctrl-C cancels the execution on the gateway and reports the outcome unknown.
@@ -774,7 +776,7 @@ async def test_cli_calls_the_shared_gateway(tmp_path: Path) -> None:
             sys.executable,
             "-m",
             "onetool",
-            "run",
+            "execute",
             "--config",
             str(config),
             "-c",
@@ -797,12 +799,12 @@ async def test_cli_exit_codes(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {"alpha": stdio()}}))
     # Sharing off: the call runs once in this process.
-    code, out, err = await cli(config, "run", "-c", "return 1 + 1")
+    code, out, err = await cli(config, "execute", "-c", "return 1 + 1")
     assert (code, out, err) == (0, "2\n", "")
-    assert (await cli(config, "run", "-c", "raise ValueError('boom')"))[0] == 1
-    assert (await cli(tmp_path / "missing.yaml", "run", "-c", "1"))[0] == 2
-    assert (await cli(config, "run", "-f", str(tmp_path / "missing.py")))[0] == 2
-    assert (await cli(config, "run", "--project", str(tmp_path / "none"), "-c", "1"))[0] == 2
+    assert (await cli(config, "execute", "-c", "raise ValueError('boom')"))[0] == 1
+    assert (await cli(tmp_path / "missing.yaml", "execute", "-c", "1"))[0] == 2
+    assert (await cli(config, "execute", "-f", str(tmp_path / "missing.py")))[0] == 2
+    assert (await cli(config, "execute", "--project", str(tmp_path / "none"), "-c", "1"))[0] == 2
     assert (await cli(config, "search"))[0] == 2
 
     # Sharing on, and a discovery file whose gateway holds the lock but does not answer.
@@ -816,12 +818,12 @@ async def test_cli_exit_codes(tmp_path: Path) -> None:
     (runtime / DISCOVERY).write_text(json.dumps(info))
     with log_file(runtime / LOCK, "a") as lock:
         assert try_lock(lock)
-        code, out, err = await cli(config, "run", "-c", "return 1")
+        code, out, err = await cli(config, "execute", "-c", "return 1")
         assert (code, out) == (3, "") and "did not answer" in err
         # An older gateway that cannot say it is idle is left alone: this call runs
         # privately, and says so with both versions.
         (runtime / DISCOVERY).write_text(json.dumps({**info, "version": "0.0.0"}))
-        code, _, err = await cli(config, "help")
+        code, _, err = await cli(config, "info")
         assert code == 0 and f"0.0.0 and this is {__version__}" in err
 
 
@@ -864,7 +866,7 @@ async def test_on_close_runs_with_the_instances_client_id(tmp_path: Path) -> Non
     digest = "return await agent.env_digests(keys=['SESSION'])"
     async with connected(tmp_path, {"servers": {"agent": closing(out)}}) as (client, _, stderr):
         first = (await execute(client, digest)).data["SESSION"]
-        await client.call_tool("onetool_servers", {"action": "restart", "name": "agent"})
+        await client.call_tool("onetool_manage_servers", {"action": "restart", "name": "agent"})
         assert out.read_text().split() == [first]
         second = (await execute(client, digest)).data["SESSION"]
     assert first == second, "one client ID for the private gateway's life"
@@ -881,7 +883,7 @@ async def test_a_hung_on_close_is_stopped(tmp_path: Path, monkeypatch: pytest.Mo
     async with local(tmp_path, {"servers": {"agent": server}}) as (client, _, _):
         await execute(client, "return await agent.counter()")
         started = time.monotonic()
-        await client.call_tool("onetool_servers", {"action": "restart", "name": "agent"})
+        await client.call_tool("onetool_manage_servers", {"action": "restart", "name": "agent"})
         assert time.monotonic() - started < 5
 
 
@@ -1111,10 +1113,10 @@ async def test_cli_starts_the_shared_gateway_and_reuses_it(tmp_path: Path) -> No
     config.write_text(config_yaml({"servers": {}}, shared=True))
     discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     try:
-        assert (await cli(config, "run", "-c", "return 1"))[:2] == (0, "1\n")
+        assert (await cli(config, "execute", "-c", "return 1"))[:2] == (0, "1\n")
         started = json.loads(discovery.read_text())
         assert started["auto_started"]
-        assert (await cli(config, "run", "-c", "return 2"))[:2] == (0, "2\n")
+        assert (await cli(config, "execute", "-c", "return 2"))[:2] == (0, "2\n")
         assert json.loads(discovery.read_text())["pid"] == started["pid"]
     finally:
         stop_gateway(tmp_path)
@@ -1171,7 +1173,13 @@ async def test_status_shows_what_is_connected_and_running(tmp_path: Path) -> Non
         assert info["token"] not in out_
         assert "sandbox" not in shell and "session" in shell
         code_, out_, _ = await cli(config, "status", "--detail", "full")
-        assert code_ == 0 and {"sandbox", "usage"} <= set(json.loads(out_))
+        full = set(json.loads(out_))
+        assert code_ == 0 and "usage" in full and not {"config", "runtime", "sandbox"} & full
+        code_, out_, _ = await cli(config, "info", "--detail", "full")
+        setup = json.loads(out_)
+        assert code_ == 0 and {"servers", "usage", "config", "runtime", "sandbox"} <= set(setup)
+        code_, out_, _ = await cli(config, "info", "agent")
+        assert code_ == 0 and json.loads(out_)["server"] == "agent"
 
     async with connected(tmp_path / "private", {"servers": servers}) as (client, _, _):
         await execute(client, code)
@@ -1298,11 +1306,11 @@ async def test_an_edited_config_gets_a_new_idle_gateway_or_a_warning(tmp_path: P
     config.write_text(config_yaml(data, shared=True))
     discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
     try:
-        assert (await cli(config, "run", "-c", "return 1"))[0] == 0
+        assert (await cli(config, "execute", "-c", "return 1"))[0] == 0
         first = json.loads(discovery.read_text())["pid"]
         data["servers"]["alpha"]["description"] = "second"
         config.write_text(config_yaml(data, shared=True))
-        code, _, err = await cli(config, "run", "-c", "return 1")
+        code, _, err = await cli(config, "execute", "-c", "return 1")
         second = json.loads(discovery.read_text())["pid"]
         assert code == 0 and second != first and gone(first), "no client: replaced"
         assert "config changed" not in err
@@ -1312,7 +1320,7 @@ async def test_an_edited_config_gets_a_new_idle_gateway_or_a_warning(tmp_path: P
             await execute(client, "return await alpha.counter()")
             data["servers"]["alpha"]["description"] = "third"
             config.write_text(config_yaml(data, shared=True))
-            code, _, err = await cli(config, "run", "-c", "return 1")
+            code, _, err = await cli(config, "execute", "-c", "return 1")
             assert code == 0 and "the config changed since the gateway started" in err
             assert json.loads(discovery.read_text())["pid"] == second, "a client: kept"
             code, out, _ = await cli(config, "status")
@@ -1329,7 +1337,7 @@ async def test_onetool_stop_ends_the_gateway_and_runs_on_close(tmp_path: Path) -
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {"agent": closing(out)}}, shared=True))
     try:
-        assert (await cli(config, "run", "-c", "return await agent.counter()"))[0] == 0
+        assert (await cli(config, "execute", "-c", "return await agent.counter()"))[0] == 0
         pid = json.loads((tmp_path / "runtime" / "onetool" / DISCOVERY).read_text())["pid"]
         code, _, err = await cli(config, "stop")
         assert code == 0 and f"process {pid}" in err and out.exists()
@@ -1362,7 +1370,7 @@ async def test_a_gateway_that_cannot_start_says_why_in_its_start_up_log(tmp_path
     data = {"servers": {}, "logging": {"file": "file/onetool.log"}}  # Under a file
     config.write_text(config_yaml(data, shared=True))
     began = time.monotonic()
-    code, _, err = await cli(config, "run", "-c", "return 1")
+    code, _, err = await cli(config, "execute", "-c", "return 1")
     log = tmp_path / "runtime" / "onetool" / "gateway-start.log"
     assert code != 0 and f"see {log}" in err
     assert time.monotonic() - began < START_SECONDS, "the early exit is seen at once"
@@ -1389,22 +1397,22 @@ async def test_session_less_runs_are_throwaway_and_run_side_by_side(tmp_path: Pa
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {"alpha": stdio(events)}}, shared=True))
     try:
-        assert (await cli(config, "run", "-c", "return 1"))[0] == 0  # Gateway up first
+        assert (await cli(config, "execute", "-c", "return 1"))[0] == 0  # Gateway up first
         delay = "return await alpha.delay(seconds=1)"
-        results = await asyncio.gather(*(cli(config, "run", "-c", delay) for _ in range(2)))
+        results = await asyncio.gather(*(cli(config, "execute", "-c", delay) for _ in range(2)))
         assert [code for code, _, _ in results] == [0, 0]
         kinds = [json.loads(line)["event"] for line in events.read_text().splitlines()]
         delays = [kind for kind in kinds if kind.startswith("delay-")]
         assert delays[:2] == ["delay-start", "delay-start"], "both ran at once"
 
-        assert (await cli(config, "run", "-c", "x = 1\nreturn x"))[0] == 0
-        code, _, err = await cli(config, "run", "-c", "return x")
+        assert (await cli(config, "execute", "-c", "x = 1\nreturn x"))[0] == 0
+        code, _, err = await cli(config, "execute", "-c", "return x")
         assert code == 1 and "NameError" in err, "a throwaway session keeps no names"
-        assert (await cli(config, "run", "--session", "kept", "-c", "y = 2"))[0] == 0
-        code, out, _ = await cli(config, "run", "--session", "kept", "-c", "return y")
+        assert (await cli(config, "execute", "--session", "kept", "-c", "y = 2"))[0] == 0
+        code, out, _ = await cli(config, "execute", "--session", "kept", "-c", "return y")
         assert code == 0 and out.strip() == "2", "a named session keeps its names"
         status = "return (await ot.get_status('full'))['sandbox']['session']"
-        code, out, _ = await cli(config, "run", "-c", status)
+        code, out, _ = await cli(config, "execute", "-c", status)
         assert code == 0 and json.loads(out)["active"] is False, "no client session was made"
     finally:
         stop_gateway(tmp_path)

@@ -56,13 +56,13 @@ async def test_names_are_the_published_name_cleaned_after_rename_tools(tmp_path:
         assert "renamed" not in status.data["servers"]["acme"], "renames are in the detail"
         for rule in ["acme_get_page", "acme-*"]:
             assert f"raw: rename_tools matches nothing: {rule}" in status.data["warnings"]
-        detail = await client.call_tool("onetool_servers", {"action": "describe", "name": "acme"})
+        detail = await client.call_tool("help", {"query": "acme"})
         assert detail.data["renamed"]["get_page"] == "acme_getPage"
         overview = (await client.call_tool("help", {})).structured_content
         # Compact JSON bytes: 1,225 before the overview left out renames and status detail;
         # 817 with raw's two rule warnings; 919 with the rule for undeclared returns; 968 with
-        # the usage line saying foo is a made-up server name.
-        assert len(json.dumps(overview, separators=(",", ":"))) <= 1000
+        # the usage line saying foo is a made-up server name; 1,005 with the results tool split.
+        assert len(json.dumps(overview, separators=(",", ":"))) <= 1050
         python = await execute(client, 'return await ot.describe_tool("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"
@@ -216,7 +216,7 @@ async def test_search_reads_each_server_once_until_told(tmp_path: Path) -> None:
         await eventually(found)
         assert calls(events).count("list-tools") == 2
         for action in [{"action": "refresh"}, {"action": "enable", "name": "acme"}]:
-            await client.call_tool("onetool_servers", action)
+            await client.call_tool("onetool_manage_servers", action)
         assert calls(events).count("list-tools") == 4
 
 
@@ -273,8 +273,10 @@ async def test_ot_namespace_matches_the_client_tools(tmp_path: Path) -> None:
             assert gone.is_error, old
         for tool, arguments in [
             ("onetool_status", {}),
-            ("onetool_servers", {"action": "status", "name": "acme"}),
-            ("onetool_results", {"action": "toc", "handle": "x"}),
+            ("onetool_manage_servers", {"action": "status", "name": "acme"}),
+            ("onetool_read_results", {"action": "toc", "handle": "x"}),
+            ("onetool_servers", {"action": "enable", "name": "acme"}),
+            ("onetool_results", {"action": "list"}),
         ]:
             assert (await client.call_tool(tool, arguments, raise_on_error=False)).is_error
 
@@ -291,7 +293,7 @@ async def test_a_tool_on_an_unavailable_server_names_the_state(tmp_path: Path) -
             result = await execute(client, code, raise_on_error=False)
             text = str(result.content)
             assert result.is_error and f"Server {server} is" in text, text
-            assert f'onetool_servers(action="enable", name="{server}")' in text
+            assert f'onetool_manage_servers(action="enable", name="{server}")' in text
 
 
 async def test_positional_arguments_follow_the_call_line(tmp_path: Path) -> None:

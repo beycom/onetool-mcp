@@ -44,7 +44,7 @@ async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path
             "alpha"
         ]
         assert "instructions" not in state, "overviews leave server instructions out"
-        alpha = await client.call_tool("onetool_servers", {"action": "describe", "name": "alpha"})
+        alpha = await client.call_tool("help", {"query": "alpha"})
         assert alpha.data["instructions"] == "Fixture native usage instructions"
         assert state["warnings"] == ["Unknown curation target: missing"]
         assert (await execute(client, 'return await beta.echo(value="007")')).content[
@@ -80,7 +80,7 @@ async def test_help_is_lazy_grouped_and_fresh(tmp_path: Path) -> None:
         grouped = (await client.call_tool("help", {"query": "add"})).data
         assert any(tool["name"] == "alpha_add" for tool in grouped["tools"])
         await execute(client, "return await alpha.change_catalog(enabled=True)")
-        await client.call_tool("onetool_servers", {"action": "refresh", "name": "alpha"})
+        await client.call_tool("onetool_manage_servers", {"action": "refresh", "name": "alpha"})
         fresh = (await client.call_tool("help", {"query": "alpha_dynamic", "detail": "full"})).data
         assert fresh["name"] == "alpha_dynamic"
         assert not disabled_events.exists()
@@ -131,3 +131,28 @@ async def test_search_hits_are_short_and_their_call_lines_run(tmp_path: Path) ->
     assert "returns" not in window and "matched" not in found
     assert native["tools"][0]["name"] == "alpha_window"
     assert ran.structured_content == {"from": 2, "to": 2}
+
+
+async def test_help_reads_what_the_servers_tool_no_longer_does(tmp_path: Path) -> None:
+    servers = {
+        "alpha": stdio(instructions="Configured alpha usage"),
+        "alpha_add": stdio(enabled=False),
+    }
+    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+        await execute(client, "return await alpha.add(a=1, b=2)")
+        detail = (await client.call_tool("help", {"query": "alpha"})).data
+        assert detail["state"] == "ready" and detail["tool_count"] > 0
+        assert detail["instructions"] == "Fixture native usage instructions"
+        assert detail["configured_instructions"] == "Configured alpha usage"
+        names = (await client.call_tool("help", {"query": "alpha", "detail": "names"})).data
+        assert names["state"] == "ready" and all(isinstance(t, str) for t in names["tools"])
+        # A tool named like a server: help gives the server; the tool's dotted form, the tool.
+        clash = (await client.call_tool("help", {"query": "alpha_add"})).data
+        assert clash["server"] == "alpha_add" and clash["state"] == "disabled"
+        tool = (await client.call_tool("help", {"query": "alpha.add"})).data
+        assert tool["call"].startswith("await alpha.add(")
+        for action in ["list", "describe"]:
+            gone = await client.call_tool(
+                "onetool_manage_servers", {"action": action, "name": "alpha"}, raise_on_error=False
+            )
+            assert gone.is_error and "enable, disable, restart, refresh" in str(gone.content)

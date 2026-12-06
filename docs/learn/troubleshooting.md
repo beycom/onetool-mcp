@@ -14,7 +14,7 @@ Look at the server's state in `help`:
 
 - **`error`**: `last_error` holds the exception type and a redacted message of up to about 300 characters. Check the command, its path and `cwd`. Keep a virtualenv's executable as the symlink it is, because its folder tells Python which environment to use.
 - **`needs_login`**: see [below](#a-server-needs-a-login).
-- **`disabled`**: the config or a session toggle turned it off. `onetool_servers` with `"action": "enable"` turns it back on.
+- **`disabled`**: the config or a session toggle turned it off. `onetool_manage_servers` with `"action": "enable"` turns it back on.
 - **`lazy`** with tools you expected: the server added a tool without telling OneTool. `"action": "refresh"` reads its list again.
 
 OneTool discards upstream servers' stderr, because it can hold arguments, results or secrets. To see why a server fails to start, run its configured command yourself, with the same `cwd` and environment. Review the output before you share it.
@@ -26,9 +26,9 @@ A hung HTTP server delays search by up to its `timeout_seconds`. Lower the timeo
 Sharing is on by default, so most sessions are on one shared gateway. Four questions sort out what you see:
 
 - **Which gateway am I on?** `onetool_get_status` from the agent, or `onetool status --config PATH` from a shell, gives `role`. `attached` means a shared gateway runs your servers, and `attach` has your client ID; from a shell the gateway answers as `shared`. `private` means this session runs its own, either because `shared.enabled` is `false` or because the shared gateway could not be used. Only in the second case, the client's log has one `gateway_private` line whose `error_category` says why: `start` (it did not start; `runtime/<config>/gateway-start.log` says why), `version` (another OneTool version runs it, named by `gateway_version=`) or `unsupported`.
-- **Who else is connected?** `gateway.clients` lists each attached client by ID, client name and project folder's base name. A `onetool run` call or a URL client appears only while one of its requests is open.
+- **Who else is connected?** `gateway.clients` lists each attached client by ID, client name and project folder's base name. A `onetool execute` call or a URL client appears only while one of its requests is open.
 - **What did it start?** Each server's `instances` lists one entry per open instance: whose it is, and for a started HTTP server its process ID and port. A `share: gateway` server has one instance for everyone; a `share: client` server has one per agent. `last_on_close` is the outcome of its last `on_close`.
-- **Why is this still running?** A shared gateway exits `shared.gateway_idle_seconds` (10 minutes) after its last request closes; `gateway.idle_exit_in_seconds` counts down once nothing is connected. A client's `share: client` instances close about 2 seconds after it exits or is killed. Its Python session stays until `session.idle_seconds`. URL and `onetool run` clients' instances close after `shared.instance_idle_seconds`. A browser that a `share: client` server leaves behind, such as an agent-browser session, needs an `on_close` command; see [browser servers](servers.md#browser-servers). To stop the gateway now, run `onetool stop`: it closes every server and runs `on_close` first.
+- **Why is this still running?** A shared gateway exits `shared.gateway_idle_seconds` (10 minutes) after its last request closes; `gateway.idle_exit_in_seconds` counts down once nothing is connected. A client's `share: client` instances close about 2 seconds after it exits or is killed. Its Python session stays until `session.idle_seconds`. URL and `onetool execute` clients' instances close after `shared.instance_idle_seconds`. A browser that a `share: client` server leaves behind, such as an agent-browser session, needs an `on_close` command; see [browser servers](servers.md#browser-servers). To stop the gateway now, run `onetool stop`: it closes every server and runs `on_close` first.
 
 ## Codex doesn't see OneTool's tools at first
 
@@ -52,7 +52,7 @@ The call may have happened. OneTool reports its outcome as unknown and never ret
 
 ## The answer came back as a receipt
 
-The result was over the inline cap, so OneTool saved it to a file. Don't rerun the call. Read the part you need with `onetool_results`, using the receipt's `handle`, or open its `path` with your own tools; see [large results](python.md#large-results). Files are deleted when the process exits.
+The result was over the inline cap, so OneTool saved it to a file. Don't rerun the call. Read the part you need with `onetool_read_results`, using the receipt's `handle`, or open its `path` with your own tools; see [large results](python.md#large-results). Files are deleted when the process exits.
 
 ## Memory stays high after a large result
 

@@ -146,7 +146,7 @@ async def test_included_changes_validate_before_reload_or_restart(tmp_path: Path
         assert failed.is_error and str(child) in str(failed.content)
         assert (await execute(client, "return await alpha.counter()")).data["pid"] == first["pid"]
         write(child, {"servers": {"alpha": stdio(env={"NEW": "value"}), "beta": stdio()}})
-        await client.call_tool("onetool_servers", {"action": "restart", "name": "alpha"})
+        await client.call_tool("onetool_manage_servers", {"action": "restart", "name": "alpha"})
         assert (await execute(client, "return await alpha.counter()")).data["count"] == 1
         assert (await execute(client, "return await beta.counter()")).data["pid"] == peer["pid"]
         await client.call_tool("onetool_reload", {})

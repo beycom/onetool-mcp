@@ -187,7 +187,8 @@ class Status:
             if backend.enabled and backend.state in {"error", "needs_login"}
         ]
         warnings.extend(
-            f"{name}: {self.gateway.backends[name].state}; use onetool_servers status/enable"
+            f"{name}: {self.gateway.backends[name].state}; "
+            f'onetool_manage_servers(action="enable", name="{name}") retries it'
             for name in troubled
         )
         data: dict[str, Any] = {
@@ -251,7 +252,7 @@ class Status:
 
     def shared_status(self) -> dict[str, Any]:
         """The shared gateway: where it runs, and the clients connected to it now. A client
-        that connects by URL or through `onetool run` is listed only while a request of
+        that connects by URL or through `onetool execute` is listed only while a request of
         its is open."""
         shared = self.gateway.shared
         assert shared is not None

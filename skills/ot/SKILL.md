@@ -1,11 +1,11 @@
 ---
 name: ot
-description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, help, execute, onetool_get_status, onetool_servers, onetool_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
+description: Use the OneTool MCP gateway well. Find tools with one search, call the configured MCP servers from Python in `execute`, loop, join and filter there so only the answer comes back, handle large results, and operate or diagnose upstream servers. Use this whenever OneTool's tools (search, help, execute, onetool_get_status, onetool_manage_servers, onetool_read_results) are available and a task touches a configured MCP server, even for a single call, and when choosing between OneTool and your own shell, Python or CLIs.
 ---
 
 # OneTool
 
-OneTool is a gateway in front of the user's MCP servers. You see its own tools: `search`, `help`, `check`, `execute`, and `onetool_get_status`, `onetool_servers`, `onetool_reload`, `onetool_results`. A client may prefix the names. Most servers' tools are not listed; you reach them from Python inside `execute`. A server in proxy mode also lists chosen tools, named `server_tool`: call those directly when one call is all you need, and use `execute` to chain or filter.
+OneTool is a gateway in front of the user's MCP servers. You see its own tools: `search`, `help`, `check`, `execute`, and `onetool_get_status`, `onetool_reload`, `onetool_manage_servers`, `onetool_read_results`, `onetool_manage_results`. A client may prefix the names. Most servers' tools are not listed; you reach them from Python inside `execute`. A server in proxy mode also lists chosen tools, named `server_tool`: call those directly when one call is all you need, and use `execute` to chain or filter.
 
 ## Where it fits
 
@@ -88,7 +88,7 @@ saved = await results.write({"items": [{"name": "a", "count": 2}]})
 return await results.query(saved["handle"], expression="items[0].count")
 ```
 
-Better still, filter inside the `execute` that fetched the data and return only what you need. To process a result with your own tools, read the receipt's `path` with them. [reference.md](reference.md#stored-results) lists every action.
+Better still, filter inside the `execute` that fetched the data and return only what you need. To process a result with your own tools, read the receipt's `path` with them. Outside Python, `onetool_read_results` reads a handle and `onetool_manage_results` deletes one; `results.write` and `results.append` exist only in Python. [reference.md](reference.md#stored-results) lists every action.
 
 ## What does not work through OneTool
 
@@ -105,25 +105,25 @@ If the user needs either, say so and suggest they connect that server to the cli
 {"tool": "help", "arguments": {}}
 ```
 
-`onetool_servers` changes one server for this session:
+`onetool_manage_servers` changes one server for this session:
 
 ```json
-{"tool": "onetool_servers", "arguments": {"action": "disable", "name": "beta"}}
+{"tool": "onetool_manage_servers", "arguments": {"action": "disable", "name": "beta"}}
 ```
 
 ```json
-{"tool": "onetool_servers", "arguments": {"action": "enable", "name": "beta"}}
+{"tool": "onetool_manage_servers", "arguments": {"action": "enable", "name": "beta"}}
 ```
 
 ```json
-{"tool": "onetool_servers", "arguments": {"action": "restart", "name": "beta"}}
+{"tool": "onetool_manage_servers", "arguments": {"action": "restart", "name": "beta"}}
 ```
 
 OneTool keeps each server's tool list after reading it. If a server added a tool and search does not show it, `{"action": "refresh", "name": "beta"}` reads the list again.
 
 `ot.get_usage()` inside `execute`, or the `usage` section of `onetool_get_status(detail="full")`, shows which tools are used and suggests config changes: which tools to list for direct calls and which listed ones nobody calls. Each suggestion names the file and the YAML. OneTool never edits its config; if the user agrees, edit the file and call `onetool_reload`.
 
-A server in state `needs_login` has no stored browser login. Search skips it and nothing opens a browser until `onetool_servers` enables it; ask the user before you do, since they must finish the login.
+A server in state `needs_login` has no stored browser login. Search skips it and nothing opens a browser until `onetool_manage_servers` enables it; ask the user before you do, since they must finish the login.
 
 When a server's tools are missing, read its state and error before anything else; the failure's `category` and `next_action` say what is wrong. Fixing a command, URL or credential is the user's change to make: explain it and let them edit the config and reload. [reference.md](reference.md#server-controls) covers states, failure categories and limits.
 
@@ -133,11 +133,11 @@ When you have a shell but no OneTool MCP tools, as in a subagent, a script or `c
 
 ```sh
 onetool search "add two numbers"
-onetool run -c 'return await alpha.add(a=2, b=3)'
-onetool run --session work -c 'total = await alpha.add(a=2, b=3)'   # names kept for the next --session work call
+onetool execute -c 'return await alpha.add(a=2, b=3)'
+onetool execute --session work -c 'total = await alpha.add(a=2, b=3)'   # names kept for the next --session work call
 ```
 
-Without `--session`, every call starts with no names, and calls from one folder run one at a time; parallel callers each want their own `--session`. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a shared gateway that cannot be reached. Prefer the MCP tools when you have them. The commands use the user's shared gateway, starting it when none runs; with sharing turned off, each call starts OneTool and its servers, which takes seconds. `onetool status` shows what is connected and running.
+Without `--session`, every call starts with no names, and calls from one folder run one at a time; parallel callers each want their own `--session`. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a shared gateway that cannot be reached. Prefer the MCP tools when you have them. The commands use the user's shared gateway, starting it when none runs; with sharing turned off, each call starts OneTool and its servers, which takes seconds. `onetool info` shows the servers and tools, as the `help` tool does, and `onetool status` shows what is connected and running.
 
 ## Two rules
 

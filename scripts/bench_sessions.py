@@ -318,7 +318,7 @@ async def use(
         return
     names = [n for n, s in loaded.model.servers.items() if s.enabled and local(s)]
     for name in names:
-        await client.call_tool("onetool_servers", {"action": "refresh", "name": name})
+        await client.call_tool("onetool_manage_servers", {"action": "refresh", "name": name})
     lines = [
         f"await {text(call['onetool'], session)}" for name, call in calls.items() if name in names
     ]

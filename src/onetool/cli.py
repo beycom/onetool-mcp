@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--detail",
                 choices=["summary", "full"],
                 default="summary",
-                help="full adds limits, versions, config and usage from the shared gateway",
+                help="full adds usage from the shared gateway",
             )
         if name == "serve":
             command.add_argument(
@@ -64,10 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
             )
             # Marks a gateway `serve` started in the background, for status.
             command.add_argument("--auto-started", action="store_true", help=argparse.SUPPRESS)
+    usage = commands.add_parser("help", help="show this usage, or one command's")
+    usage.add_argument("topic", nargs="?", metavar="COMMAND", help="the command to explain")
+    # A CLI command that calls an MCP tool takes the tool's word; info is the one exception,
+    # since help means usage in a CLI.
     for name, help_text in [
-        ("run", "run Python as execute does, through the shared gateway"),
-        ("search", "find tools by task"),
-        ("help", "show servers, or one server or tool"),
+        ("execute", "run Python, as the execute tool does"),
+        ("search", "find tools by task, as the search tool does"),
+        ("info", "show servers or tools, as the help tool does"),
     ]:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, help=CONFIG_HELP)
@@ -75,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--project", type=Path, help="the project folder; default: the current folder"
         )
-        if name == "run":
+        if name == "execute":
             code = command.add_mutually_exclusive_group()
             code.add_argument("-c", dest="code", help="the code; default: read from stdin")
             code.add_argument("-f", dest="file", type=Path, help="a file holding the code")
@@ -92,6 +96,13 @@ def build_parser() -> argparse.ArgumentParser:
                 help="what the tool should do, in words"
                 if name == "search"
                 else "a server name, a tool name or words; default: the overview",
+            )
+        if name == "info":
+            command.add_argument(
+                "--detail",
+                choices=["summary", "full"],
+                default="summary",
+                help="full adds the config, versions and Python sandbox limits",
             )
     init = commands.add_parser("init", help="write a starter config and its .gitignore")
     init.add_argument("--config", type=Path, help=CONFIG_HELP)
@@ -297,7 +308,11 @@ def status(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 3
-        view = result.structured_content or {}
+        view = {
+            name: value
+            for name, value in (result.structured_content or {}).items()
+            if name not in SETUP
+        }
     print(as_json(view))
     return 0
 
@@ -336,7 +351,7 @@ def stop(args: argparse.Namespace) -> int:
     return 0
 
 
-def run(args: argparse.Namespace) -> int:
+def execute(args: argparse.Namespace) -> int:
     if args.code is not None:
         code = args.code
     elif args.file is not None:
@@ -363,12 +378,39 @@ def search(args: argparse.Namespace) -> int:
 
 
 def help_command(args: argparse.Namespace) -> int:
-    return call(args, "help", {"query": args.query} if args.query else {})
+    """Usage, as `onetool --help` or `onetool COMMAND --help` prints it."""
+    build_parser().parse_args([args.topic, "--help"] if args.topic else ["--help"])
+    return 0
+
+
+# The setup sections of the full status report: info shows them, status does not.
+SETUP = ("config", "runtime", "sandbox")
+
+
+def info(args: argparse.Namespace) -> int:
+    """The help tool's answer; with --detail full, the setup from the full status report."""
+    found = request(args, "help", {"query": args.query} if args.query else {})
+    if isinstance(found, int) or args.detail != "full" or found.is_error:
+        return found if isinstance(found, int) else print_result(found)
+    report = request(args, "onetool_get_status", {"detail": "full"})
+    if isinstance(report, int) or report.is_error:
+        return report if isinstance(report, int) else print_result(report)
+    full = report.structured_content or {}
+    print(as_json({**(found.structured_content or {}), **{k: full[k] for k in SETUP if k in full}}))
+    return 0
 
 
 def call(
     args: argparse.Namespace, tool: str, arguments: dict[str, Any], *, throwaway: bool = False
 ) -> int:
+    """One tool call, its result printed; the exit code as `request` and `print_result` give."""
+    result = request(args, tool, arguments, throwaway=throwaway)
+    return result if isinstance(result, int) else print_result(result)
+
+
+def request(
+    args: argparse.Namespace, tool: str, arguments: dict[str, Any], *, throwaway: bool = False
+) -> CallToolResult | int:
     """One tool call: with sharing on, to the shared gateway, started when none runs;
     else, or when it cannot start, once in this process.
 
@@ -433,7 +475,7 @@ def call(
         reason = Redactor(config.secret_values)(str(exc))[:500]
         print(f"call failed: {type(exc).__name__}: {reason}", file=sys.stderr)
         return 1
-    return print_result(result)
+    return result
 
 
 def print_result(result: CallToolResult) -> int:
@@ -471,7 +513,8 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "serve": serve,
     "status": status,
     "stop": stop,
-    "run": run,
+    "execute": execute,
     "search": search,
+    "info": info,
     "help": help_command,
 }

@@ -53,7 +53,7 @@ from onetool.names import split
 from onetool.operations import SERVER_ACTIONS, Operations
 from onetool.preflight import Preflight
 from onetool.protection import Protection
-from onetool.results import ACTIONS, ResultFiles, encoded
+from onetool.results import MANAGE_ACTIONS, READ_ACTIONS, ResultFiles, encoded
 from onetool.sandbox import (
     EXECUTE_DESCRIPTION,
     PROBED,
@@ -83,8 +83,8 @@ from onetool.usage import Usage
 ARGUMENT_ERROR = re.compile(
     r"argument|parameter|required|missing|validation|invalid|unexpected|field", re.IGNORECASE
 )
-READ_ONLY = {"search", "help", "check", "onetool_get_status"}
-LARGE_RESULTS = {"execute", "onetool_results"}
+READ_ONLY = {"search", "help", "check", "onetool_get_status", "onetool_read_results"}
+LARGE_RESULTS = {"execute", "onetool_read_results"}
 # The tools CodeMode synthesizes, the only ones ClientHints changes: upstream tools pass
 # through it on every execute (CodeMode's own catalog reads), and never reach the client.
 CODE_TOOLS = {"execute", "search", "help", "check"}
@@ -488,8 +488,9 @@ class Gateway:
         admin: list[tuple[Callable[..., Any], str]] = [
             (self.get_status, "onetool_get_status"),
             (self.reload, "onetool_reload"),
-            (self.manage_servers, "onetool_servers"),
-            (self.manage_results, "onetool_results"),
+            (self.manage_servers, "onetool_manage_servers"),
+            (self.read_results, "onetool_read_results"),
+            (self.manage_results, "onetool_manage_results"),
         ]
         for function, name in admin:
             self.server.tool(
@@ -709,16 +710,13 @@ class Gateway:
         """
         return await self.operations.reload()
 
-    async def manage_results(
+    async def read_results(
         self,
-        action: Annotated[str, Field(json_schema_extra={"enum": list(ACTIONS)})],
+        action: Annotated[str, Field(json_schema_extra={"enum": list(READ_ACTIONS)})],
         handle: Annotated[
-            str | None,
-            Field(description="The receipt's handle; not needed for write, list or purge"),
+            str | None, Field(description="The receipt's handle; not needed for list")
         ] = None,
         *,
-        value: Annotated[Any, Field(description="write, append: what to store")] = None,
-        source: Annotated[str | None, Field(description="write: a label for the result")] = None,
         offset: Annotated[int, Field(description="read: lines to skip")] = 0,
         limit: Annotated[int, Field(description="read: lines; grep: matches; 1 to 500")] = 100,
         tail: Annotated[bool, Field(description="read: count lines from the end")] = False,
@@ -733,16 +731,16 @@ class Gateway:
             str | None, Field(description='slice: "N:M" lines, "#N" section, or heading text')
         ] = None,
     ) -> dict[str, Any]:
-        """Read, search or manage results stored by this gateway process, by handle.
+        """Read or search results stored by this gateway process, by handle.
 
         A result over the inline cap arrives as a receipt with a handle; never rerun the call
         that produced it.
         """
+        if action not in READ_ACTIONS:
+            raise ToolError("Unknown action; use " + ", ".join(READ_ACTIONS))
         data = await self.results.action(
             action,
             handle,
-            value=value,
-            source=source,
             offset=offset,
             limit=limit,
             tail=tail,
@@ -753,18 +751,33 @@ class Gateway:
             expression=expression,
             select=select,
         )
-
         return self.results.fit(cast(dict[str, Any], self.protection.protect_value(data)))
+
+    async def manage_results(
+        self,
+        action: Annotated[str, Field(json_schema_extra={"enum": list(MANAGE_ACTIONS)})],
+        handle: Annotated[
+            str | None, Field(description="The result to delete; not needed for purge")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Delete one stored result, or purge every result of this client."""
+        if action not in MANAGE_ACTIONS:
+            raise ToolError("Unknown action; use " + ", ".join(MANAGE_ACTIONS))
+        return await self.results.action(action, handle)
 
     async def manage_servers(
         self,
         action: Annotated[str, Field(json_schema_extra={"enum": list(SERVER_ACTIONS)})],
-        name: Annotated[str | None, Field(description="Server name; not needed for list")] = None,
+        name: Annotated[
+            str | None,
+            Field(description="Server name; refresh and restart take every server without one"),
+        ] = None,
     ) -> dict[str, Any]:
-        """List servers or describe one; enable, disable, restart or refresh one.
+        """Enable, disable, restart or refresh a server.
 
         Disable and restart interrupt that server's running calls. Refresh rereads a server's
-        tool list, or every server's with no name. The config file is not edited.
+        tool list, or every server's with no name. The config file is not edited. help and
+        onetool_get_status show a server's state and detail.
         """
         return await self.operations.manage_servers(action, name)
 
@@ -852,7 +865,7 @@ def serve_attached(config: LoadedConfig) -> None:
 async def call_once(
     config: LoadedConfig, tool: str, arguments: dict[str, Any]
 ) -> mt.CallToolResult:
-    """One tool call to a private gateway in this process, for `onetool run` when no
+    """One tool call to a private gateway in this process, for `onetool execute` when no
     shared gateway runs; it pays the full start-up."""
     # Only warnings and errors on stderr: the shell caller reads it beside the result.
     with build_gateway(config, logging.WARNING) as gateway:
