@@ -331,3 +331,14 @@ async def test_too_many_positional_arguments_stop_the_run(tmp_path: Path) -> Non
             client, "args = [1, 2, 3]\nreturn alpha.add(*args)", raise_on_error=False
         )
         assert "alpha.add takes at most 2 arguments" in spread.content[0].text
+
+
+async def test_a_computed_call_tool_name_suggests_call_tool_names(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        code = 'name = "alpha.add"\nreturn await call_tool(name, {"a": 1, "b": 2})'
+        failed = await execute(client, code, raise_on_error=False)
+        text = failed.content[0].text
+        assert failed.is_error and "did you mean: alpha_add" in text, text
+        batch = 'name = "alpha.add"\nreturn await call_tools([(name, {"a": 1, "b": 2})])'
+        item = json.loads((await execute(client, batch)).content[-1].text)[0]
+        assert "did you mean: alpha_add" in item["error"], item

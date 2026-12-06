@@ -535,7 +535,9 @@ class Execution:
                 name = self.renamed(name)
             if name not in tools:
                 gateway.usage.stumble(gateway.discovery.kind(name), name)
-                raise ToolError(gateway.discovery.unknown(name, tools))
+                # Dot calls arrive resolved, so this name was given to call_tool or
+                # call_tools: suggest the server_tool names they take.
+                raise ToolError(gateway.discovery.unknown(name, tools, native=True))
             if gateway.listing.code_blocked(name):
                 gateway.usage.stumble("code_false", name)
                 raise ToolError(
