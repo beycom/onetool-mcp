@@ -9,7 +9,13 @@ from mcp import types as mt
 from test_gateway import connected, execute, local, stdio
 
 from onetool.discovery import did_you_mean
-from onetool.preflight import add_awaits, async_functions, bound_names, references
+from onetool.preflight import (
+    add_awaits,
+    async_functions,
+    bound_names,
+    own_misuses,
+    references,
+)
 
 
 @pytest.mark.parametrize(
@@ -242,3 +248,59 @@ async def test_call_tool_suggestions_use_the_server_tool_form(tmp_path: Path) ->
         assert failed.is_error and "did you mean: alpha_add" in text and "alpha.add," not in text
         dotted = await execute(client, "return await alpha.ad(a=1, b=2)", raise_on_error=False)
         assert "did you mean: alpha.add" in dotted.content[0].text
+
+
+OWN = {"ot.search", "ot.help", "results.read", "results.query", "helpers.load"}
+OWN |= {"call_tool", "call_tools", "set_format"}
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ('ot.serch("add")', 'Unknown ot.serch; did you mean: ot.search? help("ot") lists them'),
+        ('results.reed("x")', "Unknown results.reed; did you mean: results.read,"),
+        ('helpers.lod("web")', "Unknown helpers.lod; did you mean: helpers.load?"),
+        ('set_formt("yaml")', "Unknown function set_formt; did you mean: set_format?"),
+        ("call_tol('alpha_add', {})", "Unknown function call_tol; did you mean: call_tool?"),
+        ("dir(alpha)", 'dir() is not available; ot.list_tools("alpha") lists its tools'),
+        ("alpha.add.__doc__", "alpha.add is a tool: call it, as await alpha.add(...), or read"),
+        ("f = alpha.add", 'ot.describe_tool("alpha.add")'),
+    ],
+)
+def test_own_name_mistakes(code: str, message: str) -> None:
+    tree = ast.parse(code)
+    found = own_misuses(tree, {"alpha"}, bound_names(tree), OWN)
+    assert len(found) == 1 and message in found[0]["message"], found
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "ot = 1\not.serch",
+        "def set_formt(x):\n    return x\nset_formt(1)",
+        "dir(other)",
+        "alpha.add(a=1)",
+        "import asyncio\nawait asyncio.gather(alpha.add(a=1), ot.search('x'))",
+        "len([1])",
+    ],
+)
+def test_own_names_left_alone(code: str) -> None:
+    tree = ast.parse(code)
+    assert own_misuses(tree, {"alpha"}, bound_names(tree), OWN) == []
+    # A name an earlier execution bound shadows the same way.
+    assert own_misuses(ast.parse("ot.serch"), {"alpha"}, {"ot"}, OWN) == []
+
+
+async def test_an_own_name_typo_stops_the_run_before_any_call(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+        code = 'x = alpha.add(a=1, b=2)\not.serch("y")'
+        refused = await execute(client, code, raise_on_error=False)
+        text = refused.content[0].text
+        assert refused.is_error and "Preflight line 2" in text and "ot.search" in text, text
+        calls = events.read_text().splitlines() if events.exists() else []
+        assert not any(json.loads(line)["event"] == "add" for line in calls)
+        checked = (await client.call_tool("check", {"code": code})).data
+        assert not checked["valid"] and "Unknown ot.serch" in checked["errors"][0]["message"]
+        typo = await execute(client, "return alpha.add.__doc__", raise_on_error=False)
+        assert typo.is_error and 'ot.describe_tool("alpha.add")' in typo.content[0].text

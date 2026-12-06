@@ -1127,6 +1127,8 @@ class OneToolSandbox:
             loaded_names |= file.names
             loaded_functions = (loaded_functions - file.names) | file.functions
         earlier = earlier | loaded_names
+        if tree:
+            gateway.preflight.validate_own(tree, earlier)
         if tree and scope_catalog(gateway, tree, earlier):
             await current.ensure_catalog()
             gateway.preflight.validate(tree, current.checkable(), earlier)

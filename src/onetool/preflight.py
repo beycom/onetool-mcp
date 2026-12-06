@@ -9,7 +9,7 @@ import logging
 import re
 import textwrap
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
@@ -200,6 +200,76 @@ def misuses(tree: ast.AST, servers: set[str], bound: set[str]) -> list[dict[str,
     return found
 
 
+NAMESPACES = ("ot", "results", "helpers")
+TOP_LEVEL = ("call_tool", "call_tools", "set_format")
+
+
+def own_misuses(
+    tree: ast.AST, servers: set[str], bound: set[str], own: set[str]
+) -> list[dict[str, Any]]:
+    """Mistakes with OneTool's own names, found without the catalog: a member of `ot`,
+    `results` or `helpers` that does not exist, a misspelt top-level helper, `dir(server)`,
+    and a tool named without a call. `own`: OneTool's function names; `bound` shadows."""
+    found = []
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute | ast.Call):
+            continue
+        location = {"line": node.lineno, "column": node.col_offset + 1, "misuse": True}
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            owner, member = node.value.id, node.attr
+            if owner in bound:
+                continue
+            if owner in NAMESPACES and f"{owner}.{member}" not in own:
+                names = [name for name in own if name.startswith(owner + ".")]
+                close = difflib.get_close_matches(f"{owner}.{member}", names, n=3)
+                found.append(
+                    {
+                        **location,
+                        "message": f"Unknown {owner}.{member}; {did_you_mean(close)}"
+                        f'help("{owner}") lists them',
+                        "kind": "own_name",
+                    }
+                )
+            elif owner in servers and id(node) not in called:
+                found.append(
+                    {
+                        **location,
+                        "message": f"{owner}.{member} is a tool: call it, as "
+                        f"await {owner}.{member}(...), or read it with "
+                        f'ot.describe_tool("{owner}.{member}")',
+                        "kind": "uncalled_tool",
+                    }
+                )
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if name in bound or name in own or hasattr(builtins, name) and name != "dir":
+                continue
+            if name == "dir" and node.args and isinstance(node.args[0], ast.Name):
+                server = node.args[0].id
+                if server in servers and server not in bound:
+                    found.append(
+                        {
+                            **location,
+                            "message": f'dir() is not available; ot.list_tools("{server}") '
+                            "lists its tools",
+                            "kind": "own_name",
+                        }
+                    )
+                continue
+            close = difflib.get_close_matches(name, TOP_LEVEL, n=1, cutoff=0.8)
+            if close and name not in servers:
+                found.append(
+                    {
+                        **location,
+                        "message": f"Unknown function {name}; {did_you_mean(close)}"
+                        'help("ot") lists OneTool\'s functions',
+                        "kind": "own_name",
+                    }
+                )
+    return sorted(found, key=lambda item: (item["line"], item["column"]))
+
+
 def gateway_dot(name: str, servers: set[str]) -> str:
     found = split(name, servers)
     assert found is not None  # Called only for a name some server prefixes.
@@ -296,11 +366,13 @@ def analyze(
     servers: set[str],
     unknown: set[str],
     earlier: set[str] | frozenset[str] = frozenset(),
+    own: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, list[dict[str, Any]]]:
     """`earlier`: names bound by the session's earlier executions, which shadow a server
-    as a name bound in this code does."""
+    as a name bound in this code does. `own`: OneTool's own function names."""
     bound = bound_names(tree) | earlier
-    errors: list[dict[str, Any]] = misuses(tree, servers, bound)
+    errors: list[dict[str, Any]] = own_misuses(tree, servers, bound, set(own))
+    errors += misuses(tree, servers, bound)
     warnings: list[dict[str, Any]] = []
     for node, name, arguments in references(tree, servers, bound):
         location = {"line": node.lineno, "column": node.col_offset + 1}
@@ -369,51 +441,61 @@ class Preflight:
     def factory(self, get_catalog: Any) -> Tool:
         return Tool.from_function(self.check, name="check")
 
+    def validate_own(self, tree: ast.AST, earlier: set[str] | frozenset[str]) -> None:
+        """Refuse a mistake with OneTool's own names before the catalog is read."""
+        gateway = self.gateway
+        bound = bound_names(tree) | earlier
+        found = own_misuses(tree, set(gateway.backends), bound, set(gateway.own_functions))
+        if found:
+            self.refuse(found[0], {})
+
     def validate(
         self, tree: ast.AST, tools: dict[str, Tool], earlier: set[str] | frozenset[str]
     ) -> None:
-        result = analyze(tree, tools, set(self.gateway.backends), set(), earlier)
+        own = set(self.gateway.own_functions)
+        result = analyze(tree, tools, set(self.gateway.backends), set(), earlier, own)
         if result["errors"]:
-            first = result["errors"][0]
-            failure = self.gateway.failure_context.get() or {}
-            category = failure.get(
-                "category", failure_category(first.get("tool"), self.gateway.backends)
+            self.refuse(result["errors"][0], tools)
+
+    def refuse(self, first: dict[str, Any], tools: dict[str, Tool]) -> NoReturn:
+        failure = self.gateway.failure_context.get() or {}
+        category = failure.get(
+            "category", failure_category(first.get("tool"), self.gateway.backends)
+        )
+        if "parameters" in first:
+            discovery = self.gateway.discovery
+            detail = (
+                f"{first['message'].replace(first['tool'], discovery.dotted(first['tool']))}; "
+                f"{did_you_mean(first['suggestions'])}"
+                + discovery.parameter_hint(tools[first["tool"]])
             )
-            if "parameters" in first:
-                discovery = self.gateway.discovery
-                detail = (
-                    f"{first['message'].replace(first['tool'], discovery.dotted(first['tool']))}; "
-                    f"{did_you_mean(first['suggestions'])}"
-                    + discovery.parameter_hint(tools[first["tool"]])
-                )
-            elif first.get("misuse") and first.get("tool"):
-                name = first["tool"]
-                discovery = self.gateway.discovery
-                if name in tools:
-                    head = first["message"].rsplit("; write", 1)[0]
-                    detail = f"{head}; write {discovery.call_line(tools[name])}"
-                else:
-                    detail = discovery.missing(name) or first["message"]
-            elif "suggestions" in first:
-                detail = self.gateway.discovery.unknown(first["tool"], tools, first["native"])
-            elif first.get("kind") == "missing_argument":
-                name = first["tool"]
-                detail = first["message"].replace(name, self.gateway.discovery.dotted(name))
+        elif first.get("misuse") and first.get("tool"):
+            name = first["tool"]
+            discovery = self.gateway.discovery
+            if name in tools:
+                head = first["message"].rsplit("; write", 1)[0]
+                detail = f"{head}; write {discovery.call_line(tools[name])}"
             else:
-                detail = first["message"]
-            if "kind" in first:
-                kind = first["kind"]
-            elif "parameters" in first:
-                kind = "unknown_parameter"
-            else:
-                kind = self.gateway.discovery.kind(first.get("tool") or "")
-            self.gateway.usage.stumble(kind, first.get("tool"))
-            log_event(self.gateway.logger, "preflight_refused", level=logging.DEBUG, kind=kind)
-            raise InvalidCall(
-                f"Preflight line {first['line']}, column {first['column']}: {detail}; "
-                "nothing was run.",
-                category,
-            )
+                detail = discovery.missing(name) or first["message"]
+        elif "suggestions" in first:
+            detail = self.gateway.discovery.unknown(first["tool"], tools, first["native"])
+        elif first.get("kind") == "missing_argument":
+            name = first["tool"]
+            detail = first["message"].replace(name, self.gateway.discovery.dotted(name))
+        else:
+            detail = first["message"]
+        if "kind" in first:
+            kind = first["kind"]
+        elif "parameters" in first:
+            kind = "unknown_parameter"
+        else:
+            kind = self.gateway.discovery.kind(first.get("tool") or "")
+        self.gateway.usage.stumble(kind, first.get("tool"))
+        log_event(self.gateway.logger, "preflight_refused", level=logging.DEBUG, kind=kind)
+        raise InvalidCall(
+            f"Preflight line {first['line']}, column {first['column']}: {detail}; nothing was run.",
+            category,
+        )
 
     async def check(self, code: str) -> dict[str, Any]:
         """Check Python against the already-seen tool schemas without running it or connecting.
@@ -442,7 +524,9 @@ class Preflight:
         try:
             source = prepare(code)
             tree = ast.parse(source)
-            result = analyze(tree, tools, set(gateway.backends), unknown)
+            result = analyze(
+                tree, tools, set(gateway.backends), unknown, own=set(gateway.own_functions)
+            )
             result["errors"] += add_awaits(
                 source, tree, set(gateway.backends), bound_names(tree), set()
             )[1]
