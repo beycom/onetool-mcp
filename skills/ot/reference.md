@@ -22,7 +22,7 @@ Check Python against the already-seen tool schemas without running it or connect
 
 ### execute
 
-Run Python that calls the configured MCP servers' tools. `__ot` in the user's message means do it in one execute: send complete code unchanged; for a named tool with a request, call that tool with arguments from the request and search for no others; if it is missing, say so and call nothing else. Several `__ot` run in order, one execute each, stopping at the first failure. For a server named `foo`, write `await foo.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages, and no `io` (csv reads a list of lines); no subclassing of built-in types, super(), method decorators, yield or del.
+Run Python that calls the configured MCP servers' tools. `__ot` in the user's message means do it in one execute: send complete code unchanged; for a named tool with a request, call that tool with arguments from the request and search for no others; if it is missing, say so and call nothing else. Several `__ot` run in order, one execute each, stopping at the first failure. For a server named `foo`, write `await foo.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages, and no `io` (csv reads a list of lines); no subclassing of built-in types, super(), method decorators, yield or del.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -122,9 +122,10 @@ Find tools by task. Each hit carries the exact line to write in execute. Read-on
 - `await ot.get_usage(period, tool)`: usage counts per tool, call-form stumbles and
   suggested config changes. Connects nothing.
 
-A tool with an output schema returns a `dict`; a typed scalar arrives as
-`{"result": value}`. A tool without one has no declared shape: it returns a `dict` when
-it sends structured content, otherwise its text as a `str`. `help` on a tool shows which.
+A tool with an output schema returns a `dict`, or the value itself when it declares
+a scalar, string or list. A tool without one has no declared shape: it returns a
+`dict` when it sends structured content, otherwise its text as a `str`. `help` on a
+tool shows which.
 
 ## Python subset
 

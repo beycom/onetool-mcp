@@ -174,6 +174,32 @@ async def test_calls_run_without_await(tmp_path: Path) -> None:
         assert checked.data["valid"] is False and "async def" in str(checked.data["errors"])
 
 
+async def test_wrapped_results_arrive_as_their_value(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+
+        async def value(code: str) -> Any:
+            result = await execute(client, code)
+            assert not result.is_error, result.content
+            return json.loads(result.content[-1].text)
+
+        # A typed scalar, list or string is the value itself, as FastMCP's Client .data gives.
+        code = (
+            "n = alpha.square(n=3)\n"
+            "return [n + 1, alpha.squares(n=3), alpha.upper(value='a'), type(n).__name__]"
+        )
+        assert await value(code) == [10, [1, 4, 9], "A", "int"]
+        batch = await value('return call_tools([("alpha_square", {"n": 4})])')
+        assert batch[0]["status"] == "ok" and batch[0]["value"] == 16
+        # A plain object that happens to hold one "result" key has no marker: unchanged.
+        assert await value('return alpha.boxed(value="x")') == {"result": "x"}
+        # An error stays an error.
+        failed = await execute(client, "return alpha.fail()", raise_on_error=False)
+        assert failed.is_error
+        # Discovery shows the value's type, not a wrapper.
+        shown = await value('return [ot.describe_tool("alpha.squares")["returns"]]')
+        assert shown == ["integer[]"]
+
+
 async def test_ot_prefix_runs_the_typed_code(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):

@@ -169,7 +169,7 @@ async def test_basic_auth_sends_the_header_and_masks_it(tmp_path: Path) -> None:
         plain_secrets(tmp_path, TOKEN=token)
         async with connected(tmp_path, {"servers": servers}) as (client, _, _):
             digest = await execute(client, "return await remote.authorization_digest()")
-            assert digest.data == {"result": hashlib.sha256(expected.encode()).hexdigest()}
+            assert digest.content[-1].text == hashlib.sha256(expected.encode()).hexdigest()
             # Like any header value, it is masked in errors and logs.
             failed = await execute(
                 client, f'return await remote.add(a="{expected}", b=1)', raise_on_error=False
@@ -317,17 +317,14 @@ async def test_two_entries_for_one_server_keep_their_own_logins(tmp_path: Path) 
         servers = {name: {"url": url, "auth": {"type": "oauth"}} for name in ("dev", "prod")}
         dev = await sign_in(url, "dev", env)
         async with connected(tmp_path / "a", {"servers": servers}, env=env) as (client, _, _):
-            assert (await execute(client, "return await dev.whoami()")).data == {"result": dev}
+            assert (await execute(client, "return await dev.whoami()")).content[-1].text == dev
             unsigned = await execute(client, "return await prod.whoami()", raise_on_error=False)
             assert unsigned.is_error and "needs a browser login" in str(unsigned.content)
         prod = await sign_in(url, "prod", env)
         assert prod != dev
         async with connected(tmp_path / "b", {"servers": servers}, env=env) as (client, _, _):
             both = 'return {"dev": await dev.whoami(), "prod": await prod.whoami()}'
-            assert (await execute(client, both)).data == {
-                "dev": {"result": dev},
-                "prod": {"result": prod},
-            }
+            assert (await execute(client, both)).data == {"dev": dev, "prod": prod}
 
 
 # The store OneTool itself uses; upstream marks it unstable.
@@ -356,8 +353,8 @@ async def test_a_login_another_process_refreshed_is_picked_up(tmp_path: Path) ->
         ):
             ping = "return await remote.ping()"
             for _ in range(2):  # Fresh tokens, then expired ones
-                assert (await execute(first, ping)).data == {"result": "pong"}
-                assert (await execute(second, ping)).data == {"result": "pong"}
+                assert (await execute(first, ping)).content[-1].text == "pong"
+                assert (await execute(second, ping)).content[-1].text == "pong"
                 # The client refreshes by its own clock once the lifetime it was told has
                 # passed; the server still accepts the old token, so no margin is needed.
                 await asyncio.sleep(expiry)

@@ -285,7 +285,7 @@ def ot_case(
         ]
     if case == "ot-no-await":
         block = (
-            'ids = inventory.list_item_ids()["result"]\n'
+            "ids = inventory.list_item_ids()\n"
             "items = [inventory.get_item(item_id=i) for i in ids[:3]]\n"
             'return [item["stock"] for item in items]'
         )

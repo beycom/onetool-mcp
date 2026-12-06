@@ -327,9 +327,8 @@ async def test_loopback_http_upstream(tmp_path: Path) -> None:
                     "value": 9
                 }
             # The header arrived; a secrets-file value is kept out of every result.
-            assert (await execute(client, 'return await call_tool("remote_header", {})')).data == {
-                "result": "[redacted]"
-            }
+            header = await execute(client, 'return await call_tool("remote_header", {})')
+            assert header.content[-1].text == "[redacted]"
         assert "owned-header-secret" not in stderr.read_text()
     handshakes = [line for line in events.read_text().splitlines() if "handshake" in line]
     assert len(handshakes) == 1

@@ -156,7 +156,7 @@ def return_shape(tool: Tool) -> str | None:
         return None
     properties = schema.get("properties") or {}
     if schema.get("x-fastmcp-wrap-result"):
-        return f'dict: {{"result": {type_name(properties.get("result", {}))}}}'
+        return type_name(properties.get("result", {}))  # Python receives the value itself.
     if properties:
         keys = ", ".join(f"{key}: {type_name(value)}" for key, value in properties.items())
         return f"dict: {{{keys}}}"

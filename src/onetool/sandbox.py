@@ -70,11 +70,11 @@ EXECUTE_DESCRIPTION = (
     "keyword, or by position in the order search shows. `await call_tool(name, arguments)` "
     "takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives "
     "each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and "
-    "`ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back "
-    'wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here '
-    "and return only what is needed; `print` is for diagnostics. Names persist between calls "
-    "unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as "
-    "in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no "
+    "`ot.describe_tool` do the same inside this code. `return` selects the answer, so loop, "
+    "join and filter here and return only what is needed; `print` is for diagnostics. "
+    "Names persist between calls unless `reset` is true. To look at unfamiliar data first, "
+    "cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. "
+    "This is Monty, a Python subset: no "
     "files, environment, network, subprocesses or third-party packages, and no `io` (csv reads "
     "a list of lines); no subclassing of built-in types, super(), method decorators, yield or "
     "del."
@@ -172,12 +172,6 @@ def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> st
         )
     if "ImportError" in message:
         return "Monty implements only part of this module; use what onetool_get_status reports."
-    # The two return-shape mistakes seen most often in real agent runs.
-    if "'dict' object" in message and ("AttributeError" in message or "TypeError" in message):
-        return (
-            "If this dict came from a tool, its value is wrapped: a typed scalar, string or "
-            'list arrives as {"result": value}, so take ["result"] first.'
-        )
     if HOST_CALL_LIMIT in message:
         return (
             "The run stopped at its limit on tool and helper calls. A name that is not "
@@ -575,9 +569,18 @@ class Execution:
             assert self.upstream is not None
             path = gateway.call_path.set("python")
             try:
-                return await self.upstream(name, arguments)
+                value = await self.upstream(name, arguments)
             finally:
                 gateway.call_path.reset(path)
+            # Stand-in: CodeMode's call_tool returns structured content as is, so a wrapped
+            # scalar, string or list would arrive as {"result": value}. FastMCP's Client
+            # unwraps it for .data (client/mixins/tools.py); this follows its schema rule.
+            # Its other trigger, the result's _meta.fastmcp.wrap_result, is set only beside
+            # this schema marker (tools/base.py) and is not visible through CodeMode.
+            schema = tools[name].output_schema or {}
+            if schema.get("x-fastmcp-wrap-result") and isinstance(value, dict):
+                return value.get("result")
+            return value
         except Exception as exc:
             if not gateway.failure_context.get():
                 gateway.note_failure(exc, fallback=failure_category(name, gateway.backends))

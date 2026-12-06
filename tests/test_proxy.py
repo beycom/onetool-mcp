@@ -41,7 +41,7 @@ async def test_proxy_lists_chosen_tools_compactly_and_calls_them(tmp_path: Path)
         assert any(isinstance(block, mt.ImageContent) for block in image.content)
         # The same tools stay callable from Python, as does every other allowed tool.
         assert (await execute(client, "return await alpha.add(a=2, b=2)")).data == {"value": 4}
-        assert (await execute(client, "return await alpha.square(n=3)")).data == {"result": 9}
+        assert (await execute(client, "return await alpha.square(n=3)")).content[-1].text == "9"
         wrong = await client.call_tool("alpha_add", {"a": 1}, raise_on_error=False)
         assert wrong.is_error and 'Arguments of alpha_add: {"' in str(wrong.content)
         status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data

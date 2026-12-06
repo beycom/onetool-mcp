@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 
 __ot
 ```python
-ids = inventory.list_item_ids()["result"]
+ids = inventory.list_item_ids()
 items = [inventory.get_item(item_id=i) for i in ids[:3]]
 return [item["stock"] for item in items]
 ```

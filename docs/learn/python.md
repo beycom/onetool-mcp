@@ -69,7 +69,7 @@ The `returns` line in a search hit tells you the shape:
 
 | `returns` shows | Python receives |
 | --- | --- |
-| `result` and a type | The value wrapped in a dict, as `{"result": 9}` |
+| A type, such as `integer` or `string` | That value itself, as `9` |
 | Named fields | A dict with those keys |
 | `value` (object) | A dict whose keys the server did not declare; the description usually names them |
 | no `returns` | The tool declares nothing: a dict if it sends structured content, otherwise its text as a `str` |
@@ -77,7 +77,7 @@ The `returns` line in a search hit tells you the shape:
 ```python
 square = await alpha.square(n=3)
 text = await call_tool("alpha_echo", {"value": "007"})
-return {"square": square["result"], "text": text}
+return {"square": square, "text": text}
 ```
 
 That returns `{"square": 9, "text": "007"}`. Text stays text; OneTool never guesses that a string is JSON. A failing tool raises an exception. Unless you catch it, the program stops and the error stays an error.

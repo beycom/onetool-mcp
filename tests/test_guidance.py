@@ -61,8 +61,9 @@ async def test_help_shows_what_python_receives(tmp_path: Path) -> None:
         square = (await client.call_tool("help", {"query": "alpha_square"})).data
         echo = (await client.call_tool("help", {"query": "alpha_echo"})).data
         overview = (await client.call_tool("help", {})).data
-        assert square["returns"] == 'dict: {"result": integer}'
-        assert (await execute(client, "return await alpha.square(n=3)")).data == {"result": 9}
+        # A wrapped result arrives as its value, so help shows the value's type.
+        assert square["returns"] == "integer"
+        assert (await execute(client, "return await alpha.square(n=3)")).content[-1].text == "9"
         assert "returns" not in echo
         assert any(rule.startswith("return selects the answer") for rule in overview["rules"])
         assert any(rule.startswith("a tool with no declared return") for rule in overview["rules"])
@@ -103,10 +104,6 @@ ERRORS = {
         "Tool call limit of 2 reached; this call was not dispatched",
     ),
     "timeout": ("while True:\n    pass", "no tool call was dispatched, so no outcome is unknown"),
-    "wrapped result": (
-        "n = await alpha.square(n=3)\nreturn n.bit_length()",
-        'take ["result"] first',
-    ),
     "no value key": (
         'item = await alpha.counter()\nreturn item["value"]',
         "there is no `value` key",
@@ -166,4 +163,4 @@ def test_an_optional_return_names_its_type() -> None:
     def maybe() -> str | None:
         return None
 
-    assert return_shape(Tool.from_function(maybe)) == 'dict: {"result": string?}'
+    assert return_shape(Tool.from_function(maybe)) == "string?"

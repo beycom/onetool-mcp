@@ -272,6 +272,21 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         return n * n
 
     @server.tool
+    def squares(n: int) -> list[int]:
+        """Squares from 1 to n; declares a typed list."""
+        return [i * i for i in range(1, n + 1)]
+
+    @server.tool
+    def upper(value: str) -> str:
+        """Upper-case a string; declares a typed string."""
+        return value.upper()
+
+    @server.tool
+    def boxed(value: str) -> dict:
+        """Return {"result": value} as a plain object, with no wrap marker."""
+        return {"result": value}
+
+    @server.tool
     async def notify(ctx: Context) -> str:
         """Send one upstream log message and one tools/list_changed notification."""
         await ctx.info("fixture-log-notification")
