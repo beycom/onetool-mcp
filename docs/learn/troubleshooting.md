@@ -1,10 +1,17 @@
 # Troubleshooting
 
-Start from what you see. For anything about servers, the first move is the same: call `help` or `onetool_get_status` and read the server's state and last error. Neither connects to anything.
+Find what you see below, then follow the fix. For anything about servers, the first move is the same: call `help` or `onetool_get_status` and read the server's state and last error. Neither connects to anything, so both are safe to call while a server is failing.
 
 ## OneTool won't start
 
-Run `onetool check-config`. It reports every problem in one run, each with its file, line and key: unknown keys (with the nearest valid key), wrong values (with the type, bound or allowed values), bad server names, unset variables, and what each server needs. It warns about a command it cannot find here and a server named like a Python builtin. A client's `mcpServers` file is named as one; copy its servers into [`servers:`](servers.md). It never prints a rejected value.
+Run `onetool check-config`. It reports every problem in one run, each with its file, line and key:
+
+- unknown keys, with the nearest valid key
+- wrong values, with the type, bound or allowed values
+- bad server names and unset variables
+- what each server needs
+
+It also warns about a command it cannot find on this computer and a server named like a Python builtin. It never prints a rejected value. Given a client's `mcpServers` file by mistake, it says so; copy those servers into [`servers:`](servers.md).
 
 When the gateway itself fails, it prints `gateway failed:` with the error type and a redacted message. The [exit code](../reference/cli.md#exit-codes) says whether it was the config (2) or something at run time (1).
 
@@ -12,10 +19,12 @@ When the gateway itself fails, it prints `gateway failed:` with the error type a
 
 Look at the server's state in `help`:
 
-- **`error`**: `last_error` holds the exception type and a redacted message of up to about 300 characters. Check the command, its path and `cwd`. Keep a virtualenv's executable as the symlink it is, because its folder tells Python which environment to use.
-- **`needs_login`**: see [below](#a-server-needs-a-login).
-- **`disabled`**: the config or a session toggle turned it off. `onetool_manage_servers` with `"action": "enable"` turns it back on.
-- **`lazy`** with tools you expected: the server added a tool without telling OneTool. `"action": "refresh"` reads its list again.
+| State | What it means | What to do |
+| --- | --- | --- |
+| `error` | `last_error` holds the exception type and a redacted message of up to about 300 characters | Check the command, its path and `cwd`. Keep a virtualenv's executable as the symlink it is, because its folder tells Python which environment to use. |
+| `needs_login` | The server signs in through the browser and has no stored login | See [a server needs a login](#a-server-needs-a-login). |
+| `disabled` | The config or a session toggle turned it off | Call `onetool_manage_servers` with `"action": "enable"`. |
+| `lazy`, missing tools you expected | The server added a tool without telling OneTool | Call `onetool_manage_servers` with `"action": "refresh"` to read its list again. |
 
 OneTool discards upstream servers' stderr, because it can hold arguments, results or secrets. To see why a server fails to start, run its configured command yourself, with the same `cwd` and environment. Review the output before you share it.
 
@@ -23,12 +32,33 @@ A hung HTTP server delays search by up to its `timeout_seconds`. Lower the timeo
 
 ## Which gateway am I on?
 
-Sharing is on by default, so most sessions are on one shared gateway. Four questions sort out what you see:
+Sharing is on by default, so most sessions are on one shared gateway. `onetool_get_status` from the agent, or `onetool status --config PATH` from a shell, answers four questions.
 
-- **Which gateway am I on?** `onetool_get_status` from the agent, or `onetool status --config PATH` from a shell, gives `role`. `attached` means a shared gateway runs your servers, and `attach` has your client ID; from a shell the gateway answers as `shared`. `private` means this session runs its own, either because `shared.enabled` is `false` or because the shared gateway could not be used. Only in the second case, the client's log has one `gateway_private` line whose `error_category` says why: `start` (it did not start; `runtime/<config>/gateway-start.log` says why), `version` (another OneTool version runs it, named by `gateway_version=`) or `unsupported`.
-- **Who else is connected?** `gateway.clients` lists each attached client by ID, client name and project folder's base name. A `onetool execute` call or a URL client appears only while one of its requests is open.
-- **What did it start?** Each server's `instances` lists one entry per open instance: whose it is, and for a started HTTP server its process ID and port. A `share: gateway` server has one instance for everyone; a `share: client` server has one per agent. `last_on_close` is the outcome of its last `on_close`.
-- **Why is this still running?** A shared gateway exits `shared.gateway_idle_seconds` (10 minutes) after its last request closes; `gateway.idle_exit_in_seconds` counts down once nothing is connected. A client's `share: client` instances close about 2 seconds after it exits or is killed. Its Python session stays until `session.idle_seconds`. URL and `onetool execute` clients' instances close after `shared.instance_idle_seconds`. A browser that a `share: client` server leaves behind, such as an agent-browser session, needs an `on_close` command; see [browser servers](servers.md#browser-servers). To stop the gateway now, run `onetool stop`: it closes every server and runs `on_close` first.
+**Which gateway am I on?** Read `role`:
+
+- `attached` means a shared gateway runs your servers, and `attach` has your client ID. From a shell, the gateway itself answers as `shared`.
+- `private` means this session runs its own gateway, either because `shared.enabled` is `false` or because the shared gateway could not be used.
+
+In the second case only, the client's log has one `gateway_private` line. Its `error_category` says why:
+
+| `error_category` | Why the session went private |
+| --- | --- |
+| `start` | The shared gateway did not start; `runtime/<config>/gateway-start.log` says why |
+| `version` | Another OneTool version runs it, named by `gateway_version=` |
+| `unsupported` | The system has no file locks, which a shared gateway needs |
+
+**Who else is connected?** `gateway.clients` lists each attached client by ID, client name and project folder's base name. A `onetool execute` call or a URL client appears only while one of its requests is open.
+
+**What did it start?** Each server's `instances` lists one entry per open instance: whose it is, and for a started HTTP server its process ID and port. A `share: gateway` server has one instance for everyone; a `share: client` server has one per agent. `last_on_close` is the outcome of its last `on_close`.
+
+**Why is this still running?** Each piece has its own clock:
+
+- A shared gateway exits `shared.gateway_idle_seconds` (10 minutes) after its last request closes. `gateway.idle_exit_in_seconds` counts down once nothing is connected.
+- A client's `share: client` instances close about 2 seconds after it exits or is killed. Its Python session stays until `session.idle_seconds`.
+- URL and `onetool execute` clients' instances close after `shared.instance_idle_seconds`.
+- A browser that a `share: client` server leaves behind, such as an agent-browser session, needs an `on_close` command; see [browser servers](servers.md#browser-servers).
+
+To stop the gateway now, run `onetool stop`. The gateway closes every server, running any `on_close` commands, before it exits.
 
 ## Codex doesn't see OneTool's tools at first
 
@@ -36,7 +66,7 @@ Codex builds the model's first tool list after a 1-second grace period, and a fi
 
 ## A server needs a login
 
-The server signs in through the browser and has no stored login. OneTool never opens a browser on its own. Enable the server when you are ready to sign in; the login has 300 seconds. If it fails with a storage error, your system keyring is missing or insecure: OneTool accepts macOS Keychain, Windows Credential Manager, Secret Service or KWallet, and refuses a chain that includes plaintext storage.
+The server signs in through the browser and has no stored login. OneTool never opens a browser on its own. When you are ready to sign in, call `onetool_manage_servers` with `"action": "enable"` and the server's name; the login has 300 seconds to finish. If it fails with a storage error, OneTool could not use a secure keyring. It stores logins in the macOS Keychain and refuses a keyring chain that includes plaintext storage.
 
 ## Authentication fails
 
@@ -44,11 +74,21 @@ Run `onetool check-config` and confirm every variable the server needs is set. T
 
 ## The model's Python fails before running
 
-That is preflight doing its job. A misspelled tool or argument, a missing required argument, a tool written as a function, `server.` copied from an example, or a OneTool tool such as `onetool_reload` called from Python stops the submission before any call; the error names the right form and ends "nothing was run". Search, or `await ot.describe_tool("server.tool")`, shows the exact call. Calls with positional arguments or `**arguments` are checked by the server itself. A name the session bound earlier, such as `alpha = {...}`, is your variable, not the server `alpha`. A name that is neither, such as `gamma.echo()`, fails with the configured server names.
+That is preflight doing its job: it reads the code's tool calls before anything runs. These stop the submission:
+
+- a misspelled tool or argument, or a missing required argument
+- a tool written as a function, or `server.` copied from an example
+- a OneTool tool such as `onetool_reload` called from Python
+
+The error names the right form and ends "nothing was run". Search, or `await ot.describe_tool("server.tool")`, shows the exact call. Calls with positional arguments or `**arguments` are checked by the server itself.
+
+A name the session bound earlier, such as `alpha = {...}`, is your variable, not the server `alpha`. A name that is neither, such as `gamma.echo()`, fails with the configured server names.
 
 ## A call timed out or the connection dropped
 
-The call may have happened. OneTool reports its outcome as unknown and never retries it. When a whole `execute` runs past `execution.timeout_seconds`, the error says how many tool calls it had dispatched; with none, nothing is unknown. Check the target's state, such as whether the issue was created or the file written, before anything else, even for a call that looks read-only. Then start a new operation if needed; it reconnects a server that dropped.
+The call may have happened. OneTool reports its outcome as unknown and never retries it. Check the target's state before anything else, such as whether the issue was created or the file written, even for a call that looks read-only. Then start a new operation if needed; it reconnects a server that dropped.
+
+When a whole `execute` runs past `execution.timeout_seconds`, the error says how many tool calls it had dispatched. With none, nothing is unknown.
 
 ## The answer came back as a receipt
 

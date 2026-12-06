@@ -4,18 +4,18 @@ This page takes you from a fresh checkout to an agent that calls your MCP server
 
 ## 1. Install
 
-OneTool 4.0.0rc1 is not published yet. Build it from this checkout in one of two ways.
+OneTool 4.0.0rc1 is not published yet, so you build it from this checkout. 4.0 targets macOS; Linux and Windows come later ([roadmap](../about/roadmap.md)). There are two ways to build it.
 
-**The self-contained executable** needs no Python. It is built for macOS arm64 only so far:
+**The self-contained executable** needs no Python. It is built for macOS arm64:
 
 ```sh
 just package
 build/package/onetool/onetool --version
 ```
 
-The folder `build/package/onetool/` holds the executable and its runtime in `_internal/`. Keep them together, or install `dist/onetool-4.0.0rc1-macos-arm64.tar.gz` instead. The build is ad-hoc signed, so macOS quarantines a copy downloaded in a browser; clear that with `xattr -dr com.apple.quarantine onetool`.
+The folder `build/package/onetool/` holds the executable and its runtime in `_internal/`. Keep them together, or install `dist/onetool-4.0.0rc1-macos-arm64.tar.gz` instead. The build is ad-hoc signed, so macOS quarantines a copy downloaded in a browser. Clear that with `xattr -dr com.apple.quarantine onetool`.
 
-**The wheel** works on any platform. The installer fetches uv and a managed Python 3.12, so it needs network access but no Python of your own:
+**The wheel** installs OneTool as a Python tool. The installer fetches uv and a managed Python 3.12, so it needs network access but no Python of your own:
 
 ```sh
 just install-locked
@@ -57,13 +57,15 @@ Replace the starter servers with your own. Copy each server's command or URL fro
 onetool check-config
 ```
 
-Check-config validates the file and every `${NAME}` reference, then lists each server with the variables and login it needs. It starts no server and opens no connection, so it is safe to run as often as you like. It exits with 2 when anything is missing and names what to fix.
+Check-config validates the file and every `${NAME}` reference, then lists each server with the variables and login it needs. It starts no server and opens no connection, so you can run it as often as you like. When anything is missing, it names what to fix and exits with 2.
 
 With no `--config`, every command uses `$ONETOOL_CONFIG` when it is set, else `.onetool/onetool.yaml` in the current folder.
 
 ## 4. Connect your agent
 
-Give your MCP client the command `onetool serve --config PATH`, with an absolute path, because clients start servers from folders of their own choosing. Every client registered with the same config shares one gateway: the first to start launches it in the background, and it exits 10 minutes after the last one leaves. See [one gateway for every client](operations.md#one-gateway-for-every-client).
+Give your MCP client the command `onetool serve --config PATH`, with an absolute path.
+
+Every client registered with the same config shares one gateway. The first client to start launches it in the background, and it exits 10 minutes after the last one leaves. See [one gateway for every client](operations.md#one-gateway-for-every-client).
 
 ### Claude Code
 
@@ -71,7 +73,9 @@ Give your MCP client the command `onetool serve --config PATH`, with an absolute
 claude mcp add ot -- onetool serve --config "$PWD/.onetool/onetool.yaml"
 ```
 
-Add `--scope project` to write the entry to `.mcp.json` for everyone on the project. OneTool marks its tools so that Claude Code always loads them rather than deferring them behind its own tool search; see [client hints](../reference/config.md#client-hints).
+Add `--scope project` to write the entry to `.mcp.json` for everyone on the project. `claude mcp remove ot` takes it out again.
+
+OneTool marks its tools so that Claude Code always loads them, rather than deferring them behind its own tool search; see [client hints](../reference/config.md#client-hints).
 
 ### Codex
 
@@ -86,7 +90,11 @@ command = "onetool"
 args = ["serve", "--config", "/absolute/path/to/.onetool/onetool.yaml"]
 ```
 
-Codex waits 1 second by default for an optional server before it builds the model's first tool list. In code mode OneTool answers in about 0.65 s without contacting any server ([benchmarks](../results/benchmarks.md)). A server in [proxy mode](servers.md#code-mode-or-proxy-mode) is different: before its [tool-list cache](operations.md#fast-start) exists, OneTool must read that server to list its tools, which can take several seconds, and the tools then miss the model's first step. The grace setting above covers that for every server. Alternatively, set `required = true` on the OneTool entry, which waits for OneTool only but stops Codex from starting if OneTool fails.
+Codex waits 1 second by default for an optional server before it builds the model's first tool list. In code mode that is enough. OneTool lists its tools without contacting any server, and reached the client's tool list in 0.67 s on the [benchmark set-up](../results/benchmarks.md#start-up-and-search).
+
+A server in [proxy mode](servers.md#code-mode-or-proxy-mode) can miss that window. Until its [tool-list cache](operations.md#fast-start) exists, OneTool must read the server to list its tools, which can take several seconds. The grace setting above covers every server.
+
+Alternatively, set `required = true` on the OneTool entry. Codex then waits for OneTool only, but does not start at all if OneTool fails.
 
 ### Other clients
 
@@ -105,7 +113,7 @@ Most clients take the same command in their JSON config:
 
 ## 5. Try it
 
-Ask your agent something that needs one of your servers. Behind the scenes it makes two calls. First a search:
+Ask your agent something that needs one of your servers. It makes two calls. First a search:
 
 ```json
 {"tool": "search", "arguments": {"query": "add two numbers"}}

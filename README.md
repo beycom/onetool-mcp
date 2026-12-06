@@ -2,7 +2,7 @@
 
 OneTool is one MCP server that stands in front of all your others. Your agent sees a few small tools instead of hundreds, and it does multi-step work in a single Python call.
 
-Every MCP server you connect adds its tool definitions to every request your agent makes. On a set-up of 12 servers with 205 tools, listing them all cost Claude Code 157,819 input tokens before the first message. Behind OneTool in code mode, the same servers cost 3,523, about 45 times less. [Benchmarks](docs/results/benchmarks.md) has the method and the rest of the numbers.
+Every MCP server you connect adds its tool definitions to every request your agent makes. On a set-up of 12 servers with 205 tools, loading them all up front cost Claude Code 157,819 input tokens before you typed a word. Behind OneTool in code mode, the same servers cost 3,523, about 45 times fewer. [Benchmarks](docs/results/benchmarks.md) has the method and the rest of the numbers.
 
 ## How it works
 
@@ -60,6 +60,8 @@ The docs are a MkDocs site built from `docs/`. Run `just docs-serve` and open ht
 | Reference | [Command line](docs/reference/cli.md), [Configuration](docs/reference/config.md), [Tools](docs/reference/tools.md) |
 | Results | [Benchmarks](docs/results/benchmarks.md) |
 
-Contributors start with [the developer guides](dev-guides/index.md).
+The [changelog](CHANGELOG.md) lists what is in each release, and the [roadmap](docs/about/roadmap.md) what comes after 4.0.
 
-The [changelog](CHANGELOG.md) lists what is in each release.
+## License and feedback
+
+OneTool is free software under the GPL-3.0 ([LICENSE.txt](LICENSE.txt)). It does not accept outside contributions or pull requests. Report bugs and ideas in [GitHub issues](https://github.com/beycom/onetool-mcp/issues). The [developer guides](dev-guides/index.md) explain how the code is built and tested.

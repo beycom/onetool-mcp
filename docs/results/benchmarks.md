@@ -1,11 +1,27 @@
 # Benchmarks
 
-Every number in these docs comes from `scripts/bench.py`, which you can run yourself. The figures below were measured on 2026-12-03 on an Apple silicon Mac (macOS, arm64) with Python 3.13, OneTool 4.0.0rc1, FastMCP 4.2.6 and MCP 2.3.0. Times are medians of three starts, or of fifteen calls; memory is from one run.
+On a real set-up of 12 servers with 205 tools, listing every tool cost Claude Code 157,819 input tokens. Through OneTool in code mode, the same servers cost 3,523. A client sends its tool list with every request, so that difference is paid again on every turn.
+
+The other headline results:
+
+- The first search on the real set-up took 3.17 s without the [fast-start cache](../learn/operations.md#fast-start) and 21 ms with it.
+- A 1,000,000-byte result reaches the model as a 2,438-byte receipt.
+- Eight idle agent sessions on the real servers would use 3,449 MiB if each started its own servers, and 956 MiB on one shared gateway (projected from one and two sessions).
+
+Every number in these docs comes from `scripts/bench.py`, which you can [run yourself](#run-it-yourself). The figures below were measured on 2026-12-03 on an Apple silicon Mac (macOS, arm64) with Python 3.13, OneTool 4.0.0rc1, FastMCP 4.2.6 and MCP 2.3.0. Times are medians of three starts, or of fifteen calls; memory is from one run.
+
+## Before you quote a number
+
+- The token counts were measured with Claude Code's own tool search off. With it on, Claude Code defers tools and the direct-listing cost drops; not every client can do that. See [what the client loads](#what-the-client-loads).
+- OneTool's own listing has grown since the token table was measured; the latest fixture figure is in the note under it.
+- The 8-session memory rows are projected from 1- and 2-session runs. See [shared gateway](#shared-gateway).
+- Sharing does not always save memory. With one session it costs more than starting the servers directly. See [fixtures](#fixtures).
+- Every figure was measured on an Apple silicon Mac. 4.0 targets macOS only; see the [roadmap](../about/roadmap.md).
 
 ## Two set-ups
 
-- **Fixtures**: the two test servers in this checkout, 50 tools between them. No network or credentials.
-- **Real**: 12 servers with 205 tools: browser automation, documentation search, web search, GitHub, Confluence, Notion, PlanetScale and Cloudflare. Five run locally over stdio and seven are hosted.
+- **Fixtures.** The two test servers in this checkout, 50 tools between them. No network or credentials.
+- **Real.** 12 servers with 205 tools: browser automation, documentation search, web search, GitHub, Confluence, Notion, PlanetScale and Cloudflare. Five run locally over stdio and seven are hosted.
 
 Each set-up was run with every server in code mode, and compared with every tool listed in full, which is what a client loads when it connects each server directly.
 
@@ -71,11 +87,11 @@ Memory of the launcher processes that stay running as a server's parent, measure
 
 Total memory of everything the agents' MCP setup runs: servers, their browsers and OneTool. The agents themselves are not counted. Measured on 2026-12-04 on an Apple silicon Mac (macOS 26.6, 36 GiB) with Python 3.13 and OneTool 4.0.0rc1, as medians of three runs.
 
-- **Direct**: each agent session starts every local server itself.
-- **Private**: one `onetool serve` per session, with `shared.enabled: false`.
-- **Shared**: the default: one shared gateway, and one `onetool serve` per session that attaches to it.
+- **Direct.** Each agent session starts every local server itself.
+- **Private.** One `onetool serve` per session, with `shared.enabled: false`.
+- **Shared.** The default: one shared gateway, and one `onetool serve` per session that attaches to it.
 
-**Idle** means the sessions are connected and nothing has been called. **In use** means every local server is started and each browser has opened one page per session. The 8-session rows are projected from the 1- and 2-session runs: memory grows by the same amount per session, and on the fixtures the projection is within 0.4 % of a measured 8-session run.
+Idle means the sessions are connected and nothing has been called. In use means every local server is started and each browser has opened one page per session. The 8-session rows are projected from the 1- and 2-session runs: memory grows by the same amount per session, and on the fixtures the projection is within 0.4 % of a measured 8-session run.
 
 Sharing saves memory for servers on `share: gateway`, the default, and for browsers behind a [started HTTP server](../learn/servers.md#a-local-http-server-onetool-starts) with `share: client`. Idle, OneTool saves memory with or without sharing, because it starts no server until it is used. Each attached session costs 106 MiB, about the same as a private gateway.
 
@@ -118,4 +134,19 @@ just benchmark --memory                                # adds the 20 MiB memory 
 just benchmark --memory --sessions 1,2 --project 8     # direct, private and shared, per session
 ```
 
-With `--config`, the script copies your config into a temporary folder in each form and leaves the original alone. The copies keep their `${NAME}` references, and the gateway reads your secrets file where it is. Only counts, sizes and times are printed and saved, to `build/bench/`. It starts your servers, lists their tools and runs searches; it calls no server tool unless `--calls` names one. `--query` sets the search, `--runs` the number of starts. `--tokens` runs three short `claude -p` requests on Haiku, which uses a little of your model allowance; `--memory` needs about 1.5 GB free. `--sessions` starts your local servers once per session in each set-up; `--calls FILE` names one call per server to make in use, `--share NAME=SCOPE` and `--http NAME` try other sharing, and `--runs` sets the repeats. Measure few sessions and project the rest: memory grows by the same amount per session.
+The script starts your servers, lists their tools and runs searches; it calls no server tool unless `--calls` names one. Only counts, sizes and times are printed and saved, to `build/bench/`.
+
+With `--config`, the script copies your config into a temporary folder in each form and leaves the original alone. The copies keep their `${NAME}` references, and the gateway reads your secrets file where it is.
+
+| Option | Does |
+| --- | --- |
+| `--query` | Sets the search |
+| `--runs` | Sets the number of starts, and the repeats with `--sessions` |
+| `--tokens` | Runs three short `claude -p` requests on Haiku, which uses a little of your model allowance |
+| `--memory` | Adds the 20 MiB memory probe; needs about 1.5 GB free |
+| `--sessions` | Starts your local servers once per session in each set-up |
+| `--project N` | Projects the totals to N sessions |
+| `--calls FILE` | Names one call per server to make in use |
+| `--share NAME=SCOPE`, `--http NAME` | Try other sharing |
+
+Measure few sessions and project the rest: memory grows by the same amount per session.

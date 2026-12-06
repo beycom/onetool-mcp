@@ -4,7 +4,7 @@ Every key, default and limit, in one place. For walkthroughs, see [Quickstart](.
 
 ## The file
 
-The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate keys, tags, anchors and aliases fail validation, and types are strict, so `true` is not a timeout. An invalid key or value names what to write instead.
+The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate keys, tags, anchors and aliases fail validation, and types are strict, so `true` is not a timeout. An invalid key or value names what to write instead. `onetool check-config` validates a config without starting a server.
 
 ## Top level
 
@@ -118,11 +118,32 @@ OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them l
 
 ## Environment references
 
+`${NAME}` and `${NAME:-default}` work in arguments, `on_close` arguments, `env` values, header values, auth values and URLs. Keys and the rest of the YAML are taken literally.
+
+- A reference resolves from the secrets file, then the top-level `env`, then the default. OneTool's environment is never read, so the config and its secrets file say everything.
+- A top-level `env` value may itself use references; a cycle is a config error.
+- A reference in `command` is a config error.
+- `${` cannot be escaped, so a value cannot hold a literal `${`; pass such text through the secrets file or the top-level `env` with a reference to it.
+- A missing variable fails by name, never showing a value, and `check-config` lists it.
+- For a value bound to the login session or computer, list its name in the server's `inherit_env`.
+
+[Security](../learn/security.md#what-gets-masked) lists which values are masked.
+
 An unquoted number in arguments, `on_close` arguments, `env` values and header values is its text: `--port, 8080` passes `"8080"`. A `true` or `false` there is refused; write it in quotes, because YAML has several spellings of a boolean.
 
-`${NAME}` and `${NAME:-default}` work in arguments, `on_close` arguments, `env` values, header values, auth values and URLs. Keys and the rest of the YAML are taken literally, and a reference in `command` is a config error. `${` cannot be escaped, so a value cannot hold a literal `${`; pass such text through the secrets file or the top-level `env` with a reference to it. A reference resolves from the secrets file, then the top-level `env`, then the default; a top-level `env` value may itself use references, and a cycle is a config error; OneTool's environment is never read, so the config and its secrets file say everything. A missing variable fails by name, never showing a value, and `check-config` lists it. For a value bound to the login session or computer, list its name in the server's `inherit_env`. [Security](../learn/security.md#what-gets-masked) lists which values are masked.
+## OneTool's own variables
 
-`${ONETOOL_PROJECT}` is OneTool's own: the folder the client works in. It works in a stdio server's arguments, `env` values and `cwd` (at the start of the `cwd`), for servers that take their root folder as an argument:
+OneTool fills three names itself, for each server instance:
+
+| Name | Value | Works in |
+| --- | --- | --- |
+| `${ONETOOL_PROJECT}` | The folder the client works in | A stdio server's arguments, `env` values and the start of its `cwd` |
+| `${ONETOOL_CLIENT}` | The client's ID | A stdio server's `env`, `args` and `cwd` |
+| `${ONETOOL_PORT}` | A free loopback port | The `url` and `args` of an HTTP server OneTool starts |
+
+None of the three may be defined in `env` or the secrets file, and none takes a `:-default`, because OneTool sets each one.
+
+`${ONETOOL_PROJECT}` is for servers that take their root folder as an argument:
 
 ```yaml
 version: 4
@@ -133,14 +154,13 @@ servers:
     share: project
 ```
 
-With a private gateway it is the folder OneTool started in. On a [shared gateway](../learn/operations.md#one-gateway-for-every-client) it is each client's project folder, fixed for the instance's life, so the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A client that sends no project folder gets an error from such a server, and no instance starts. A server that uses it and sets no `share` gets `share: project`. Defining `ONETOOL_PROJECT` in `env` or the secrets file is an error, and one in OneTool's environment is ignored. The folder is never logged.
+With a private gateway it is the folder OneTool started in. On a [shared gateway](../learn/operations.md#one-gateway-for-every-client) it is each client's project folder, fixed for the instance's life. So the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A server that uses it and sets no `share` gets `share: project`.
 
-Two more names are OneTool's own, filled for each server instance:
+A client that sends no project folder gets an error from such a server, and no instance starts. An `ONETOOL_PROJECT` in OneTool's environment is ignored. The folder is never logged.
 
-- `${ONETOOL_CLIENT}` is the client's ID: on a shared gateway the attach process's, made when it starts, and on a private gateway one per process. It works only in a stdio server's `env`, `args` and `cwd`, and gives that server `share: client` unless it sets `share`; another `share`, or the variable anywhere else, is a config error, because one value belongs to one instance. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
-- `${ONETOOL_PORT}` is a free loopback port, chosen when OneTool [starts an HTTP server](../learn/servers.md#a-local-http-server-onetool-starts). It works only in that server's `url` and `args`.
+On a shared gateway, `${ONETOOL_CLIENT}` is the attach process's ID, made when it starts; on a private gateway there is one ID per process. It gives the server `share: client` unless it sets `share`. Another `share`, or the variable anywhere but a stdio server's `env`, `args` and `cwd`, is a config error, because one value belongs to one instance. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
 
-Like `ONETOOL_PROJECT`, neither may be defined in `env` or the secrets file. None of the three takes a `:-default`, because OneTool sets each one.
+`${ONETOOL_PORT}` is chosen when OneTool [starts an HTTP server](../learn/servers.md#a-local-http-server-onetool-starts).
 
 ## Includes
 

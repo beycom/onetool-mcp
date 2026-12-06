@@ -1,6 +1,6 @@
 # Add servers
 
-Each upstream MCP server is one named entry under `servers`. Copy its command or URL from the server's own documentation; the keys follow the `mcpServers` conventions most clients use. This page shows each kind of entry, then how to shape what the model sees. [The configuration reference](../reference/config.md) lists every key.
+Each upstream MCP server is one named entry under `servers`. Copy its command or URL from the server's own documentation: the keys follow the `mcpServers` conventions most clients use. This page shows each kind of entry, then how to shape what the model sees. [The configuration reference](../reference/config.md) lists every key.
 
 ## A local server
 
@@ -15,9 +15,16 @@ servers:
     description: Current time and time-zone conversion
 ```
 
-`uvx` is the quickest way to try a server; for one you keep, [install it as a command](#installed-commands). OneTool finds a bare command such as `uvx` on PATH. A command with a slash in it, and `cwd`, are relative to the config file's folder; a leading `~/` means your home folder. Arguments are passed as written, with no shell, `~` or glob expansion; only `${NAME}` references are replaced, from the secrets file or the config's `env`, never from OneTool's environment. Write a full path, or set the folder once in the top-level `env` and write `${NAME}/x`.
+`uvx` is the quickest way to try a server; for one you keep, [install it as a command](#installed-commands). OneTool reads the entry like this:
 
-The child gets a small default environment (on macOS: HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables) plus the entry's `env`. A value that belongs to your login session or computer rather than the config, such as `SSH_AUTH_SOCK`, `AWS_PROFILE`, `KUBECONFIG` or `HTTPS_PROXY`, is passed through by name with `inherit_env`; a listed name that is not set is left out, and the values are masked like secrets:
+- A bare command such as `uvx` is found on PATH.
+- A command with a slash in it, and `cwd`, are relative to the config file's folder. A leading `~/` means your home folder.
+- Arguments are passed as written, with no shell, so `~` and globs are not expanded. Write a full path, or set the folder once in the top-level `env` and write `${NAME}/x`.
+- Only `${NAME}` references are replaced, from the secrets file or the config's `env`, never from OneTool's environment.
+
+The child gets a small default environment plus the entry's `env`. On macOS the default is HOME, PATH, SHELL, USER, LOGNAME and the terminal and locale variables.
+
+Some values belong to your login session or computer rather than the config, such as `SSH_AUTH_SOCK`, `AWS_PROFILE`, `KUBECONFIG` or `HTTPS_PROXY`. Pass them through by name with `inherit_env`. A listed name that is not set is left out, and the values are masked like secrets:
 
 ```yaml
 version: 4
@@ -85,13 +92,21 @@ servers:
     share: client
 ```
 
-`${ONETOOL_PORT}` is a free loopback port OneTool chooses when it starts the server, the same in `url` and `args`. Two gateways with one config, or a shared gateway beside a private one, never collide. A fixed port works too. The host in `url` must be `localhost`, `127.0.0.1` or `::1`. If something already answers on the port before the start, OneTool refuses and starts nothing, so it only ever talks to a process it started. It waits up to `timeout_seconds` for the port to accept connections. The server stops with the gateway, even when the gateway is killed. If the server exits, calls in flight report an unknown outcome and the next call starts it again.
+`${ONETOOL_PORT}` is a free loopback port OneTool chooses when it starts the server, the same in `url` and `args`. Two gateways with one config, or a shared gateway beside a private one, never collide. A fixed port works too.
 
-On a [shared gateway](operations.md#one-gateway-for-every-client), one process serves every client, and `share: client` gives each client its own MCP session. Playwright MCP, for one, keeps each session's tabs, pages and cookies apart in one browser. Files the server writes, such as screenshots, still go to its one folder: with no `cwd`, `runtime/<config>/started/<server>/`, removed when the server stops. Started servers need macOS or Linux.
+OneTool only ever talks to a process it started:
+
+- The host in `url` must be `localhost`, `127.0.0.1` or `::1`.
+- If something already answers on the port before the start, OneTool refuses and starts nothing.
+- It waits up to `timeout_seconds` for the port to accept connections.
+- The server stops with the gateway, even when the gateway is killed.
+- If the server exits, calls in flight report an unknown outcome and the next call starts it again.
+
+On a [shared gateway](operations.md#one-gateway-for-every-client), one process serves every client, and `share: client` gives each client its own MCP session. Playwright MCP, for one, keeps each session's tabs, pages and cookies apart in one browser. Files the server writes, such as screenshots, still go to its one folder. With no `cwd`, that is `runtime/<config>/started/<server>/`, removed when the server stops.
 
 ## Browser servers
 
-A browser holds one agent's pages, tabs and cookies, so each agent needs its own. A `share: client` stdio server also runs in its own temporary folder per agent, under `runtime/<config>/work/`, so screenshots and snapshots it writes there never mix, and the folder goes when the agent's copy closes. Playwright is one process for every agent, so its output, `.playwright-mcp/`, goes to its one folder, `runtime/<config>/started/playwright/`, removed when it stops; `--output-max-size` caps it. These configs are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles. They work the same with sharing on or off:
+A browser holds one agent's pages, tabs and cookies, so each agent needs its own. These configs give each agent its own browser and work the same with sharing on or off. They are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles:
 
 ```yaml
 version: 4
@@ -119,13 +134,15 @@ servers:
 | agent-browser | One copy per agent, each driving its own browser session, named by the agent's client ID; `close` ends that session when the agent's copy closes | One copy per gateway with its own session, closed when the gateway exits |
 | Chrome DevTools | One copy per agent, each with its own temporary profile | One copy per gateway, as without sharing |
 
+Files stay apart too. A `share: client` stdio server runs in its own temporary folder per agent, under `runtime/<config>/work/`, so screenshots and snapshots it writes there never mix. The folder goes when the agent's copy closes. Playwright is one process for every agent, so its output, `.playwright-mcp/`, goes to its one folder, `runtime/<config>/started/playwright/`, removed when it stops; `--output-max-size` caps it.
+
 agent-browser keeps its browsers in a daemon that outlives the MCP process, and without `AGENT_BROWSER_SESSION` every copy drives the one session called `default`. That is why its entry names the session after the client and closes it with `on_close`. A tool call's own `session=` argument overrides `AGENT_BROWSER_SESSION`, so an agent that passes one leaves its own browser.
 
-`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, a lost connection, the client leaving a shared gateway, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only, and it does not run after OneTool is killed.
+`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, a lost connection, the client leaving a shared gateway, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only. It does not run after OneTool is killed.
 
-## Credentials
+## Keep tokens out of the config
 
-Keep tokens out of the config. Write `${NAME}` where the value goes, in an argument, an `env` value, a header or the URL, then store the value in the secrets file beside the config:
+Write `${NAME}` where a token goes, in an argument, an `env` value, a header or the URL, then store the value in the secrets file beside the config:
 
 ```sh
 onetool secrets init               # once per secrets file: creates its key in your system keyring
@@ -145,9 +162,9 @@ servers:
 
 Use `env` instead when the server wants a different name, or a value built from one: `env: {API_URL: "https://${HOST}/api"}`. A name in both is a config error.
 
-A reference is looked up in the secrets file first, then the config's top-level `env`; `${NAME:-fallback}` supplies a default. OneTool's own environment is never read, so a config and its secrets file behave the same on any computer, in any shell and under any client. A missing value fails by name, and the error says how to set it. [Security](security.md#secrets) explains the encryption, rotation and which values are masked.
+A reference is looked up in the secrets file first, then the config's top-level `env`; `${NAME:-fallback}` supplies a default. OneTool never reads its own environment, so a config and its secrets file behave the same whichever shell or client starts OneTool. A missing value fails by name, and the error says how to set it. [Security](security.md#secrets) explains the encryption, rotation and which values are masked.
 
-## Sign-in servers
+## Servers that sign in
 
 A server that signs in through the browser uses OAuth:
 
@@ -160,7 +177,11 @@ servers:
     auth: oauth
 ```
 
-`auth: oauth` asks for the server's default scopes; write `auth: {type: oauth, scopes: [read, write]}` to choose them. Until you have signed in, the server's state is `needs_login`. Search and tool calls skip it and nothing opens a browser on its own. When you want to sign in, call `onetool_manage_servers` with `"action": "enable"` and the server's name; the browser login starts, with 300 seconds to finish. OneTool stores the token in your system keyring (macOS Keychain, Windows Credential Manager, Secret Service or KWallet) and refuses plaintext storage. Each server entry keeps its own login, under its name: two entries for one URL, such as a dev and a prod account, sign in separately, and signing in to one leaves the other alone. Logins stored by an earlier OneTool build are not carried over, so each OAuth server asks for one new sign-in. Every OneTool process on your computer shares an entry's stored login: when one refreshes the token, the others use the new one. If a stored login later needs the browser again, the server goes back to `needs_login` until you enable it. Windows limits a stored value to 2,560 bytes, and a larger token record fails.
+`auth: oauth` asks for the server's default scopes; write `auth: {type: oauth, scopes: [read, write]}` to choose them.
+
+Until you have signed in, the server's state is `needs_login`. Search and tool calls skip it, and nothing opens a browser on its own. When you want to sign in, call `onetool_manage_servers` with `"action": "enable"` and the server's name. The browser login starts, with 300 seconds to finish. OneTool stores the token in the macOS Keychain and refuses plaintext storage.
+
+Each server entry keeps its own login, under its name. Two entries for one URL, such as a dev and a prod account, sign in separately, and signing in to one leaves the other alone. Every OneTool process on your computer shares an entry's stored login: when one refreshes the token, the others use the new one. If a stored login later needs the browser again, the server goes back to `needs_login` until you enable it. Logins stored by an earlier OneTool build are not carried over, so each OAuth server asks for one new sign-in.
 
 Servers that want an email and an API token, such as Atlassian's, use Basic auth. OneTool builds the `Authorization` header and masks it:
 
@@ -175,7 +196,7 @@ servers:
       password: ${ATLASSIAN_TOKEN}
 ```
 
-## The same server twice
+## Connect the same server twice
 
 Give each instance its own name and its own variables, such as a work and a personal GitHub account. The name is the namespace, so tools and usage counts stay apart:
 
@@ -247,9 +268,11 @@ servers:
     include_tools: [search, "get_*", "page_*"]
 ```
 
-The server key is the namespace, so a server whose tools all share a prefix needs one line such as `"browser_*": "*"` to drop it. A new name must be a Python name and not a keyword. Every other key (`include_tools`, `exclude_tools`, `tools` and `proxy_tools`) matches the final name, the one you call. A rule or pattern that matches no tool is a status warning, and two tools that end up with one name fail with both published names in the message until a rule renames one or a filter hides the name. Calling a tool by another spelling fails with its name in the error, unless `accept_upstream_tool_names` is on (below).
+The server key is the namespace, so a server whose tools all share a prefix needs one line such as `"browser_*": "*"` to drop it. A new name must be a Python name and not a keyword. Every other key (`include_tools`, `exclude_tools`, `tools` and `proxy_tools`) matches the final name, the one you call.
 
-Models often write a tool's upstream name, such as `conf.confluence_search_comments`. With `accept_upstream_tool_names: true` at the top level of the config, a Python call runs when its name means exactly one tool: that tool's upstream name in its cleaned spelling, or the server's name written again before it. The reply starts with a notice naming the call to write, and preflight checks the arguments against the tool, so they are never guessed. A name that could mean two tools, or none, fails as before. It is off by default.
+A rule or pattern that matches no tool is a status warning. Two tools that end up with one name fail, with both published names in the message, until a rule renames one or a filter hides the name. Calling a tool by another spelling fails with its name in the error, unless `accept_upstream_tool_names` is on.
+
+**Accept the names models guess.** Models often write a tool's upstream name, such as `conf.confluence_search_comments`. Set `accept_upstream_tool_names: true` at the top level of the config, and a Python call runs when its name means exactly one tool. That name can be the tool's upstream name in its cleaned spelling, or the server's name written again before it. The reply starts with a notice naming the call to write, and preflight checks the arguments against the tool, so they are never guessed. A name that could mean two tools, or none, fails as before. It is off by default.
 
 ## Code mode or proxy mode
 
@@ -261,7 +284,10 @@ Proxy mode also lists a server's tools to the client, so the model can call them
 - You want your client's approval prompt on each call to that tool.
 - The agent calls one tool so often that a direct call saves a step. [Usage counts](operations.md#usage-counts) suggest these for you.
 
-`proxy_tools` lists the tools to show, by name or pattern, and puts the server in proxy mode. Every kept tool stays callable from Python as well. `listing` sets how much of each tool the client loads: `compact`, the default, is the first sentence and the argument names; `full` is everything the server sends; `name` is the name alone. `code: false` keeps a tool out of Python, so its every use passes your client's approval:
+`proxy_tools` lists the tools to show, by name or pattern, and puts the server in proxy mode. Every kept tool stays callable from Python as well. Two settings under `tools` shape the rest:
+
+- `listing` sets how much of each tool the client loads: `compact`, the default, is the first sentence and the argument names; `full` is everything the server sends; `name` is the name alone.
+- `code: false` keeps a tool out of Python, so its every use passes your client's approval.
 
 ```yaml
 version: 4
@@ -281,4 +307,7 @@ servers:
 
 ## When to connect a server directly instead
 
-Two kinds of tool don't work through `execute`. A tool that returns images gives Python base64 text; use proxy mode for it. A tool that asks the user a question (elicitation) or asks your client's model (sampling) cannot do so from inside Python on 2026-07-28 connections, and these have not been tested through direct proxy calls either. Connect a server that depends on them to your client directly.
+Two kinds of tool don't work through `execute`:
+
+- A tool that returns images gives Python base64 text. Use proxy mode for it.
+- A tool that asks the user a question (elicitation) or asks your client's model (sampling) cannot do so from inside Python on connections that use MCP protocol version 2026-07-28. These have not been tested through direct proxy calls either, so connect a server that depends on them to your client directly.

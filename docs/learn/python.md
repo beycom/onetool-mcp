@@ -1,6 +1,6 @@
 # Write Python
 
-In code mode, your servers' tools are not listed to the client. The model finds them with `search` and calls them from Python it sends to `execute`. This page is for you, and for anyone who writes or reviews that Python. The `ot` agent skill teaches the same to an agent; its generated reference is the [tools reference](../reference/tools.md).
+In code mode the model finds your servers' tools with `search` and calls them from Python it sends to `execute`. One execution can chain several calls, filter what they return and send back only the answer. This page shows how to write and review that Python. The `ot` agent skill teaches the same to an agent; its generated reference is the [tools reference](../reference/tools.md).
 
 ## Find a tool
 
@@ -14,14 +14,16 @@ Each hit has:
 
 - `call`, the exact line to write, with the required arguments, such as `await alpha.add(a=..., b=...)`;
 - `optional`, up to three optional argument names and how many more there are;
-- `arguments`, what an argument means, when you described it in the config. With `argument_detail: full`, every argument is listed instead of `optional`: its type, whether it is required or its default, and the first sentence of its description;
+- `arguments`, what an argument means, when you described it in the config;
 - `returns`, what Python receives;
 - the first sentence of the description, or the whole description if you wrote one in the config;
 - `marks`, the server's `read_only` and `destructive` flags.
 
-Search matches tool names, descriptions, argument names and server descriptions, and treats a plural as its singular. It returns eight hits by default and keeps the whole reply near 4,000 characters; when more match, it says how many and how to narrow. `read_only: true` keeps only read-only tools. A server whose tools could not be read is listed under `unavailable`.
+With `argument_detail: full`, every argument is listed instead of `optional`: its type, whether it is required or its default, and the first sentence of its description.
 
-`help` answers the other questions. With no query it gives an overview of every server: its state, mode, description, tool count and any error. An exact tool name, written `alpha_add` or `alpha.add`, shows that tool; an exact server name shows its instructions and tools:
+Search matches tool names, descriptions, argument names and server descriptions, and treats a plural as its singular. It returns eight hits by default and keeps the whole reply near 4,000 characters. When more tools match, it says how many and how to narrow the search. `read_only: true` keeps only read-only tools. A server whose tools could not be read is listed under `unavailable`.
+
+`help` shows servers and single tools. With no query it gives an overview of every server: its state, mode, description, tool count and any error. An exact tool name, written `alpha_add` or `alpha.add`, shows that tool; an exact server name shows its instructions and tools:
 
 ```json
 {"tool": "help", "arguments": {"query": "alpha_add", "detail": "full"}}
@@ -44,9 +46,13 @@ return {"values": values}
 
 The result is `{"values": [12, 13]}`. A final expression works as well as `return`.
 
-Arguments go by keyword or, in the order `detail="signatures"` shows, by position: `await alpha.add(2, 3)` is the same call. `await call_tool("alpha_add", {"a": 2, "b": 3})` takes the full `server_tool` name, which helps when a tool's name is a Python keyword or starts with an underscore.
+Arguments go by keyword or, in the order `detail="signatures"` shows, by position: `await alpha.add(2, 3)` is the same call. `await call_tool("alpha_add", {"a": 2, "b": 3})` takes the full `server_tool` name. Use it when a tool's name is a Python keyword or starts with an underscore.
 
-Mistakes are caught before anything runs. A misspelled tool or argument stops the whole submission, even when it is on the last line, and the error names the right spelling. So do the common slips: a tool written as a function (`alpha_add(...)`), the word `server` copied from an example (`server.alpha.add(...)`), and a client tool called in Python (`search(...)`, which is `ot.search(...)` here).
+OneTool checks the code before anything runs. A misspelled tool or argument stops the whole submission, even when it is on the last line, and the error names the right spelling. The same check catches three common slips:
+
+- a tool written as a function, `alpha_add(...)`;
+- the word `server` copied from an example, `server.alpha.add(...)`;
+- a client tool called in Python, `search(...)`, which is `ot.search(...)` here.
 
 ## What a call returns
 
@@ -65,7 +71,7 @@ text = await call_tool("alpha_echo", {"value": "007"})
 return {"square": square["result"], "text": text}
 ```
 
-That returns `{"square": 9, "text": "007"}`. Text stays text; OneTool never guesses that a string is JSON. A failing tool raises, which stops the program, and the error stays an error.
+That returns `{"square": 9, "text": "007"}`. Text stays text; OneTool never guesses that a string is JSON. A failing tool raises an exception. Unless you catch it, the program stops and the error stays an error.
 
 ## Run calls together
 
@@ -79,7 +85,16 @@ batch = await call_tools([("alpha_add", {"a": n, "b": 1}) for n in range(3)], co
 return {"gathered": [first["value"], second["value"]], "batch": [i["status"] for i in batch]}
 ```
 
-A batch takes `(name, arguments)` pairs, or mappings with `tool` and `arguments`, and runs up to `concurrency` at a time (4 by default, at most 16). Each item comes back in order with `index`, `tool`, `status` and `value` or `error`. `status` is `ok`, `error`, `cancelled` for an item that never started, or `unknown` for one interrupted after it started. One failure doesn't stop the others. With `asyncio.gather`, wrap each call in `try` yourself, because `return_exceptions=True` is not supported.
+A batch takes `(name, arguments)` pairs, or mappings with `tool` and `arguments`. It runs up to `concurrency` at a time (4 by default, at most 16). Each item comes back in order with `index`, `tool`, `status` and `value` or `error`:
+
+| `status` | Means |
+| --- | --- |
+| `ok` | The call returned a value |
+| `error` | The call failed |
+| `cancelled` | The call never started |
+| `unknown` | The call was interrupted after it started, so it may have run |
+
+One failure doesn't stop the others. With `asyncio.gather`, wrap each call in `try` yourself, because `return_exceptions=True` is not supported.
 
 Every call in one execution counts against `execution.max_tool_calls` (100 by default), and they all share one deadline.
 
@@ -99,7 +114,15 @@ return totals
 
 The second call returns `{"seen": 1}`. Concurrent executions queue on the one session and share its names.
 
-The session is cleared after a time or memory limit, a cancelled or timed-out execution, `session.max_host_calls` calls, `session.idle_seconds` of idle time (30 minutes by default) or `onetool_reload`. The next result then starts with a line saying why. Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
+The session is cleared by any of these, and the next result starts with a line saying why:
+
+- a time or memory limit;
+- a cancelled or timed-out execution;
+- `session.max_host_calls` calls;
+- `session.idle_seconds` of idle time (30 minutes by default);
+- `onetool_reload`.
+
+Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
 
 ### Named sessions
 
@@ -113,9 +136,13 @@ Pass `"session": "<name>"` to `execute` to run in a named session instead of you
 {"tool": "execute", "arguments": {"code": "return total", "session": "worker-orders"}}
 ```
 
-On a [shared gateway](operations.md#one-gateway-for-every-client), each client has its own session and a named session is shared by every client, so two agents can hand work over the same way. A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once. Each session has its own lock: a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
+On a [shared gateway](operations.md#one-gateway-for-every-client), each client has its own session, but a named session is shared by every client. Two agents can hand work over the same way.
 
-At most `session.max_sessions` sessions (16 by default) are live at once, each holding a Python worker of about 5 MiB. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs. A session idle for `session.idle_seconds` frees its worker without waiting for its next call.
+A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once.
+
+Each session has its own lock, so a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
+
+At most `session.max_sessions` sessions (16 by default) are live at once, each holding its own Python worker. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs. A session idle for `session.idle_seconds` frees its worker without waiting for its next call.
 
 ## The Python subset
 
@@ -132,11 +159,17 @@ The Python runs in Monty, a sandboxed interpreter for a subset of Python. Functi
 | collections.OrderedDict | A plain `dict`, which keeps insertion order |
 | files, environment variables, network, subprocesses | Call a server tool that has that access |
 
-These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`. These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package. The lists were measured with pydantic-monty 1.7.0; `onetool_get_status(detail="full")` measures your installed version, and `onetool_get_status(check="name")` tests one module.
+These modules import: `json`, `re`, `datetime`, `math`, `statistics`, `collections`, `itertools`, `functools`, `dataclasses`, `typing`, `random`, `time`, `base64`, `hashlib`, `csv`, `bisect`, `copy`, `decimal`, `unicodedata` and `asyncio`.
+
+These don't: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `operator`, `string`, `zoneinfo`, `heapq`, `enum`, `fractions`, `io`, and every third-party package.
+
+The lists were measured with pydantic-monty 1.7.0. `onetool_get_status(detail="full")` measures your installed version, and `onetool_get_status(check="name")` tests one module.
 
 ## Large results
 
-A result over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead: a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. A 1 MB result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
+Filter inside the `execute` that fetched the data and return only the answer, so the rest never reaches the model's context.
+
+A result that is still over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead. The receipt has a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. A 1,000,000-byte result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
 
 The model can then read just the part it needs, with `onetool_read_results` or with `results` inside Python:
 
@@ -145,11 +178,11 @@ saved = await results.write({"items": [{"name": "first", "count": 2}]}, source="
 return await results.query(saved["handle"], expression="items[0].count")
 ```
 
-Inside Python, `results` has every action: `read`, `grep`, `slice`, `outline`, `query`, `list` and `describe` read; `write` and `append` store; `delete` and `purge` remove. As MCP tools, `onetool_read_results` has the reads and is marked read-only, and `onetool_manage_results` has `delete` and `purge`; `write` and `append` are Python only. [Tools](../reference/tools.md) lists each.
+Inside Python, `results` has every action: `read`, `grep`, `slice`, `outline`, `query`, `list` and `describe` read; `write` and `append` store; `delete` and `purge` remove. As MCP tools, `onetool_read_results` has the reads and is marked read-only, and `onetool_manage_results` has `delete` and `purge`; `write` and `append` are Python only. [Tools](../reference/tools.md) lists each. None of them reruns the original call.
 
-None of these reruns the original call. The files live under `runtime/<config>/results/` beside the config (`<config>` is the config file's name without its extension), one owner-only folder per gateway process, so your agent's own file tools can read them too. A process keeps at most 4,096 results and 256 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. It does not keep a single result over 16 MiB. A removed handle says whether it was evicted or deleted; its file goes with it, so never rerun the call to get it back. Handles last until the process exits, and an orderly exit deletes the folder.
+The files live under `runtime/<config>/results/` beside the config, where `<config>` is the config file's name without its extension. Each gateway process has one owner-only folder there, so your agent's own file tools can read the files too.
 
-Better still, filter inside the `execute` that fetched the data, and return only the answer.
+A process keeps at most 4,096 results and 256 MiB, and never keeps a single result over 16 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. A removed handle says whether it was evicted or deleted. Its file goes with it, so never rerun the call to get it back. Handles last until the process exits, and an orderly exit deletes the folder.
 
 ## Look things up from Python
 
@@ -170,7 +203,7 @@ return hit["call"]
 | `await ot.get_status(detail)` | The gateway status: `"summary"` by default, or `"full"` |
 | `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
 
-## Check before running
+## Check code before running it
 
 The `check` tool reviews code against the tool lists already read, without running anything or connecting a server:
 
@@ -180,7 +213,7 @@ The `check` tool reviews code against the tool lists already read, without runni
 
 It reports unknown tools and arguments and how old its tool lists are. Its syntax check uses CPython's rules, so treat it as advice; `execute` has the final word.
 
-## Output and formatting
+## Print diagnostics and format the answer
 
 `print` is for diagnostics. Its output is captured, bounded by the inline cap and shown ahead of the answer; it never reaches the gateway's log. `set_format` chooses how the answer is rendered as text: `json` (the default), `json-indent`, `yaml`, `yaml-block` or `text`:
 
@@ -190,20 +223,20 @@ print("Selected answer:")
 return await alpha.add(a=2, b=3)
 ```
 
-## Names
+## How tool names appear in Python
 
-Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. A tool's upstream name fails with the name to write in the error. There are no fuzzy matches, aliases or abbreviations unless [`accept_upstream_tool_names`](servers.md#choose-which-tools-the-model-sees) is on.
+Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. Calling a tool by its upstream name fails, and the error gives the name to write. There are no fuzzy matches, aliases or abbreviations unless [`accept_upstream_tool_names`](servers.md#choose-which-tools-the-model-sees) is on.
 
 A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Server names cannot be `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
 
 ## Time limits and unknown outcomes
 
-One deadline, `execution.timeout_seconds` (300 seconds by default), covers the whole execution, including every call it makes; each call gets the smaller of its server's timeout and the time left. Loops that run too long are stopped.
+One deadline, `execution.timeout_seconds` (300 seconds by default), covers the whole execution, including every call it makes. Each call gets the smaller of its server's timeout and the time left. Loops that run too long are stopped.
 
 !!! warning "Never repeat a call whose outcome is unknown"
     If a call is cancelled, times out or loses its connection after it was sent, it may have happened. OneTool never retries it, and neither should the model, even for a call that looks read-only. Check the target's state, or ask its owner, before doing anything else.
 
-A call written without `await` counts too. Python starts it anyway, and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported, so write `await` on every call.
+A call written without `await` counts too. Python starts it anyway and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported, so write `await` on every call.
 
 ## Images, resources and prompts
 

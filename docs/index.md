@@ -11,8 +11,8 @@ hide:
 <p class="hero__title">OneTool</p>
 <p class="hero__tagline">One MCP server in front of all your others.<br>Your agent sees eight small tools instead of hundreds, and does multi-step work in a single Python call.</p>
 <div class="hero__buttons">
-<a href="learn/" class="btn btn--primary">Learn OneTool</a>
-<a href="reference/" class="btn btn--secondary">Reference</a>
+<a href="learn/quickstart/" class="btn btn--primary">Start the quickstart</a>
+<a href="https://github.com/beycom/onetool-mcp" class="btn btn--secondary">View on GitHub</a>
 </div>
 </div>
 
@@ -21,9 +21,9 @@ hide:
 
 ## The problem
 
-Every MCP server you connect sends its tool definitions with every request your agent makes, whether it uses them or not. On a set-up of 12 servers with 205 tools, listing them all cost Claude Code **157,819 input tokens** before the first message.
+Every MCP server you connect sends its tool definitions with every request your agent makes, whether it uses them or not. On a set-up of 12 servers with 205 tools, loading them all up front cost Claude Code **157,819 input tokens** before you typed a word.
 
-Behind OneTool in code mode, the same servers cost **3,523**, about 45 times less. [:octicons-arrow-right-24: See the measurements](results/benchmarks.md)
+Behind OneTool in code mode, the same servers cost **3,523**, about 45 times fewer. [:octicons-arrow-right-24: See the measurements](results/benchmarks.md)
 
 ## How it works
 
@@ -71,9 +71,9 @@ Chain, loop, gather and filter in one `execute`. Ten calls cost the model one tu
 
 <div class="card" markdown>
 
-### :material-magnify: Search hands over the call
+### :material-magnify: Search returns the call
 
-Each hit carries the exact line to write, its arguments and what it returns.
+Each hit carries the exact line to write, its arguments and what it returns, so the model copies a working call instead of reading a schema.
 
 </div>
 
@@ -173,6 +173,8 @@ Every Python, JSON and YAML example in these docs runs in the test suite against
 
 ## Get started
 
+4.0.0rc1 builds from the checkout on macOS; the quickstart shows how. Then write a config, check it, connect Claude Code and install the `ot` skill:
+
 ```sh
 onetool init                 # write .onetool/onetool.yaml
 onetool check-config         # validate it without starting anything
@@ -181,3 +183,7 @@ npx skills add beycom/onetool-mcp --skill ot
 ```
 
 [:octicons-arrow-right-24: Quickstart](learn/quickstart.md)
+
+## Free and open source
+
+OneTool is GPL-3.0 software, built in the open on [GitHub](https://github.com/beycom/onetool-mcp). Read the source, open an issue when something breaks, or see what comes next on the [roadmap](about/roadmap.md). The [changelog](about/changelog.md) lists what each release contains.

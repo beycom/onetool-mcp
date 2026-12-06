@@ -10,9 +10,15 @@ The sandbox reaches the tools your config exposes and nothing else. It cannot re
 - A wildcard such as `get_*` also admits tools the server adds later. List exact names where that matters.
 - `code: false` on a [proxy-mode](servers.md#code-mode-or-proxy-mode) tool keeps it out of Python, so every use passes your client's approval prompt.
 
-## Prompt injection
+## Limit what prompt injection can do
 
-Tool output can steer the model. The risk is highest when one session combines untrusted input, such as fetched web pages or issue text, with private data and a tool that writes or sends something outside. Keep those apart, or expose only the tools a task needs. OneTool's masking removes known credential values; it is no defence against injection.
+Tool output can steer the model. The risk is highest when one session combines three things:
+
+- untrusted input, such as fetched web pages or issue text;
+- private data;
+- a tool that writes or sends something outside.
+
+Keep those apart, or expose only the tools a task needs. OneTool's masking removes known credential values; it is no defence against injection.
 
 ## Who can change the config
 
@@ -25,7 +31,9 @@ Keep the secrets file out of the agent's reach either way.
 
 ## Secrets
 
-The secrets file is a flat YAML mapping of names to values, kept as `secrets.yaml` beside the config unless you pass `--secrets PATH`. Names are letters, digits and underscores, not starting with a digit; values are strings; `_onetool_identity` is reserved for the file's identity ID. Each file has its own encryption identity (age X25519), stored in your system keyring:
+The secrets file holds your credentials encrypted, apart from the config. It is a flat YAML mapping of names to values, kept as `secrets.yaml` beside the config unless you pass `--secrets PATH`.
+
+Names are letters, digits and underscores, not starting with a digit. Values are strings. `_onetool_identity` is reserved for the file's identity ID. Each file has its own encryption identity (age X25519), stored in your system keyring, which is the macOS keychain in 4.0:
 
 | Command | Does |
 | --- | --- |
@@ -36,9 +44,9 @@ The secrets file is a flat YAML mapping of names to values, kept as `secrets.yam
 | `onetool secrets audit` | Show names, storage form, file permissions, whether the identity is present and any plain values too short to be masked. Never values. |
 | `onetool secrets rotate` | Re-encrypt under a new identity, then delete the old one from the keyring. |
 
-`set` refuses to run without an identity and never writes plaintext. Writes are atomic and owner-only on macOS and Linux. OneTool decrypts a value only when a server that references it connects, and a missing identity or malformed value fails that server alone, with no plaintext fallback.
+`set` refuses to run without an identity and never writes plaintext. Writes are atomic and owner-only. OneTool decrypts a value only when a server that references it connects. A missing identity or malformed value fails that server alone, with no plaintext fallback.
 
-After a rotation, copies of the file made earlier, such as a backup or another worktree's copy, can no longer be decrypted. The keyring protects secrets at rest only: on Windows Credential Manager and Linux Secret Service, any process running as you can read the identity without a prompt.
+After a rotation, copies of the file made earlier, such as a backup or another worktree's copy, can no longer be decrypted. The keyring protects secrets at rest only.
 
 ## What gets masked
 
@@ -52,11 +60,15 @@ OneTool removes credential values from logs, errors and status. A value is maske
 
 A server entry is where credentials are usually pasted, and OneTool cannot tell a pasted token from an ordinary setting there. So every literal `env` and header value of eight or more characters is masked, and a plain value such as `production` or `localhost:8080` shows as `[redacted]` in logs and errors. Put such values in the top-level `env`, which is never masked, and reference them with `${NAME}`.
 
-Values from the secrets file are also removed from tool results, both returned and stored: from text, structured content and metadata, and from embedded text resources and resource links, including their URI, name, title and description. Images, audio and binary resources pass unchanged. Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either, so keep ordinary settings such as a site address there and credentials in the secrets file.
+Values from the secrets file are also removed from tool results, both returned and stored. OneTool removes them from text, structured content and metadata, and from embedded text resources and resource links, including their URI, name, title and description. Images, audio and binary resources pass unchanged.
 
-## A shared gateway
+Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either. Keep ordinary settings such as a site address there, and credentials in the secrets file.
 
-The [shared gateway](operations.md#one-gateway-for-every-client), on by default, listens on `127.0.0.1` only. Every request must carry the token from `runtime/<config>/gateway.json`, which is made fresh at each start and readable only by you, and requests whose `Host` or `Origin` is not local are refused, so a web page cannot reach the gateway. A client's project folder must be an existing absolute folder; logs and status show only its name. Anyone who can read your files can read the token, as they could read your config. A gateway a client started resolves `${NAME}` from the config and the secrets file alone, so its values never depend on that client's shell.
+## Who can reach the shared gateway
+
+The [shared gateway](operations.md#one-gateway-for-every-client), on by default, listens on `127.0.0.1` only. Every request must carry the token from `runtime/<config>/gateway.json`, which is made fresh at each start and readable only by you. Requests whose `Host` or `Origin` is not local are refused, so a web page cannot reach the gateway.
+
+Anyone who can read your files can read the token, as they could read your config. A client's project folder must be an existing absolute folder; logs and status show only its name. A gateway a client started resolves `${NAME}` from the config and the secrets file alone, so its values never depend on that client's shell.
 
 ## What OneTool never does
 
