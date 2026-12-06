@@ -17,6 +17,7 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 from typing import IO, Any, cast
 
@@ -121,8 +122,11 @@ OUTLINED_PREVIEW_BYTES = 512
 RECEIPT_OUTLINE_ENTRIES = 40
 
 
-def shape(value: Any) -> list[dict[str, Any]]:
-    """Keys, types and sizes of a dict, or of a list and its first record; else nothing."""
+def shape(value: Any, limit: int = 500) -> list[dict[str, Any]]:
+    """Keys, types and sizes of a dict, or of a list and its first record; else nothing.
+
+    At most `limit` keys are read, so a huge dict is never copied whole.
+    """
 
     def fields(record: dict[Any, Any], prefix: str = "") -> list[dict[str, Any]]:
         return [
@@ -131,7 +135,7 @@ def shape(value: Any) -> list[dict[str, Any]]:
                 "type": type(item).__name__,
                 **({"size": len(item)} if isinstance(item, dict | list) else {}),
             }
-            for key, item in list(record.items())[:500]
+            for key, item in islice(record.items(), limit)
         ]
 
     if isinstance(value, list):
@@ -316,7 +320,7 @@ class ResultFiles:
         }
         # Structured data carries its outline, so a query needs no second round trip.
         structured = native if isinstance(native, dict | list) else result.structured_content
-        outline = shape(structured)[:RECEIPT_OUTLINE_ENTRIES]
+        outline = shape(structured, RECEIPT_OUTLINE_ENTRIES)[:RECEIPT_OUTLINE_ENTRIES]
         if outline:
             receipt["outline"] = outline
             receipt["message"] = (
