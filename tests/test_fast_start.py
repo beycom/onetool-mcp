@@ -228,6 +228,31 @@ async def test_a_changed_definition_discards_the_cache(tmp_path: Path) -> None:
     assert started(events) == count + 1, "a changed argument discards the cache"
 
 
+async def test_reload_reads_a_changed_server_afresh_and_keeps_an_unchanged_ones_cache(
+    tmp_path: Path,
+) -> None:
+    """The fingerprint leaves env out: an env edit that changes the tools must not be served
+    from the old saved list (a READ_ONLY_MODE-style switch)."""
+    data: dict[str, Any] = {
+        "servers": {"alpha": stdio(include_tools=["add"]), "beta": stdio()},
+        "logging": LOG,
+    }
+    await run(tmp_path, data)
+    async with connected(tmp_path, data) as (client, config, _):
+        await client.call_tool("search", {"query": "add"})
+        alpha = data["servers"]["alpha"]
+        alpha["env"], alpha["include_tools"] = {"ONETOOL_FIXTURE_EXTRA": "1"}, ["add", "extra"]
+        config.write_text(yaml.safe_dump({"version": 4, **data}))
+        reload = await client.call_tool("onetool_reload", {})
+        assert reload.data["servers"]["changed"] == ["alpha"]
+        await client.call_tool("search", {"query": "add"})
+        beta = (await client.call_tool("help", {"query": "beta"})).data
+        assert beta["tools_from"] == "cache"
+        detail = (await client.call_tool("help", {"query": "alpha"})).data
+        assert detail["tools_from"] == "server" and "matches nothing" not in str(detail)
+        assert (await execute(client, "return await alpha.extra()")).content[0].text == "extra"
+
+
 @pytest.mark.parametrize("where", ["top level", "server"])
 async def test_fast_start_off_reads_the_server(tmp_path: Path, where: str) -> None:
     events = tmp_path / "events.jsonl"

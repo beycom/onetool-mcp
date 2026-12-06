@@ -120,6 +120,10 @@ class Operations:
                     raise
                 gateway.config = candidate
                 gateway.backends = gateway.build_backends(candidate)
+                # The fingerprint leaves env and headers out, so a changed entry's saved
+                # list may be stale: read those servers afresh, here and in the next process.
+                for name in changes["changed"]:
+                    gateway.backends[name].cache.delete()
                 # A read that is not a call, such as a search's tool list, may still have
                 # connected one; close each again, so no child or session outlives the swap.
                 with anyio.CancelScope(shield=True):

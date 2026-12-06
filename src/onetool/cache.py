@@ -84,6 +84,9 @@ class ToolCache:
             return None
         return data
 
+    def delete(self) -> None:
+        self.path.unlink(missing_ok=True)
+
     def save(
         self,
         print_: str,

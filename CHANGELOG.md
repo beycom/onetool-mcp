@@ -43,7 +43,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - `onetool_get_status` returns a short summary by default: role, clients, server states, the Python session and the last failure. `detail: "full"` and `ot.get_status("full")` give the whole report. From a shell, `onetool status --detail full` adds usage and `onetool info --detail full` the config, versions and Python sandbox limits.
 - `onetool status` and `onetool_get_status` show what is connected and what is running: this process's role, the shared gateway, its clients, and each server's instances. `onetool status` is not activity: it leaves the idle-exit countdown where it was.
 - `onetool_get_status`, `onetool_manage_servers` (enable, disable, restart, refresh) and `onetool_reload` operate the gateway without editing the config; `help` and `onetool_get_status` read server state and detail.
-- Fast start keeps a cache of each server's tool list, so a start contacts no server until a tool is called.
+- Fast start keeps a cache of each server's tool list, so a start contacts no server until a tool is called. A reload drops the saved list of every server whose entry changed, so an `env` edit that changes a server's tools takes effect at once.
 - Usage counts per UTC day, with suggestions for which tools to list or unlist.
 - A client's `logging/setLevel` sets the level of OneTool's own log; a shared gateway ignores it, so one client cannot change the log for everyone.
 - One readable log line per event, to stderr and optionally a rotating file, never with code, arguments, results or secret values. Several processes can share one config folder.
