@@ -56,7 +56,7 @@ The docs are a MkDocs site built from `docs/`. Run `just docs-serve` and open ht
 
 | Section | Pages |
 | --- | --- |
-| Learn | [Quickstart](docs/learn/quickstart.md), [Add servers](docs/learn/servers.md), [Write Python](docs/learn/python.md), [Run OneTool](docs/learn/operations.md), [Security](docs/learn/security.md), [Troubleshooting](docs/learn/troubleshooting.md) |
+| Learn | [Quickstart](docs/learn/quickstart.md), [Add servers](docs/learn/servers.md), [Write Python](docs/learn/python.md), [Direct it with `__ot`](docs/learn/ot-prefix.md), [Run OneTool](docs/learn/operations.md), [Security](docs/learn/security.md), [Troubleshooting](docs/learn/troubleshooting.md) |
 | Reference | [Command line](docs/reference/cli.md), [Configuration](docs/reference/config.md), [Tools](docs/reference/tools.md) |
 | Results | [Benchmarks](docs/results/benchmarks.md) |
 

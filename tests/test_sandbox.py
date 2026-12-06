@@ -20,6 +20,17 @@ def test_prepare_retains_lines_and_inner_fences() -> None:
     assert prepare('```python\n    x = "```"\n    return x\n```') == '\nx = "```"\nreturn x\n'
     with pytest.raises(ToolError, match="empty"):
         prepare("```py\n\n```")
+    # A leading __ot, then a fence or inline backticks, as a user types them.
+    assert prepare("__ot return 1") == "return 1"
+    assert prepare("__ot\n```python\nx = 1\nreturn x\n```") == "\n\nx = 1\nreturn x\n"
+    assert prepare("  __ot\nx = 1\nreturn x") == "\nx = 1\nreturn x"
+    assert prepare("__ot `return 1`") == "return 1"
+    assert prepare("`return 1`") == "return 1"
+    assert prepare("__onetool return 1") == "__onetool return 1"
+    assert prepare("__ot\n```sh\nls\n```") == "\n```sh\nls\n```"
+    for empty in ["__ot", "__ot\n```python\n```"]:
+        with pytest.raises(ToolError, match="empty"):
+            prepare(empty)
     assert safe_value({"nan": float("nan"), "set": {1}, "surrogate": "\ud800"}) == {
         "nan": "nan",
         "set": "{1}",
@@ -152,6 +163,46 @@ async def test_calls_run_without_await(tmp_path: Path) -> None:
         assert checked.data["valid"] is True
         checked = await client.call_tool("check", {"code": "f = lambda: alpha.add(a=1, b=2)"})
         assert checked.data["valid"] is False and "async def" in str(checked.data["errors"])
+
+
+async def test_ot_prefix_runs_the_typed_code(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+
+        def runs() -> int:
+            if not events.exists():
+                return 0
+            return [json.loads(line)["event"] for line in events.read_text().splitlines()].count(
+                "add"
+            )
+
+        for code in [
+            "__ot alpha.add(a=2, b=3)",
+            "__ot\n```python\nx = alpha.add(a=2, b=3)\nreturn x\n```",
+            "__ot\nx = alpha.add(a=2, b=3)\nreturn x",
+            "__ot `alpha.add(a=2, b=3)`",
+        ]:
+            before = runs()
+            result = await execute(client, code)
+            assert json.loads(result.content[-1].text) == {"value": 5}, code
+            assert runs() - before == 1, code
+            checked = await client.call_tool("check", {"code": code})
+            assert checked.data["valid"] is True, code
+        failed = await execute(
+            client,
+            "__ot\n```python\nx = 1\ny = alpha.add(a=1, b=2)['missing']\n```",
+            raise_on_error=False,
+        )
+        assert failed.is_error and "line 4" in failed.content[0].text
+        before = runs()
+        for code in ["__onetool alpha.add(a=1, b=2)", "__ot\n```sh\nalpha.add(a=1, b=2)\n```"]:
+            refused = await execute(client, code, raise_on_error=False)
+            assert refused.is_error, code
+        assert runs() == before
+        empty = await execute(client, "__ot", raise_on_error=False)
+        assert empty.is_error and "Code is empty" in empty.content[0].text
+        described = {tool.name: tool.description for tool in await client.list_tools()}
+        assert "`__ot` in the user's message" in str(described["execute"])
 
 
 async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> None:

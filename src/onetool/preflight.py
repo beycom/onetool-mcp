@@ -6,6 +6,7 @@ import ast
 import builtins
 import difflib
 import logging
+import re
 import textwrap
 import time
 from typing import TYPE_CHECKING, Any
@@ -472,13 +473,27 @@ class Preflight:
 
 
 def prepare(code: str) -> str:
-    """Remove one whole-submission fence and common indent, retaining source lines."""
+    """Remove one leading `__ot`, then one whole-submission fence or pair of inline
+    backticks, and the common indent, retaining source lines.
+
+    A model may send the user's `__ot` text as typed; this lets it run. It grants nothing."""
     lines = code.splitlines()
     nonblank = [i for i, line in enumerate(lines) if line.strip()]
     if nonblank:
+        first = nonblank[0]
+        head = lines[first].lstrip()
+        if re.match(r"__ot(?=[\s`]|$)", head):
+            lines[first] = head[4:]
+            nonblank = [i for i, line in enumerate(lines) if line.strip()]
+    if nonblank:
         first, last = nonblank[0], nonblank[-1]
-        if lines[first].strip() in {"```", "```py", "```python"} and lines[last].strip() == "```":
+        head, tail = lines[first].strip(), lines[last].strip()
+        if head in {"```", "```py", "```python"} and tail == "```":
             lines[first] = lines[last] = ""
+        elif re.fullmatch(r"`[^`]", head[:2]) and re.fullmatch(r"[^`]`", tail[-2:]):
+            lines[first] = lines[first].replace("`", "", 1)
+            index = lines[last].rindex("`")
+            lines[last] = lines[last][:index] + lines[last][index + 1 :]
     source = textwrap.dedent("\n".join(lines))
     if not source.strip():
         raise ToolError("Code is empty")

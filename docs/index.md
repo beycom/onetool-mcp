@@ -153,6 +153,16 @@ A call that timed out or lost its connection is reported as unknown, never retri
 
 <div class="card span-4" markdown>
 
+### :material-console-line: Direct it with `__ot`
+
+Type `__ot` and the code or the tools to use. The agent runs it in one `execute`, with no tool search.
+
+[:octicons-arrow-right-24: The `__ot` prefix](learn/ot-prefix.md)
+
+</div>
+
+<div class="card span-4" markdown>
+
 ### :material-share-variant: One gateway for every agent
 
 Sharing is on by default. Agents attach to one background gateway, so servers start once rather than once per agent, and browser servers still give each agent its own session.

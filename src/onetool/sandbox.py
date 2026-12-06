@@ -61,7 +61,11 @@ if TYPE_CHECKING:
 FORMATS = frozenset({"json", "json-indent", "yaml", "yaml-block", "text"})
 
 EXECUTE_DESCRIPTION = (
-    "Run Python that calls the configured MCP servers' tools. For a server named `foo`, write "
+    "Run Python that calls the configured MCP servers' tools. `__ot` in the user's message "
+    "means do it in one execute: send complete code unchanged; for a named tool with a request, "
+    "call that tool with arguments from the request and search for no others; if it is missing, "
+    "say so and call nothing else. Several `__ot` run in order, one execute each, stopping at "
+    "the first failure. For a server named `foo`, write "
     "`await foo.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by "
     "keyword, or by position in the order search shows. `await call_tool(name, arguments)` "
     "takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives "

@@ -91,6 +91,7 @@ nav:
       - Quickstart: learn/quickstart.md
       - Add servers: learn/servers.md
       - Write Python: learn/python.md
+      - Direct it with __ot: learn/ot-prefix.md
       - Run OneTool: learn/operations.md
       - Security: learn/security.md
       - Troubleshooting: learn/troubleshooting.md

@@ -303,10 +303,11 @@ def ot_case(
             (EXPECTED["supplier_18"] in answer, answer[-200:]),
         ]
     if case == "ot-chain":
+        assert EXPECTED["stock_zero"] == 11  # Models often write the count as a word.
         whole = len(codes) == 1 and "list_item_ids" in codes[0] and "get_item" in codes[0]
         return [
             (whole, sent),
-            (bool(re.search(rf"\b{EXPECTED['stock_zero']}\b", answer)), answer[-200:]),
+            (re.search(rf"\b({EXPECTED['stock_zero']}|eleven)\b", low) is not None, answer[-200:]),
         ]
     if case == "ot-missing-tool":
         return [

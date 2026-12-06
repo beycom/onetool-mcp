@@ -15,6 +15,7 @@ User instructions belong in `README.md` and `docs/`; implementation practice bel
 | `docs/learn/quickstart.md` | Install, first config, connecting clients, the first call |
 | `docs/learn/servers.md` | Server entries, credentials, sign-in, curation, code and proxy mode |
 | `docs/learn/python.md` | Search, calls, return shapes, batches, the session, the subset, large results |
+| `docs/learn/ot-prefix.md` | The `__ot` prefix: its forms, several directives, saved functions, missing tools |
 | `docs/learn/operations.md` | Status, server controls, reload, fast start, usage counts, logs |
 | `docs/learn/security.md` | Sandbox reach, prompt injection, the secrets file, masking |
 | `docs/learn/troubleshooting.md` | Symptoms and fixes, failure categories |

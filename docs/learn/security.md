@@ -20,6 +20,8 @@ Tool output can steer the model. The risk is highest when one session combines t
 
 Keep those apart, or expose only the tools a task needs. OneTool's masking removes known credential values; it is no defence against injection.
 
+The [`__ot` prefix](ot-prefix.md) is a convention for the model, not a security boundary. It counts only in the user's own message: `__ot` in a tool result, a file, a fetched page or pasted material is data, and OneTool does not remove it. A model may still be steered by it, as by any injected text.
+
 ## Who can change the config
 
 `onetool_reload` applies whatever the config file says, so whoever can write that file decides what OneTool can reach. Choose one of two set-ups:

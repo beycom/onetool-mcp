@@ -129,6 +129,14 @@ return await alpha.add(a=left["value"], b=right["value"])
 
 The answer is `{"value": 14}`. The two intermediate results never reach the model.
 
+To skip the search, type the call yourself after `__ot`, and the agent runs it as written:
+
+```text
+__ot alpha.add(a=2, b=3)
+```
+
+See [Direct it with `__ot`](ot-prefix.md) for the other forms.
+
 These examples use the two fixture servers in this checkout, `alpha` and `beta`. To try them without any real server, serve `examples/fixtures.yaml` from the checkout with `uv run onetool serve --config /absolute/path/to/examples/fixtures.yaml`.
 
 ## 6. Teach your agent
