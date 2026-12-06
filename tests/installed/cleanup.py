@@ -34,6 +34,8 @@ async def run_case(python: str, fixture: Path, sigint: bool) -> None:
             yaml.safe_dump(
                 {
                     "version": 4,
+                    # A private gateway: a shared one would outlive this proof on purpose.
+                    "shared": {"enabled": False},
                     "servers": {
                         "alpha": {
                             "command": python,
@@ -54,7 +56,7 @@ async def run_case(python: str, fixture: Path, sigint: bool) -> None:
         call = None
         try:
             async with Client(transport, timeout=15, mode=MODE) as client:
-                status = (await client.call_tool("onetool_get_status", {})).data
+                status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
                 gateway_pid = status["runtime"]["pid"]
                 value = await client.call_tool(
                     "execute", {"code": 'return await call_tool("alpha_counter", {})'}
