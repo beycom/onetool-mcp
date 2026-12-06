@@ -304,3 +304,30 @@ async def test_an_own_name_typo_stops_the_run_before_any_call(tmp_path: Path) ->
         assert not checked["valid"] and "Unknown ot.serch" in checked["errors"][0]["message"]
         typo = await execute(client, "return alpha.add.__doc__", raise_on_error=False)
         assert typo.is_error and 'ot.describe_tool("alpha.add")' in typo.content[0].text
+
+
+async def test_too_many_positional_arguments_stop_the_run(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+        for call in ["alpha.add(1, 2, 3)", "alpha.add(1, a=2)"]:
+            code = f"x = alpha.add(a=1, b=1)\n{call}"
+            refused = await execute(client, code, raise_on_error=False)
+            text = refused.content[0].text
+            assert refused.is_error and "Preflight line 2" in text, text
+            assert "alpha.add takes at most 2 arguments, in this order: a, b" in text
+            assert "nothing was run" in text
+            checked = (await client.call_tool("check", {"code": code})).data
+            assert not checked["valid"] and "alpha.add takes at most" in str(checked["errors"])
+        calls = events.read_text().splitlines() if events.exists() else []
+        assert not any(json.loads(line)["event"] == "add" for line in calls)
+        # Positional arguments that fit still run, and count toward the required ones.
+        assert (await execute(client, "return alpha.add(2, b=3)")).data == {"value": 5}
+        missing = await execute(client, "return alpha.add(2)", raise_on_error=False)
+        assert missing.is_error and "Missing required argument b for alpha.add" in str(
+            missing.content
+        )
+        # A computed call still reaches the runtime check, under the dotted name.
+        spread = await execute(
+            client, "args = [1, 2, 3]\nreturn alpha.add(*args)", raise_on_error=False
+        )
+        assert "alpha.add takes at most 2 arguments" in spread.content[0].text

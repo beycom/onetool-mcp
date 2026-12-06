@@ -138,6 +138,13 @@ LOOKUPS = (
 )
 
 
+def argument_order(schema: dict[str, Any]) -> list[str]:
+    """Required arguments, then optional ones, each in schema order: the call-line order."""
+    properties = list(schema.get("properties", {}))
+    required = set(schema.get("required", []))
+    return [n for n in properties if n in required] + [n for n in properties if n not in required]
+
+
 def call_form(name: str, servers: set[str]) -> tuple[str, str | None] | None:
     """For a name models call by mistake: what to write instead, and the tool it means."""
     if name in LOOKUPS and name not in servers:
@@ -395,6 +402,31 @@ def analyze(
                     }
                 )
             continue
+        function = node.func
+        if (
+            arguments is None
+            and isinstance(function, ast.Attribute)
+            and isinstance(function.value, ast.Name)
+            and not any(isinstance(item, ast.Starred) for item in node.args)
+            and all(keyword.arg for keyword in node.keywords)
+        ):
+            # Positional arguments follow the call line, as the dot call maps them.
+            order = argument_order(tools[name].parameters)
+            keywords = [str(keyword.arg) for keyword in node.keywords]
+            taken = order[: len(node.args)]
+            if len(node.args) > len(order) or set(taken) & set(keywords):
+                errors.append(
+                    {
+                        **location,
+                        "message": f"{function.value.id}.{function.attr} takes at most "
+                        f"{len(order)} arguments, in this order: {', '.join(order)}; "
+                        "each one once",
+                        "tool": name,
+                        "kind": "argument_order",
+                    }
+                )
+                continue
+            arguments = taken + keywords
         if arguments is None:
             warnings.append(
                 {**location, "message": f"Computed arguments for {name} are unresolved"}

@@ -49,6 +49,7 @@ from onetool.helpers import loads as helper_loads
 from onetool.names import dot_callable, split
 from onetool.preflight import (
     add_awaits,
+    argument_order,
     async_functions,
     bound_names,
     call_form,
@@ -188,13 +189,6 @@ def advice(message: str, servers: set[str] | frozenset[str] = frozenset()) -> st
             "the dict itself; there is no `value` key."
         )
     return ""
-
-
-def argument_order(schema: dict[str, Any]) -> list[str]:
-    """Required arguments, then optional ones, each in schema order: the call-line order."""
-    properties = list(schema.get("properties", {}))
-    required = set(schema.get("required", []))
-    return [n for n in properties if n in required] + [n for n in properties if n not in required]
 
 
 @dataclass
@@ -619,9 +613,8 @@ class Execution:
                 if len(args) > len(order) or set(taken) & kwargs.keys():
                     self.gateway.usage.stumble("argument_order", name)
                     raise ToolError(
-                        f"{name} takes at most {len(order)} arguments, in this order: "
-                        + ", ".join(order)
-                        + "; each one once"
+                        f"{self.gateway.discovery.dotted(name)} takes at most {len(order)} "
+                        "arguments, in this order: " + ", ".join(order) + "; each one once"
                     )
                 kwargs = {**dict(zip(taken, args, strict=True)), **kwargs}
             return await self.call(name, kwargs)
