@@ -21,6 +21,7 @@ from pydantic_monty import (
 )
 
 from onetool.diagnostics import log_event
+from onetool.helpers import Feeds
 
 # A named session: letters, digits, `_` and `-`; `default` is reserved.
 SESSION_NAME = r"^[A-Za-z0-9_-]{1,32}$"
@@ -110,6 +111,7 @@ class PythonSession:
         self.names: set[str] = set()
         # The names among them last bound by `async def`, so a call may leave out `await`.
         self.functions: set[str] = set()
+        self.feeds = Feeds()
 
     @property
     def active(self) -> bool:
@@ -127,6 +129,7 @@ class PythonSession:
         self.started = self.used = None
         self.names = set()
         self.functions = set()
+        self.feeds = Feeds()
         if close is not None:
             # Record why first: a cancellation can arrive as the close finishes.
             if reason:

@@ -29,6 +29,14 @@ def documents() -> list[Path]:
 
 async def test_python_and_native_request_examples(tmp_path: Path) -> None:
     count = 0
+    # A helper file a page shows, as `helpers/<name>.py`: followed by its code, is saved for
+    # the page's helpers.load example.
+    (tmp_path / "helpers").mkdir()
+    for path in documents():
+        for name, code in re.findall(
+            r"`helpers/(\w+)\.py`:\n\n```python\n(.*?)```", path.read_text(), re.S
+        ):
+            (tmp_path / "helpers" / f"{name}.py").write_text(code)
     async with connected(tmp_path, {"servers": {"alpha": stdio(), "beta": stdio()}}) as (
         client,
         _,

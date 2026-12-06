@@ -5,7 +5,7 @@ instructions: |-
   The configured MCP servers' tools are not listed; call them from Python in execute. For a server named foo, write await foo.<tool>(arg=value): the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.describe_tool look things up. help shows servers and their state, onetool_manage_servers controls them, onetool_get_status diagnoses, and onetool_read_results reads stored output. Never replay unknown outcomes.
 help_rules:
   - return selects the answer; print is for diagnostics, captured and bounded
-  - 'await ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and ot.get_status inside execute too; help("ot") and help("results") describe each'
+  - 'await ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and ot.get_status inside execute too; help("ot"), help("results") and help("helpers") describe each'
   - 'Python here is the Monty subset; onetool_get_status(detail="full") lists what is unsupported and which modules import'
   - "a tool with no declared return gives a dict for structured content, otherwise text; ot.parse(text) reads JSON or JSON lines"
   - never replay a call whose outcome is unknown

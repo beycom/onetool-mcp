@@ -22,7 +22,7 @@ from onetool.names import split
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
-HELPERS = {"call_tool", "call_tools", "set_format", "results", "ot"}
+HELPERS = {"call_tool", "call_tools", "set_format", "results", "ot", "helpers"}
 
 
 def bound_names(tree: ast.AST) -> set[str]:
@@ -52,11 +52,12 @@ def async_functions(tree: ast.Module) -> set[str]:
 
 
 def tool_call(node: ast.Call, servers: set[str], bound: set[str]) -> bool:
-    """`server.tool(...)`, `ot.*`, `results.*`, `call_tool` or `call_tools`, not rebound."""
+    """`server.tool(...)`, `ot.*`, `results.*`, `helpers.*`, `call_tool` or `call_tools`, not
+    rebound."""
     function = node.func
     if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
         name = function.value.id
-        return name not in bound and (name in servers or name in {"ot", "results"})
+        return name not in bound and (name in servers or name in {"ot", "results", "helpers"})
     return (
         isinstance(function, ast.Name)
         and function.id in {"call_tool", "call_tools"}

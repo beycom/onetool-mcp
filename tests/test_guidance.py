@@ -179,6 +179,7 @@ def test_every_own_function_is_described(tmp_path: Path) -> None:
     gateway = Gateway(load_config(path), logging.getLogger("test"), Redactor(()), Identity())
     own = gateway.own_functions
     expected = {f"ot.{name}" for name in lookups(gateway)}
+    expected |= {"helpers.list", "helpers.load"}
     expected |= {f"results.{action}" for action in ACTIONS}
     expected |= {"call_tool", "call_tools", "set_format"}
     # Read from the functions themselves, so a new one cannot be added without a description.

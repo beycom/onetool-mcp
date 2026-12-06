@@ -63,7 +63,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
   | no `returns` | The tool declares nothing: a dict if it sends structured content, otherwise its text as a `str`; `ot.parse(text)` reads JSON or JSON lines |
 
   A `call_tools` batch takes `(name, arguments)` pairs and returns one item per call with `status` and, when it is `"ok"`, the tool's return under `value`.
-- **Names persist between calls.** Variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again:
+- **Names persist between calls.** Variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again; `helpers.list()` shows saved helper files and `helpers.load("name")` loads one:
 
   ```python
   totals = {"calls": 0}

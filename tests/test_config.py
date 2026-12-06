@@ -354,7 +354,9 @@ def test_tool_budget_is_strict(tmp_path: Path, value: object) -> None:
         load_config(path)
 
 
-@pytest.mark.parametrize("name", ["call_tool", "call_tools", "set_format", "results", "ot"])
+@pytest.mark.parametrize(
+    "name", ["call_tool", "call_tools", "set_format", "results", "ot", "helpers"]
+)
 def test_sandbox_helper_server_names_are_reserved(tmp_path: Path, name: str) -> None:
     import yaml
 

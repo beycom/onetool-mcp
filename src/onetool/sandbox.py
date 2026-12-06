@@ -42,6 +42,10 @@ from pydantic_monty import (
 from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
 from onetool.discovery import did_you_mean, related
+from onetool.helpers import Feeds, HelperFile, available, matching, read
+from onetool.helpers import folder as helper_folder
+from onetool.helpers import load as load_helpers
+from onetool.helpers import loads as helper_loads
 from onetool.names import dot_callable, split
 from onetool.preflight import (
     add_awaits,
@@ -803,6 +807,36 @@ def lookups(gateway: Gateway) -> dict[str, Callable[..., Any]]:
     }
 
 
+def helper_functions(
+    gateway: Gateway, loaded: dict[str, list[HelperFile]]
+) -> dict[str, Callable[..., Any]]:
+    """The `helpers.<name>` functions; `loaded` is what this code's loads read before it ran."""
+    config = gateway.config.path
+
+    async def load(pattern: str) -> dict[str, list[dict[str, Any]]]:
+        """Run the helper files a `*` pattern matches, in name order, before the rest of the
+        code; each file's functions with their call lines. The pattern is a literal."""
+        if pattern not in loaded:
+            raise ToolError(
+                "helpers.load takes one literal pattern outside any function; it runs before "
+                "the code"
+            )
+        return {file.name: file.described for file in loaded[pattern]}
+
+    async def list_helpers(pattern: str = "") -> dict[str, Any]:
+        """Helper files in helpers/ beside the config that a `*` pattern matches, with each
+        function's call line and docstring's first line; loads nothing."""
+        found: dict[str, Any] = {}
+        for name in matching(config, pattern):
+            try:
+                found[name] = read(config, name, set(gateway.backends)).described
+            except ToolError as exc:
+                found[name] = {"error": str(exc)}
+        return found or {"helpers": available(config), "folder": str(helper_folder(config))}
+
+    return {"list": list_helpers, "load": load}
+
+
 def signature_detail(name: str, function: Callable[..., Any], awaited: bool) -> dict[str, Any]:
     """One of OneTool's own Python functions, shaped like a tool's detail."""
     signature = inspect.signature(function)
@@ -823,8 +857,12 @@ def own_functions(gateway: Gateway) -> dict[str, dict[str, Any]]:
     """OneTool's own Python functions by name, described from the code, for help and
     describe_tool: the `ot` lookups, the `results` actions and the top-level helpers."""
     functions = {
-        f"ot.{name}": signature_detail(f"ot.{name}", function, True)
-        for name, function in sorted(lookups(gateway).items())
+        f"{namespace}.{name}": signature_detail(f"{namespace}.{name}", function, True)
+        for namespace, members in (
+            ("ot", lookups(gateway)),
+            ("helpers", helper_functions(gateway, {})),
+        )
+        for name, function in sorted(members.items())
     }
     # A results action's keywords are onetool_read_results' arguments described for it, as
     # "grep: a regular expression".
@@ -1076,6 +1114,19 @@ class OneToolSandbox:
         # Names the session's earlier executions bound shadow a server, as in Python.
         held = self.session(self.selected.get()) if persistent else None
         earlier = held.names if held else set()
+        # Helper files the code loads run first, in the same session; read and checked now.
+        loaded: dict[str, list[HelperFile]] = {}
+        if isinstance(tree, ast.Module):
+            patterns = helper_loads(tree, bound_names(tree) | earlier)
+            if patterns:
+                loaded = load_helpers(gateway.config.path, patterns, set(gateway.backends))
+        files = [file for group in loaded.values() for file in group]
+        loaded_names: set[str] = set()
+        loaded_functions: set[str] = set()
+        for file in files:
+            loaded_names |= file.names
+            loaded_functions = (loaded_functions - file.names) | file.functions
+        earlier = earlier | loaded_names
         if tree and scope_catalog(gateway, tree, earlier):
             await current.ensure_catalog()
             gateway.preflight.validate(tree, current.checkable(), earlier)
@@ -1086,7 +1137,7 @@ class OneToolSandbox:
                 tree,
                 set(gateway.backends),
                 bound_names(tree) | earlier,
-                held.functions if held else set(),
+                ((held.functions if held else set()) - loaded_names) | loaded_functions,
             )
             if refused:
                 first = refused[0]
@@ -1102,6 +1153,10 @@ class OneToolSandbox:
             "ot": {
                 name: current.guarded(current.lookup(function), f"ot.{name}")
                 for name, function in lookups(gateway).items()
+            },
+            "helpers": {
+                name: current.guarded(current.lookup(function), f"helpers.{name}")
+                for name, function in helper_functions(gateway, loaded).items()
             },
         }
 
@@ -1121,9 +1176,26 @@ class OneToolSandbox:
             "set_format": current.set_format,
             "results": Dispatch("results", self.resolve),
             "ot": Dispatch("ot", self.resolve),
+            "helpers": Dispatch("helpers", self.resolve),
             # Every server, not only those this code names: a kept helper may call any.
             **{name: Dispatch(name, self.resolve) for name in gateway.backends},
         }
+
+        # The feeds of the session this runs in, so an error names a helper file's feed.
+        used = Feeds()
+
+        async def run_in(session: AsyncMontySession, feeds: Feeds) -> Any:
+            nonlocal used
+            used = feeds
+            for file in files:
+                feeds.next(f"helpers/{file.name}.py")
+                await session.feed_run(
+                    file.source, external_lookup=lookup, print_callback=state.capture
+                )
+            feeds.next()
+            return await session.feed_run(
+                source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
+            )
 
         async def feed() -> Any:
             if held is None:
@@ -1131,17 +1203,15 @@ class OneToolSandbox:
                 async with pool.checkout(
                     limits=self.limits(persistent=False), script_name="submitted.py"
                 ) as session:
-                    return await session.feed_run(
-                        source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
-                    )
+                    return await run_in(session, Feeds())
+            bound = bound_names(tree) if tree else set()
             return await held.feed(
                 gateway.config.model.session.idle_seconds,
-                lambda session: session.feed_run(
-                    source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
-                ),
+                lambda session: run_in(session, held.feeds),
                 state.capture,
-                bound_names(tree) if tree else set(),
-                async_functions(tree) if isinstance(tree, ast.Module) else set(),
+                bound | loaded_names,
+                (loaded_functions - bound)
+                | (async_functions(tree) if isinstance(tree, ast.Module) else set()),
             )
 
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.
@@ -1161,7 +1231,7 @@ class OneToolSandbox:
                     else exc,
                     fallback="config",
                 )
-            message = error_message(gateway, exc, tree, current.tools)
+            message = used.label(error_message(gateway, exc, tree, current.tools))
             result = ToolResult(content=safe_value(message), is_error=True)
         finally:
             await current.settle()

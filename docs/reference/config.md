@@ -24,7 +24,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `help_rules` | built in | Replace the rules the `help` overview shows; see [prompts](#prompts) |
 | `execution`, `session`, `logging`, `usage`, `shared` | | See below |
 
-Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` and `results` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
+Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format`, `results` and `helpers` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
 ## Servers
 

@@ -110,7 +110,11 @@ async def total(numbers):
 __ot total([1, 2, 3])
 ```
 
-That returns `6`. The session lasts until it is reset, reloaded or idle for `session.idle_seconds`.
+That returns `6`. The session lasts until it is reset, reloaded or idle for `session.idle_seconds`. To keep a function across sessions, put it in a [helper file](python.md#helper-files), such as `helpers/sums.py`, and load it:
+
+```text
+__ot helpers.load("sums"); return total([1, 2, 3])
+```
 
 ## When a tool or server is missing
 

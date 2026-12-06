@@ -62,8 +62,9 @@ async def test_names_are_the_published_name_cleaned_after_rename_tools(tmp_path:
         # Compact JSON bytes: 1,225 before the overview left out renames and status detail;
         # 817 with raw's two rule warnings; 919 with the rule for undeclared returns; 968 with
         # the usage line saying foo is a made-up server name; 1,005 with the results tool split;
-        # 1,096 with ot.parse and help("ot") / help("results") in the rules.
-        assert len(json.dumps(overview, separators=(",", ":"))) <= 1100
+        # 1,096 with ot.parse and help("ot") / help("results") in the rules; 1,115 with
+        # help("helpers"), and room left for the next rule.
+        assert len(json.dumps(overview, separators=(",", ":"))) <= 1200
         python = await execute(client, 'return await ot.describe_tool("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"

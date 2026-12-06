@@ -25,6 +25,7 @@ LAYERS = {
     "protection": 6,
     "session": 7,
     "preflight": 7,
+    "helpers": 7,
     "sandbox": 7,
     "operations": 8,
     "status": 8,

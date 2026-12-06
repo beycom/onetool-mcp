@@ -152,6 +152,25 @@ The session is cleared by any of these, and the next result starts with a line s
 
 Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
 
+### Helper files
+
+Functions you want in every session go in a helper file: a `*.py` file in `helpers/` beside the config (`.onetool/helpers/` for the default config). Nothing runs until code loads it. `helpers/numbers.py`:
+
+```python
+async def plus_one(n):
+    """Add one with alpha.add."""
+    return (await alpha.add(a=n, b=1))["value"]
+```
+
+```python
+helpers.load("numbers")
+return plus_one(41)
+```
+
+That returns `42`. `helpers.load(pattern)` runs every file whose name matches the `*` pattern (`"numbers"`, `"num*"` or `"*"`), in name order, in the session before the rest of the code, and returns each file's functions with their call lines. Its `async def` functions are called without `await`, in that run and later ones, as if defined there. Loading again replaces them. `helpers.list(pattern)` shows the same functions and the first line of each docstring without loading anything; a name starting with `_` stays the file's own.
+
+The pattern is a literal string, outside any function. A pattern matching nothing, a path, a helper file that calls a tool at its top level, or a syntax error stops the run before anything runs, and an error inside a helper names its file. A helper file may import modules and set constants; its tool calls belong inside its functions. Without a session, as in `onetool execute` without `--session`, a load lasts that run.
+
 ### Named sessions
 
 Pass `"session": "<name>"` to `execute` to run in a named session instead of your own. Any caller that passes the same name reaches the same names, so a subagent can leave its work in a session and its parent can read it:
