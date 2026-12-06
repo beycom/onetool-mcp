@@ -381,9 +381,11 @@ class Discovery:
                 return "renamed"
         return "unknown_tool"
 
-    def unknown(self, name: str, tools: dict[str, Any]) -> str:
-        """Why a tool name does not resolve, and what to write instead."""
-        suggestions = [self.dotted(s) for s in difflib.get_close_matches(name, list(tools), n=3)]
+    def unknown(self, name: str, tools: dict[str, Any], native: bool = False) -> str:
+        """Why a tool name does not resolve, and what to write instead. `native`: the name was
+        given to call_tool or call_tools, so suggestions take that `server_tool` form."""
+        close = difflib.get_close_matches(name, list(tools), n=3)
+        suggestions = close if native else [self.dotted(s) for s in close]
         return self.missing(name) or (
             f"Unknown tool {self.dotted(name)}; {did_you_mean(suggestions)}"
             "Find exact names with search or await ot.search(words)"

@@ -497,7 +497,8 @@ class Execution:
         """End the execution: cancel host calls still running and wait for them.
 
         Monty starts a host call as its own task whether or not the code awaits it, and
-        returns while one the code never awaited still runs (pydantic/monty#821). Every
+        returns while one the code never awaited still runs (pydantic/monty#821), except in
+        code that imports asyncio, where it waits for that call to finish. Every
         awaited call has finished by now, so the ones still running were never awaited.
         """
         self.finished = True

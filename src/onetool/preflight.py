@@ -318,6 +318,7 @@ def analyze(
                         "message": f"Unknown tool {name}",
                         "tool": name,
                         "suggestions": difflib.get_close_matches(name, list(tools), n=3),
+                        "native": isinstance(node.func, ast.Name),
                     }
                 )
             continue
@@ -393,7 +394,7 @@ class Preflight:
                 else:
                     detail = discovery.missing(name) or first["message"]
             elif "suggestions" in first:
-                detail = self.gateway.discovery.unknown(first["tool"], tools)
+                detail = self.gateway.discovery.unknown(first["tool"], tools, first["native"])
             elif first.get("kind") == "missing_argument":
                 name = first["tool"]
                 detail = first["message"].replace(name, self.gateway.discovery.dotted(name))
@@ -483,7 +484,8 @@ def prepare(code: str) -> str:
         first = nonblank[0]
         head = lines[first].lstrip()
         if re.match(r"__ot(?=[\s`]|$)", head):
-            lines[first] = head[4:]
+            # Code on the prefix line starts the code; its indent is not the block's.
+            lines[first] = head[4:].lstrip(" \t")
             nonblank = [i for i, line in enumerate(lines) if line.strip()]
     if nonblank:
         first, last = nonblank[0], nonblank[-1]

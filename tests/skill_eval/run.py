@@ -60,7 +60,8 @@ def gateway_config(directory: Path) -> Path:
         "orders": "Customer orders",
         "billing": "Invoices and payments",
     }
-    lines = ["version: 4", "servers:"]
+    # A private gateway: a shared one would outlive each run by its idle time.
+    lines = ["version: 4", "shared:", "  enabled: false", "servers:"]
     for name, spec in servers.items():
         lines += [
             f"  {name}:",

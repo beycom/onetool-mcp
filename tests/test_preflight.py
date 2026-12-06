@@ -232,3 +232,13 @@ def test_add_awaits_refuses_a_call_inside_a_def_and_tracks_async_functions() -> 
     assert add_awaits(code, tree, set(), bound_names(tree), {"docs_for"})[0] == code
     tree = ast.parse("async def a(): pass\nasync def b(): pass\nb = 1\ndef c(): pass")
     assert async_functions(tree) == {"a"}
+
+
+async def test_call_tool_suggestions_use_the_server_tool_form(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        code = 'return await call_tool("alpha.add", {"a": 5, "b": 5})'
+        failed = await execute(client, code, raise_on_error=False)
+        text = failed.content[0].text
+        assert failed.is_error and "did you mean: alpha_add" in text and "alpha.add," not in text
+        dotted = await execute(client, "return await alpha.ad(a=1, b=2)", raise_on_error=False)
+        assert "did you mean: alpha.add" in dotted.content[0].text

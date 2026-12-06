@@ -260,7 +260,7 @@ One deadline, `execution.timeout_seconds` (300 seconds by default), covers the w
 !!! warning "Never repeat a call whose outcome is unknown"
     If a call is cancelled, times out or loses its connection after it was sent, it may have happened. OneTool never retries it, and neither should the model, even for a call that looks read-only. Check the target's state, or ask its owner, before doing anything else.
 
-One case remains where OneTool cannot add `await`: code that uses `await` somewhere, and starts a call it never awaits, such as `task = alpha.add(a=1, b=2)` with no later `await task`. Python starts that call anyway and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported.
+One case remains where OneTool cannot add `await`: code that uses `await` somewhere, and starts a call it never awaits, such as `task = alpha.add(a=1, b=2)` with no later `await task`. Python starts that call anyway and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported. So does any such call in code that imports `asyncio`: the run then waits for it to finish, so it has run, but its value is unused.
 
 ## Images, resources and prompts
 

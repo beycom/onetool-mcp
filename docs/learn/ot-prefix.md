@@ -15,7 +15,7 @@ return beta.add(a=first["value"], b=10)
 
 That returns `{"value": 15}`.
 
-The rule is one sentence in the `execute` description, so every client shows it to the model. The model follows it by convention, as it follows any instruction; a small model may slip. For a route with no model in it, run the code yourself with [`onetool execute`](../reference/cli.md#calls-from-a-shell).
+The rule is two sentences in the `execute` description, so every client shows it to the model. The model follows it by convention, as it follows any instruction; a small model may slip. For a route with no model in it, run the code yourself with [`onetool execute`](../reference/cli.md#calls-from-a-shell).
 
 ## Three ways to write it
 
@@ -41,6 +41,56 @@ Use __ot alpha.add() to add 40 and 2.
 ```
 
 **A chain in words.** Describe several calls, as in the first example. The agent puts calls that feed each other, loops and branches in one `execute`.
+
+## Write good `__ot` messages
+
+Name the tool and say what you want back:
+
+```text
+Use __ot alpha.add() to add 40 and 2; return only the number.
+```
+
+The agent calls the tool you named without searching, and the reply stays small.
+
+Ask for the answer, not the data:
+
+```text
+__ot alpha.square() for each number from 1 to 20; return only the squares over 100.
+```
+
+The loop and the filter run inside `execute`, so twenty results never reach the conversation.
+
+For calls that can run at the same time, write the code with `await asyncio.gather(...)`, where `await` is needed:
+
+````text
+__ot
+```python
+import asyncio
+left, right = await asyncio.gather(alpha.add(a=1, b=2), beta.add(a=3, b=4))
+return left["value"] + right["value"]
+```
+````
+
+Save a helper once and reuse it in later messages with `__ot plus_ten(5)`:
+
+````text
+__ot
+```python
+async def plus_ten(n):
+    return (await alpha.add(a=n, b=10))["value"]
+```
+````
+
+When order matters, give one directive per line. Each runs in turn, and a failure stops the rest:
+
+```text
+__ot alpha.echo(value="start")
+__ot beta.add(a=2, b=2)
+```
+
+Put what to do with the result after the code, as plain words, like "Tell me the largest." in [Three ways to write it](#three-ways-to-write-it).
+
+Avoid a request with no tool or code, such as `__ot find the numbers`. The agent has to guess which tool you mean. Name the tool or write the code.
 
 ## Several directives in one message
 

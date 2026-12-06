@@ -395,7 +395,11 @@ class GatewayCalls(Middleware):
             if presentation.format != "json" or presentation.notices or presentation.output()
             else result
         )
-        if len(encoded(sent)) > gateway.results.cap:
+        if sent is result:
+            bounded = await gateway.results.store_result(result, native=presentation.value)
+            if bounded is not result:
+                return bounded  # The receipt or error; the result is encoded only once.
+        elif len(encoded(sent)) > gateway.results.cap:
             return await gateway.results.store_result(result, force=True, native=presentation.value)
         rendered = gateway.sandbox.render(sent, presentation)
         if rendered is not sent:  # New text from printed output; the rest is protected.

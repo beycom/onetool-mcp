@@ -22,6 +22,7 @@ def test_prepare_retains_lines_and_inner_fences() -> None:
         prepare("```py\n\n```")
     # A leading __ot, then a fence or inline backticks, as a user types them.
     assert prepare("__ot return 1") == "return 1"
+    assert prepare("__ot x = 1\nreturn x") == "x = 1\nreturn x"
     assert prepare("__ot\n```python\nx = 1\nreturn x\n```") == "\n\nx = 1\nreturn x\n"
     assert prepare("  __ot\nx = 1\nreturn x") == "\nx = 1\nreturn x"
     assert prepare("__ot `return 1`") == "return 1"
@@ -180,6 +181,7 @@ async def test_ot_prefix_runs_the_typed_code(tmp_path: Path) -> None:
             "__ot alpha.add(a=2, b=3)",
             "__ot\n```python\nx = alpha.add(a=2, b=3)\nreturn x\n```",
             "__ot\nx = alpha.add(a=2, b=3)\nreturn x",
+            "__ot x = alpha.add(a=2, b=3)\nreturn x",
             "__ot `alpha.add(a=2, b=3)`",
         ]:
             before = runs()
