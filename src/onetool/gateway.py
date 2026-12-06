@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequen
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
@@ -59,6 +60,7 @@ from onetool.sandbox import (
     PROBED,
     OneToolSandbox,
     Presentation,
+    own_functions,
 )
 from onetool.session import REQUESTED, SESSION_NAME, session_name
 from onetool.shared import (
@@ -724,6 +726,11 @@ class Gateway:
         or logging.format settings need a process restart.
         """
         return await self.operations.reload()
+
+    @cached_property
+    def own_functions(self) -> dict[str, dict[str, Any]]:
+        """OneTool's own Python functions, described from the code; help and describe_tool."""
+        return own_functions(self)
 
     async def read_results(
         self,

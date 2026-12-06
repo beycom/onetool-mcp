@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import difflib
+import inspect
 import json
 import keyword
 import re
@@ -519,6 +520,7 @@ class Execution:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        """Call a tool by its exact name, as `alpha_add`, with a dict of arguments."""
         gateway = self.gateway
         try:
             if (
@@ -640,6 +642,7 @@ class Execution:
         return found
 
     def set_format(self, value: str) -> None:
+        """How the answer is rendered: json, json-indent, yaml, yaml-block or text."""
         if self.finished:
             raise asyncio.CancelledError
         if not isinstance(value, str) or value not in FORMATS:
@@ -647,6 +650,8 @@ class Execution:
         self.state.format = value
 
     async def call_tools(self, calls: list[Any], *, concurrency: int = 4) -> list[dict[str, Any]]:
+        """Run (name, arguments) pairs in bounded batches; each item comes back in order with
+        index, tool, status and value or error."""
         gateway = self.gateway
         if (
             type(concurrency) is not int
@@ -766,31 +771,92 @@ class Execution:
 
         return invoke
 
-    def lookups(self) -> dict[str, Callable[..., Any]]:
-        gateway = self.gateway
-        discovery = gateway.discovery
 
-        async def get_status(detail: str = "summary") -> dict[str, Any]:
-            if detail not in {"summary", "full"}:
-                raise ValueError('detail must be "summary" or "full"')
-            return await gateway.reports.status_report(detail=detail)
+def lookups(gateway: Gateway) -> dict[str, Callable[..., Any]]:
+    """The `ot.<name>` functions; their signatures and docstrings are what help shows."""
+    discovery = gateway.discovery
 
-        async def get_usage(period: str = "all", tool: str = "") -> dict[str, Any]:
-            return await gateway.usage.read(period, discovery.resolve(tool) if tool else "")
+    async def get_status(detail: str = "summary") -> dict[str, Any]:
+        """The gateway status: "summary" by default, or "full"; connects to no server."""
+        if detail not in {"summary", "full"}:
+            raise ValueError('detail must be "summary" or "full"')
+        return await gateway.reports.status_report(detail=detail)
 
-        async def parse_value(value: Any) -> Any:
-            return parse(value)
+    async def get_usage(period: str = "all", tool: str = "") -> dict[str, Any]:
+        """Usage counts per tool, call-form stumbles and suggested config changes."""
+        return await gateway.usage.read(period, discovery.resolve(tool) if tool else "")
 
-        return {
-            "parse": parse_value,
-            "search": discovery.search,
-            "help": discovery.help,
-            "list_tools": discovery.list_tools,
-            "describe_tool": discovery.describe_tool,
-            "list_servers": discovery.list_servers,
-            "get_status": get_status,
-            "get_usage": get_usage,
+    async def parse_value(value: Any) -> Any:
+        """Python data from JSON text, JSON lines or an MCP content envelope; anything else
+        unchanged. Never raises, and is not a tool call."""
+        return parse(value)
+
+    return {
+        "parse": parse_value,
+        "search": discovery.search,
+        "help": discovery.help,
+        "list_tools": discovery.list_tools,
+        "describe_tool": discovery.describe_tool,
+        "list_servers": discovery.list_servers,
+        "get_status": get_status,
+        "get_usage": get_usage,
+    }
+
+
+def signature_detail(name: str, function: Callable[..., Any], awaited: bool) -> dict[str, Any]:
+    """One of OneTool's own Python functions, shaped like a tool's detail."""
+    signature = inspect.signature(function)
+    plain = signature.replace(
+        parameters=[p.replace(annotation=p.empty) for p in signature.parameters.values()],
+        return_annotation=signature.empty,
+    )
+    returns = signature.return_annotation
+    return {
+        "name": name,
+        "call": ("await " if awaited else "") + name + str(plain),
+        "returns": None if returns in (signature.empty, "None") else str(returns),
+        "description": " ".join((inspect.getdoc(function) or "").split("\n\n")[0].split()),
+    }
+
+
+def own_functions(gateway: Gateway) -> dict[str, dict[str, Any]]:
+    """OneTool's own Python functions by name, described from the code, for help and
+    describe_tool: the `ot` lookups, the `results` actions and the top-level helpers."""
+    functions = {
+        f"ot.{name}": signature_detail(f"ot.{name}", function, True)
+        for name, function in sorted(lookups(gateway).items())
+    }
+    # A results action's keywords are onetool_read_results' arguments described for it, as
+    # "grep: a regular expression".
+    keywords: dict[str, list[str]] = {}
+    for parameter in inspect.signature(gateway.read_results, eval_str=True).parameters.values():
+        meaning = next(
+            (item.description for item in getattr(parameter.annotation, "__metadata__", ())),
+            None,
+        )
+        for part in (meaning or "").split(";"):
+            action = part.split(":")[0].strip()
+            if ":" in part and action in ACTIONS:
+                keywords.setdefault(action, []).append(f"{parameter.name}={parameter.default!r}")
+    for action, description in ACTIONS.items():
+        names = RESULT_ARGUMENTS.get(action, () if action in {"list", "purge"} else ("handle",))
+        named = [k for k in keywords.get(action, []) if k.split("=")[0] not in names]
+        arguments = ", ".join([*names, *named])
+        functions[f"results.{action}"] = {
+            "name": f"results.{action}",
+            "call": f"await results.{action}({arguments})",
+            "description": description,
         }
+    helpers: list[tuple[str, Callable[..., Any], bool]] = [
+        ("call_tool", Execution.call_tool, True),
+        ("call_tools", Execution.call_tools, True),
+        ("set_format", Execution.set_format, False),
+    ]
+    for name, function, awaited in helpers:
+        detail = signature_detail(name, function, awaited)
+        detail["call"] = detail["call"].replace("(self, ", "(")
+        functions[name] = detail
+    return {name: {k: v for k, v in item.items() if v} for name, item in functions.items()}
 
 
 def parse(value: Any) -> Any:
@@ -1035,7 +1101,7 @@ class OneToolSandbox:
             "results": {action: current.result_action(action) for action in ACTIONS},
             "ot": {
                 name: current.guarded(current.lookup(function), f"ot.{name}")
-                for name, function in current.lookups().items()
+                for name, function in lookups(gateway).items()
             },
         }
 

@@ -232,6 +232,8 @@ return hit["call"]
 | `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
 | `await ot.parse(value)` | Python data from JSON text, JSON lines or a content envelope; anything else unchanged |
 
+`help("ot")` and `help("results")` list these functions and the `results` actions with their call lines, and `help` or `describe_tool` with one name, such as `ot.search`, `results.query`, `call_tools` or `set_format`, gives its arguments, defaults, return type and description. Each is read from the function itself, so it matches the code.
+
 ## Check code before running it
 
 The `check` tool reviews code against the tool lists already read, without running anything or connecting a server:

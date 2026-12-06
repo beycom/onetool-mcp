@@ -1,11 +1,18 @@
 """Client hints, tool allowlists, success logging and corrective guidance, via a real client."""
 
 import json
+import logging
 from pathlib import Path
+from typing import Any
 
+import yaml
 from test_gateway import execute, local, stdio
 
-from onetool.sandbox import MODULES, PROBED, UNSUPPORTED
+from onetool.config import load_config
+from onetool.diagnostics import Identity, Redactor
+from onetool.gateway import Gateway
+from onetool.results import ACTIONS
+from onetool.sandbox import MODULES, PROBED, UNSUPPORTED, lookups
 
 
 async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
@@ -164,3 +171,56 @@ def test_an_optional_return_names_its_type() -> None:
         return None
 
     assert return_shape(Tool.from_function(maybe)) == "string?"
+
+
+def test_every_own_function_is_described(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"version": 4, "servers": {}}))
+    gateway = Gateway(load_config(path), logging.getLogger("test"), Redactor(()), Identity())
+    own = gateway.own_functions
+    expected = {f"ot.{name}" for name in lookups(gateway)}
+    expected |= {f"results.{action}" for action in ACTIONS}
+    expected |= {"call_tool", "call_tools", "set_format"}
+    # Read from the functions themselves, so a new one cannot be added without a description.
+    assert set(own) == expected
+    for name, item in own.items():
+        assert item["description"] and item["call"].split("(")[0].endswith(name), name
+
+
+async def test_help_and_describe_tool_describe_own_functions(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+
+        async def help(query: str) -> Any:
+            return (await client.call_tool("help", {"query": query})).data
+
+        listed = await help("ot")
+        assert {item["name"] for item in listed["functions"]} >= {"ot.search", "ot.parse"}
+        assert all(item["name"].startswith("ot.") for item in listed["functions"])
+        stored = await help("results")
+        assert "await results.query(handle, expression)" in [
+            item["call"] for item in stored["functions"]
+        ]
+        assert await help("ot.search") == {
+            "name": "ot.search",
+            "call": "await ot.search(query, detail='default', limit=8, read_only=False)",
+            "returns": "dict[str, Any]",
+            "description": "Find tools by task, as the search tool does; "
+            "each hit has its exact call line.",
+        }
+        assert (await help("set_format"))["call"] == "set_format(value)"
+        assert "concurrency=4" in (await help("call_tools"))["call"]
+        grep = (await help("results.grep"))["call"]
+        assert "pattern, limit=100, context=0" in grep and "pattern=None" not in grep
+        # Inside Python too, by exact name; search stays a search of server tools.
+        code = 'return [ot.describe_tool("results.query")["call"], ot.help("call_tools")["name"]]'
+        assert json.loads((await execute(client, code)).content[-1].text) == [
+            "await results.query(handle, expression)",
+            "call_tools",
+        ]
+        found = (await client.call_tool("search", {"query": "search", "detail": "names"})).data
+        assert not any(name.startswith("ot.") for name in found.get("tools", []))
+        missing = await execute(client, 'return ot.describe_tool("ot.nope")', raise_on_error=False)
+        assert missing.is_error and "Unknown function ot.nope" in missing.content[0].text
+        assert "ot.parse" in missing.content[0].text
+        overview = await help("")
+        assert any('help("ot")' in rule for rule in overview["rules"])

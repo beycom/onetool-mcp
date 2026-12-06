@@ -418,6 +418,7 @@ class Discovery:
     async def search(
         self, query: str, detail: str = "default", limit: int = 8, read_only: bool = False
     ) -> dict[str, Any]:
+        """Find tools by task, as the search tool does; each hit has its exact call line."""
         start = time.monotonic()
         tools = list((await self.read_all_tools()).values())
         if read_only:
@@ -456,6 +457,7 @@ class Discovery:
         return cast(dict[str, Any], compact(data))
 
     async def help(self, query: str | None = None, detail: str = "default") -> dict[str, Any]:
+        """Servers, state and rules; or one server's tools; or one tool or function in detail."""
         gateway = self.gateway
         # A CLI lookup has nothing in memory: load the saved lists, which connects nothing.
         tools = await self.read_all_tools() if gateway.lookup_only else self.known()
@@ -514,6 +516,17 @@ class Discovery:
                 )
             elif backend.tools is None:
                 data["next_action"] = f'onetool_manage_servers(action="enable", name="{query}")'
+        elif query in {"ot", "results"}:
+            # OneTool's own Python functions; the names are reserved, so no server has them.
+            data = {
+                "functions": [
+                    name if detail == "names" else item
+                    for name, item in gateway.own_functions.items()
+                    if name.startswith(query + ".")
+                ]
+            }
+        elif query in gateway.own_functions:
+            data = gateway.own_functions[query]
         elif (name := self.resolve(query)) in tools:
             data = self.tool_detail(tools[name], detail)
         else:
@@ -571,6 +584,15 @@ class Discovery:
         return [self.tool_detail(tool, detail) for _, tool in found]
 
     async def describe_tool(self, name: str) -> dict[str, Any]:
+        """One tool, or one of OneTool's own functions such as ot.search, in full detail."""
+        own = self.gateway.own_functions
+        if name in own:
+            return own[name]
+        if name.partition(".")[0] in {"ot", "results"}:
+            close = difflib.get_close_matches(name, list(own), n=3)
+            raise LookupError(
+                f'Unknown function {name}; {did_you_mean(close)}help("ot") lists them'
+            )
         resolved = self.resolve(name)
         tool = self.known().get(resolved)
         server = self.gateway.server_of(resolved)
@@ -587,6 +609,7 @@ class Discovery:
         return cast(dict[str, Any], self.tool_detail(tool, "full"))
 
     async def list_servers(self, pattern: str = "") -> dict[str, Any]:
+        """Servers whose name matches a `*` pattern, with their state and tool counts."""
         servers = {name: self.gateway.reports.server_status(name) for name in self.gateway.backends}
         return {
             name: info for name, info in servers.items() if not pattern or matches(pattern, name)

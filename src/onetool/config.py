@@ -404,7 +404,7 @@ class GatewayConfig(StrictModel):
     help_rules: list[str] = [
         "return selects the answer; print is for diagnostics, captured and bounded",
         "await ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and "
-        "ot.get_status inside execute too",
+        'ot.get_status inside execute too; help("ot") and help("results") describe each',
         'Python here is the Monty subset; onetool_get_status(detail="full") lists what is '
         "unsupported and which modules import",
         "a tool with no declared return gives a dict for structured content, otherwise text; "
