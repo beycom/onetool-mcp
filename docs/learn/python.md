@@ -80,7 +80,13 @@ text = await call_tool("alpha_echo", {"value": "007"})
 return {"square": square, "text": text}
 ```
 
-That returns `{"square": 9, "text": "007"}`. Text stays text; OneTool never guesses that a string is JSON. A failing tool raises an exception. Unless you catch it, the program stops and the error stays an error.
+That returns `{"square": 9, "text": "007"}`. Text stays text; OneTool never guesses that a string is JSON. When the text holds data, `ot.parse` reads it:
+
+```python
+return ot.parse(alpha.echo(value='{"a": 1}'))
+```
+
+That returns `{"a": 1}`. `ot.parse` reads a JSON string, a string of JSON lines (as a list) and an MCP content envelope (`{"content": [{"type": "text", ...}]}`, by its text and embedded resources' text). Anything else comes back unchanged, and it never raises. It is not a tool call and counts toward no limit. A failing tool raises an exception. Unless you catch it, the program stops and the error stays an error.
 
 ## Run calls together
 
@@ -224,6 +230,7 @@ return hit["call"]
 | `await ot.list_servers(pattern)` | Servers with their state and tool counts |
 | `await ot.get_status(detail)` | The gateway status: `"summary"` by default, or `"full"` |
 | `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
+| `await ot.parse(value)` | Python data from JSON text, JSON lines or a content envelope; anything else unchanged |
 
 ## Check code before running it
 

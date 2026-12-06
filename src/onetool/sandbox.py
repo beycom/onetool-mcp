@@ -778,7 +778,11 @@ class Execution:
         async def get_usage(period: str = "all", tool: str = "") -> dict[str, Any]:
             return await gateway.usage.read(period, discovery.resolve(tool) if tool else "")
 
+        async def parse_value(value: Any) -> Any:
+            return parse(value)
+
         return {
+            "parse": parse_value,
             "search": discovery.search,
             "help": discovery.help,
             "list_tools": discovery.list_tools,
@@ -787,6 +791,46 @@ class Execution:
             "get_status": get_status,
             "get_usage": get_usage,
         }
+
+
+def parse(value: Any) -> Any:
+    """`ot.parse`: Python data from a text tool result, or the value unchanged; never raises.
+
+    A JSON string is parsed; a string whose every non-blank line is JSON becomes a list; an
+    MCP content envelope becomes the text of its text blocks and embedded resources first.
+    """
+    content = value.get("content") if isinstance(value, dict) else None
+    if (
+        isinstance(content, list)
+        and content
+        and all(isinstance(item, dict) and "type" in item for item in content)
+    ):
+        texts = [
+            text
+            for item in content
+            for text in (item.get("text"), resource_text(item.get("resource")))
+            if isinstance(text, str)
+        ]
+        if not texts:
+            return value
+        value = "\n".join(texts)
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        pass
+    lines = [line for line in value.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return value
+    try:
+        return [json.loads(line) for line in lines]
+    except (ValueError, RecursionError):
+        return value
+
+
+def resource_text(resource: Any) -> Any:
+    return resource.get("text") if isinstance(resource, dict) else None
 
 
 def monty_binary() -> str | None:

@@ -60,7 +60,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
   | A type, such as `integer` | That value itself: `await alpha.square(n=3)` gives `9` |
   | Named fields | A dict with those keys |
   | `value` (object) | A dict with keys the server did not declare. There is no `value` key; the description usually names the keys |
-  | no `returns` | The tool declares nothing: a dict if it sends structured content, otherwise its text as a `str`; check with `type()` |
+  | no `returns` | The tool declares nothing: a dict if it sends structured content, otherwise its text as a `str`; `ot.parse(text)` reads JSON or JSON lines |
 
   A `call_tools` batch takes `(name, arguments)` pairs and returns one item per call with `status` and, when it is `"ok"`, the tool's return under `value`.
 - **Names persist between calls.** Variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again:

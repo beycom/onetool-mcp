@@ -407,7 +407,8 @@ class GatewayConfig(StrictModel):
         "ot.get_status inside execute too",
         'Python here is the Monty subset; onetool_get_status(detail="full") lists what is '
         "unsupported and which modules import",
-        "a tool with no declared return gives a dict for structured content, otherwise text",
+        "a tool with no declared return gives a dict for structured content, otherwise text; "
+        "ot.parse(text) reads JSON or JSON lines",
         "never replay a call whose outcome is unknown",
     ]
     descriptions: dict[str, str] = Field(default_factory=dict)

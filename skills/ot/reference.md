@@ -121,6 +121,8 @@ Find tools by task. Each hit carries the exact line to write in execute. Read-on
   client tools, inside Python. Each needs `await`.
 - `await ot.get_usage(period, tool)`: usage counts per tool, call-form stumbles and
   suggested config changes. Connects nothing.
+- `await ot.parse(value)`: Python data from JSON text, JSON lines or an MCP content
+  envelope; anything else unchanged. Never raises, and is not a tool call.
 
 A tool with an output schema returns a `dict`, or the value itself when it declares
 a scalar, string or list. A tool without one has no declared shape: it returns a

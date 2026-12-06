@@ -13,7 +13,7 @@ from test_gateway import connected, eventually, execute, local, stdio
 
 from onetool.preflight import prepare
 from onetool.results import safe_value
-from onetool.sandbox import Execution, Presentation
+from onetool.sandbox import Execution, Presentation, parse
 
 
 def test_prepare_retains_lines_and_inner_fences() -> None:
@@ -198,6 +198,51 @@ async def test_wrapped_results_arrive_as_their_value(tmp_path: Path) -> None:
         # Discovery shows the value's type, not a wrapper.
         shown = await value('return [ot.describe_tool("alpha.squares")["returns"]]')
         assert shown == ["integer[]"]
+
+
+def test_parse_rules() -> None:
+    envelope = {
+        "content": [
+            {"type": "text", "text": '{"a": 1}'},
+            {"type": "resource", "resource": {"uri": "file:///x", "text": '{"b": 2}'}},
+            {"type": "image", "data": "AAAA"},
+        ]
+    }
+    cases: list[tuple[Any, Any]] = [
+        ('{"a": 1}', {"a": 1}),
+        ("[1, 2]", [1, 2]),
+        ('{"a": 1}\n\n{"a": 2}\n', [{"a": 1}, {"a": 2}]),
+        ('{"a": 1}\nnot json', '{"a": 1}\nnot json'),
+        ({"content": [{"type": "text", "text": "[3]"}]}, [3]),
+        (envelope, [{"a": 1}, {"b": 2}]),
+        ({"content": [{"type": "image", "data": "AAAA"}]}, None),
+        ({"content": [{"text": "1"}]}, None),
+        ({"content": []}, None),
+        ({"a": 1}, None),
+        ("plain words", None),
+        ("", None),
+        (None, None),
+        ("[" * 100_000, None),
+    ]
+    for value, expected in cases:
+        assert parse(value) == (value if expected is None else expected), value
+
+
+async def test_ot_parse_is_a_local_helper(tmp_path: Path) -> None:
+    data = {"execution": {"max_tool_calls": 5}, "servers": {"alpha": stdio()}}
+    async with local(tmp_path, data) as (client, _, _):
+        code = "return ot.parse(alpha.echo(value='{\"a\": 1}'))"
+        assert json.loads((await execute(client, code)).content[-1].text) == {"a": 1}
+        # Not a tool call: far more parses than max_tool_calls allows tool calls.
+        code = "return sum(len(ot.parse('[1, 2]')) for _ in range(150))"
+        assert (await execute(client, code)).content[-1].text == "300"
+        # A 1 MB JSON-lines string parses in one call.
+        code = (
+            "line = '{\"id\": 1, \"title\": \"' + 'x' * 80 + '\"}'\n"
+            "rows = ot.parse('\\n'.join([line] * 10500))\n"
+            "return [len(rows), rows[-1]['id']]"
+        )
+        assert json.loads((await execute(client, code)).content[-1].text) == [10500, 1]
 
 
 async def test_ot_prefix_runs_the_typed_code(tmp_path: Path) -> None:
