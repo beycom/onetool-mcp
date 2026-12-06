@@ -1298,6 +1298,33 @@ async def test_a_started_server_without_cwd_runs_in_its_runtime_folder(tmp_path:
     assert not folder.exists(), "removed when the server stops"
 
 
+async def test_status_calls_leave_the_idle_exit_where_it_was(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(
+        config_yaml({"servers": {}, "shared": {"gateway_idle_seconds": 6}}, shared=True)
+    )
+    async with shared_gateway(config) as (process, _):
+
+        async def left() -> float:
+            code, out, _ = await cli(config, "status")
+            assert code == 0
+            return float(json.loads(out)["gateway"]["idle_exit_in_seconds"])
+
+        first = await left()
+        await asyncio.sleep(1)
+        second = await left()
+        assert 0.5 < first - second < 2.5, (first, second)
+        # execute is activity: the countdown starts again from the full period.
+        assert (await cli(config, "execute", "-c", "return 1"))[0] == 0
+        assert await left() > second + 0.5
+        started = time.monotonic()
+        while process.returncode is None and time.monotonic() - started < 15:
+            with suppress(AssertionError, ValueError, KeyError):
+                await left()  # Polled faster than the idle period, it still exits on time.
+            await asyncio.sleep(1)
+        assert process.returncode is not None and time.monotonic() - started < 9
+
+
 async def test_status_from_the_shell_shows_the_idle_countdown(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {}}, shared=True))

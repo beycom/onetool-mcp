@@ -73,6 +73,8 @@ DEPARTURE_GRACE = 2.0
 # How long a starting client waits for the gateway it started to write its discovery file.
 START_SECONDS = 10.0
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# `onetool status`: it observes only, so its requests are not activity for the idle exit.
+STATUS_CLIENT = "cli-status"
 # The statuses FastMCP's Host and Origin guard refuses with, and what each refuses.
 REFUSALS = {421: "host", 403: "origin"}
 # The `_meta` key marking `execute`'s print output, so a client such as `onetool execute` can
@@ -219,6 +221,9 @@ class SharedGateway:
             client = sent.get(CLIENT_HEADER.encode(), b"").decode("latin-1")
             caller = client if CLIENT_ID.fullmatch(client) else None
             attached = ATTACH_HEADER.encode() in sent and caller is not None
+            if caller == STATUS_CLIENT:
+                await app(scope, receive, watch)
+                return
             presence.opened(caller, attached)
             try:
                 await app(scope, receive, watch)

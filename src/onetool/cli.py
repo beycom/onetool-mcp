@@ -290,7 +290,9 @@ def status(args: argparse.Namespace) -> int:
             },
         }
     else:
-        call = shared.call(info, "onetool_get_status", {"detail": args.detail}, "cli-status", "")
+        call = shared.call(
+            info, "onetool_get_status", {"detail": args.detail}, shared.STATUS_CLIENT, ""
+        )
         try:
             result = asyncio.run(asyncio.wait_for(call, STATUS_TIMEOUT))
         except TimeoutError:
