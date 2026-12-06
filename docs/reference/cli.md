@@ -48,7 +48,7 @@ OneTool's admin tools, such as `onetool_manage_servers` and `onetool_reload`, ar
 
 ### Where a call runs
 
-With sharing on, each call goes to the config's [shared gateway](../learn/operations.md#one-gateway-for-every-client), over the gateway's normal endpoint; the first call starts the gateway when none runs. Calls from one project folder are one client, so they reuse that client's warm servers. Each call adds the command's own start-up to the tool's time, so batch work in one `execute` rather than many shell calls.
+With sharing on, each call goes to the config's [shared gateway](../learn/operations.md#one-gateway-for-every-client), over the gateway's normal endpoint. `execute` starts the gateway when none runs; `search` and `info` never do. With none running they answer in their own process from each server's saved tool list, starting no server, and name a server with no saved list as not read yet. Only `execute` and `serve` start anything. Calls from one project folder are one client, so they reuse that client's warm servers. Each call adds the command's own start-up to the tool's time, so batch work in one `execute` rather than many shell calls.
 
 With `shared.enabled: false`, or when the gateway cannot start or runs another version, the call runs once in the command's own process. That pays the gateway's full start-up and every server's. A gateway that could not be used is named on stderr, and in its own process only warnings and errors from the run's gateway reach stderr.
 

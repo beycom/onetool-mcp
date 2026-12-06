@@ -159,7 +159,7 @@ If the gateway stops under an attached client, the call in flight fails with an 
 
 The auto-started gateway inherits the environment of the client that started it. Its servers get the usual default set (`PATH`, `HOME` and the rest) plus what `inherit_env` names. `${NAME}` resolves from the config and the secrets file, as in every mode, so which client started the gateway changes no value.
 
-A shell can use the gateway too: `onetool execute`, `onetool search` and `onetool info` start it when none runs, as one client per project folder. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
+A shell can use the gateway too, as one client per project folder: `onetool execute` starts it when none runs, while `onetool search` and `onetool info` use a running one or answer from the saved tool lists and start nothing. See [calls from a shell](../reference/cli.md#calls-from-a-shell).
 
 The shared gateway writes `runtime/<config>/gateway.json`, readable only by you. It holds the gateway's address, a token made at each start, its process ID and version, when it started, and whether a client started it.
 

@@ -374,7 +374,7 @@ def execute(args: argparse.Namespace) -> int:
 
 
 def search(args: argparse.Namespace) -> int:
-    return call(args, "search", {"query": args.query})
+    return call(args, "search", {"query": args.query}, lookup=True)
 
 
 def help_command(args: argparse.Namespace) -> int:
@@ -389,10 +389,10 @@ SETUP = ("config", "runtime", "sandbox")
 
 def info(args: argparse.Namespace) -> int:
     """The help tool's answer; with --detail full, the setup from the full status report."""
-    found = request(args, "help", {"query": args.query} if args.query else {})
+    found = request(args, "help", {"query": args.query} if args.query else {}, lookup=True)
     if isinstance(found, int) or args.detail != "full" or found.is_error:
         return found if isinstance(found, int) else print_result(found)
-    report = request(args, "onetool_get_status", {"detail": "full"})
+    report = request(args, "onetool_get_status", {"detail": "full"}, lookup=True)
     if isinstance(report, int) or report.is_error:
         return report if isinstance(report, int) else print_result(report)
     full = report.structured_content or {}
@@ -401,18 +401,29 @@ def info(args: argparse.Namespace) -> int:
 
 
 def call(
-    args: argparse.Namespace, tool: str, arguments: dict[str, Any], *, throwaway: bool = False
+    args: argparse.Namespace,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    throwaway: bool = False,
+    lookup: bool = False,
 ) -> int:
     """One tool call, its result printed; the exit code as `request` and `print_result` give."""
-    result = request(args, tool, arguments, throwaway=throwaway)
+    result = request(args, tool, arguments, throwaway=throwaway, lookup=lookup)
     return result if isinstance(result, int) else print_result(result)
 
 
 def request(
-    args: argparse.Namespace, tool: str, arguments: dict[str, Any], *, throwaway: bool = False
+    args: argparse.Namespace,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    throwaway: bool = False,
+    lookup: bool = False,
 ) -> CallToolResult | int:
     """One tool call: with sharing on, to the shared gateway, started when none runs;
-    else, or when it cannot start, once in this process.
+    else, or when it cannot start, once in this process. A lookup starts nothing: it asks
+    a running shared gateway, else answers in this process from the saved tool lists.
 
     Exit codes: 0 success, 1 a tool or Python error, 2 usage or config, 3 the shared
     gateway cannot be reached. Nothing is retried.
@@ -432,7 +443,18 @@ def request(
         print(f"the project folder {project} does not exist", file=sys.stderr)
         return 2
     info = None
-    if config.model.shared.enabled:
+    if config.model.shared.enabled and lookup:
+        info = shared.discover(config.runtime)
+        if info is not None and info.get("version") != __version__:
+            print(
+                f"the shared gateway runs OneTool {info.get('version')} and this is "
+                f"{__version__}; answering in this process",
+                file=sys.stderr,
+            )
+            info = None
+        if info is not None and shared.stale(info, config):
+            print(shared.STALE_CONFIG, file=sys.stderr)
+    elif config.model.shared.enabled:
         try:
             info = shared.ensure(config)
         except shared.Unavailable as exc:
@@ -458,7 +480,7 @@ def request(
             os.chdir(project)
             from onetool.gateway import call_once
 
-            result = asyncio.run(call_once(config, tool, arguments))
+            result = asyncio.run(call_once(config, tool, arguments, lookup_only=lookup))
     except KeyboardInterrupt:
         print("Interrupted; the call's outcome is unknown", file=sys.stderr)
         return 130

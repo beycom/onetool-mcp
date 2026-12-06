@@ -1108,6 +1108,44 @@ async def test_an_older_gateway_with_clients_is_left_running(tmp_path: Path) -> 
     assert f"version={__version__}" in log and "gateway_version=0.0.0" in log
 
 
+async def test_cli_lookups_start_no_gateway_and_no_server(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    events = tmp_path / "events.jsonl"
+    config.write_text(config_yaml({"servers": {"alpha": stdio(events)}}, shared=True))
+    discovery = tmp_path / "runtime" / "onetool" / DISCOVERY
+    try:
+        # No saved list yet: the lookups answer, name the server as not read, start nothing.
+        code, out, _ = await cli(config, "info")
+        assert code == 0 and "not read yet" in json.loads(out)["servers"]["alpha"]["allowed"]
+        code, out, _ = await cli(config, "info", "alpha")
+        assert code == 0 and "run onetool execute" in json.loads(out)["next_action"]
+        code, out, _ = await cli(config, "search", "add")
+        assert code == 0 and "not read yet" in json.loads(out)["unavailable"]["alpha"]
+        assert not discovery.exists() and not events.exists()
+        code, out, _ = await cli(config, "status")
+        assert code == 0 and json.loads(out)["note"].startswith("no shared gateway runs")
+        # execute still starts the gateway, which reads and saves alpha's tools.
+        assert (await cli(config, "execute", "-c", "return await alpha.add(a=1, b=2)"))[0] == 0
+        pid = json.loads(discovery.read_text())["pid"]
+        code, out, _ = await cli(config, "info")
+        assert code == 0 and json.loads(out)["gateway"]["role"] == "shared"
+        assert json.loads(discovery.read_text())["pid"] == pid
+    finally:
+        stop_gateway(tmp_path)
+    started = events.read_text().count('"start"')
+    # With the saved list and no gateway, the lookups find alpha's tools and start nothing.
+    code, out, _ = await cli(config, "info", "alpha")
+    assert code == 0 and "alpha_add" in str(json.loads(out)["tools"])
+    code, out, _ = await cli(config, "search", "add")
+    assert code == 0 and json.loads(out)["tools"][0]["name"] == "alpha_add"
+    assert not discovery.exists() and events.read_text().count('"start"') == started
+    # Sharing off: the same lookups, in this process, start nothing either.
+    config.write_text(config_yaml({"servers": {"alpha": stdio(events)}}))
+    code, out, _ = await cli(config, "search", "add")
+    assert code == 0 and json.loads(out)["tools"][0]["name"] == "alpha_add"
+    assert events.read_text().count('"start"') == started
+
+
 async def test_cli_starts_the_shared_gateway_and_reuses_it(tmp_path: Path) -> None:
     config = tmp_path / "onetool.yaml"
     config.write_text(config_yaml({"servers": {}}, shared=True))

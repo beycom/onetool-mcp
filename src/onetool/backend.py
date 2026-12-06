@@ -231,6 +231,8 @@ async def run_on_close(closer: Closer) -> str:
 
 # Seconds an explicit enable, restart or refresh may spend on a browser login.
 LOGIN_SECONDS = 300
+# A CLI lookup with no gateway running reads only saved tool lists; this server has none.
+NOT_READ = "tools not read yet; run onetool execute, or connect a client, to read them"
 
 
 class NeedsLogin(ToolError):
@@ -909,6 +911,8 @@ class Backend:
                 if self.tools is not None:
                     self.observed_at = time.monotonic()
                     return self.tools
+            if self.tools is None and self.gateway.lookup_only:
+                raise ToolError(f"{self.name}: {NOT_READ}")
             if self.tools is None:
                 try:
                     login = await self.needs_login()

@@ -406,9 +406,13 @@ class Gateway:
         redact: Redactor,
         identity: Identity,
         shared: SharedGateway | None = None,
+        *,
+        lookup_only: bool = False,
     ):
         self.config = config
         self.shared = shared  # Serving many clients over HTTP, not one over stdio
+        # A CLI lookup with no gateway running: answer from saved tool lists, connect nothing.
+        self.lookup_only = lookup_only
         self.folder = os.getcwd()  # The folder OneTool started in: a private gateway's project
         # A private gateway's ${ONETOOL_CLIENT}: one ID for its one client, made at start.
         self.client_id = secrets.token_hex(8)
@@ -783,10 +787,12 @@ class Gateway:
 
 
 @contextmanager
-def build_gateway(config: LoadedConfig, stderr_level: int = logging.NOTSET) -> Iterator[Gateway]:
+def build_gateway(
+    config: LoadedConfig, stderr_level: int = logging.NOTSET, *, lookup_only: bool = False
+) -> Iterator[Gateway]:
     """The gateway as `onetool serve` builds it, with its log sinks, ready for a transport."""
     with configure_logging(config, stderr_level) as (logger, redact, identity):
-        yield Gateway(config, logger, redact, identity)
+        yield Gateway(config, logger, redact, identity, lookup_only=lookup_only)
 
 
 def stop_on_sigterm() -> None:
@@ -863,12 +869,13 @@ def serve_attached(config: LoadedConfig) -> None:
 
 
 async def call_once(
-    config: LoadedConfig, tool: str, arguments: dict[str, Any]
+    config: LoadedConfig, tool: str, arguments: dict[str, Any], *, lookup_only: bool = False
 ) -> mt.CallToolResult:
     """One tool call to a private gateway in this process, for `onetool execute` when no
-    shared gateway runs; it pays the full start-up."""
+    shared gateway runs; it pays the full start-up. A lookup (`search`, `info`) starts
+    nothing and answers from the saved tool lists."""
     # Only warnings and errors on stderr: the shell caller reads it beside the result.
-    with build_gateway(config, logging.WARNING) as gateway:
+    with build_gateway(config, logging.WARNING, lookup_only=lookup_only) as gateway:
         log_event(gateway.logger, "gateway_private", transport="memory")
         async with Client(gateway.server, client_info=CLI_CLIENT) as client:
             result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments)

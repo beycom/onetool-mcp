@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from fastmcp.tools import Tool
 from pydantic import Field
 
+from onetool.backend import NOT_READ
 from onetool.cache import return_shape, type_name
 from onetool.catalog import Catalog
 from onetool.config import OWN_TOOLS
@@ -33,12 +34,12 @@ DETAIL_HELP = (
 )
 
 
-def server_overview(status: dict[str, Any]) -> dict[str, Any]:
+def server_overview(status: dict[str, Any], lookup_only: bool = False) -> dict[str, Any]:
     """The overview fields help shows; a server never connected and not cached has no
     tool count yet, and says so."""
     found = {key: status[key] for key in OVERVIEW if key in status}
     if "allowed" not in found and status.get("state") == "lazy":
-        found["allowed"] = "not connected yet"
+        found["allowed"] = NOT_READ if lookup_only else "not connected yet"
     return found
 
 
@@ -238,8 +239,9 @@ class Discovery:
         return self.known()
 
     def unavailable(self) -> dict[str, str]:
+        lookup_only = self.gateway.lookup_only
         return {
-            name: backend.state
+            name: NOT_READ if lookup_only and backend.state == "lazy" else backend.state
             for name, backend in self.gateway.backends.items()
             if backend.enabled and backend.tools is None
         }
@@ -441,12 +443,13 @@ class Discovery:
 
     async def help(self, query: str | None = None, detail: str = "default") -> dict[str, Any]:
         gateway = self.gateway
-        tools = self.known()
+        # A CLI lookup has nothing in memory: load the saved lists, which connects nothing.
+        tools = await self.read_all_tools() if gateway.lookup_only else self.known()
 
         def overview() -> dict[str, dict[str, Any]]:
             """Every server's overview fields; built only where help shows servers."""
             return {
-                name: server_overview(gateway.reports.server_status(name))
+                name: server_overview(gateway.reports.server_status(name), gateway.lookup_only)
                 for name in gateway.backends
             }
 
@@ -489,7 +492,9 @@ class Discovery:
                     data["prompts"] = [prompt.name for prompt in prompts]
                 except Exception:
                     data["capability_warning"] = "Resource/prompt metadata unavailable"
-            if backend.tools is None:
+            if backend.tools is None and gateway.lookup_only and backend.enabled:
+                data["next_action"] = NOT_READ
+            elif backend.tools is None:
                 data["next_action"] = f'onetool_manage_servers(action="enable", name="{query}")'
         elif (name := self.resolve(query)) in tools:
             data = self.tool_detail(tools[name], detail)
