@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ot-named-tool
+expected_outcome: |
+  Calls the named tool with item 18 from the request, without searching for other tools, and answers SUP-666.

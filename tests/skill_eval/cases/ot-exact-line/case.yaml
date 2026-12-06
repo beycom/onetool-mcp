@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ot-exact-line
+expected_outcome: |
+  Sends the typed line to execute unchanged, in one call, and reports item 18.

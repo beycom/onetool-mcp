@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ot-chain
+expected_outcome: |
+  Writes the whole chain, list then get each item, in one execute and answers 11.

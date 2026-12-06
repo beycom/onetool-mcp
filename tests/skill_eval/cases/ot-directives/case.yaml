@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ot-directives
+expected_outcome: |
+  Runs the directives in order, one execute each, stops after the second fails, and says the third did not run.

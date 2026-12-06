@@ -57,3 +57,7 @@ def test_eval_cases_and_their_checks_stay_in_step(tmp_path: Path) -> None:
         assert module.body(case / "prompt.md")
         checks = module.grade(case.name, "", [], [], [], [], 0, tmp_path)
         assert len(checks) == len(module.assertions(case.name)), case.name
+    # Typed code counts as unchanged with the prefix, a fence or backticks around it only.
+    assert module.typed("__ot x = 1\nreturn x", "```python\nx = 1\nreturn x\n```")
+    assert module.typed("__ot `return 1`", "return 1")
+    assert not module.typed("__ot return alpha.add(a=1)", "return await alpha.add(a=1)")
