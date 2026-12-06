@@ -225,20 +225,26 @@ class CallBudgetExceeded(ToolError):
     category = "sandbox_limit"
 
 
+# A namespace and member name to the callable for the current execution, or None.
+Resolver = Callable[[str, str], Callable[..., Any] | None]
+
+
 class Dispatch(ClassInstance):
     """A sandbox namespace whose methods resolve against the current execution.
 
     A persistent Monty session keeps the first object bound to a name, so a namespace must
     not close over one execution's state. Overriding call_method is Monty's public
-    extension point; methods come from a ContextVar, which host callbacks inherit.
+    extension point; the current execution's resolver comes from a ContextVar, which host
+    callbacks inherit.
     """
 
-    def __init__(self, name: str, methods: ContextVar[dict[str, dict[str, Any]] | None]):
+    def __init__(self, name: str, resolve: ContextVar[Resolver | None]):
         super().__init__(name, allowed_methods="all")
-        self.methods = methods
+        self.resolve = resolve
 
     def call_method(self, name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        method = (self.methods.get() or {}).get(self.value, {}).get(name)
+        resolve = self.resolve.get()
+        method = resolve(self.value, name) if resolve is not None else None
         if method is None:
             raise AttributeError(f"{self.value!r} has no attribute {name!r}")
         return method(*args, **kwargs)
@@ -266,17 +272,19 @@ def scope_catalog(gateway: Gateway, tree: ast.AST, earlier: set[str]) -> bool:
     if all(servers):
         scope = {server for server in servers if server} | named
         scope |= {server for tool in misused if tool and (server := gateway.server_of(tool))}
-        gateway.catalog_scope.set(
-            {
-                other
-                for other in gateway.backends
-                for server in scope
-                if other == server
-                or other.startswith(server + "_")
-                or server.startswith(other + "_")
-            }
-        )
+        gateway.catalog_scope.set(related(gateway, scope))
     return True
+
+
+def related(gateway: Gateway, scope: set[str]) -> set[str]:
+    """The servers in scope and those whose names prefix theirs or extend them, so a tool
+    name splits to the same server inside the scope as outside it."""
+    return {
+        other
+        for other in gateway.backends
+        for server in scope
+        if other == server or other.startswith(server + "_") or server.startswith(other + "_")
+    }
 
 
 def error_message(
@@ -417,6 +425,34 @@ class Execution:
                 self.aliases = self.gateway.discovery.fuzzy(self.tools)
                 self.catalog_loaded = True
 
+    async def load_server(self, server: str) -> None:
+        """Add one server to a catalog this execution scoped to other servers. The scope is
+        this execution's own set (scope_catalog), widened in place so the upstream call,
+        which reads the catalog through it, finds the tool too. Code that named no server
+        read no catalog; then every server's is read, as call_tool does."""
+        await self.ensure_catalog()
+        async with self.catalog_lock:
+            scope = self.gateway.catalog_scope.get()
+            if scope is None or server in scope:
+                return  # Already read, or every server was.
+            scope.update(related(self.gateway, {server}))
+            tools = await Catalog(self.gateway).list_tools()
+            self.tools.update({tool.name: tool for tool in tools})
+            self.aliases = self.gateway.discovery.fuzzy(self.tools)
+
+    def later(self, server: str, member: str) -> Callable[..., Coroutine[Any, Any, Any]]:
+        """A dot call to a server whose catalog this execution has not read yet."""
+
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            await self.load_server(server)
+            method = self.namespaces().get(server, {}).get(member)
+            if method is None:
+                why = self.gateway.discovery.missing(f"{server}_{member}")
+                raise ToolError(why or f"{server!r} has no attribute {member!r}")
+            return await method(*args, **kwargs)
+
+        return invoke
+
     def guarded(
         self, function: Callable[..., Coroutine[Any, Any, Any]], label: str | None = None
     ) -> Callable[..., Coroutine[Any, Any, Any]]:
@@ -470,6 +506,8 @@ class Execution:
             ):
                 raise ToolError("call_tool needs an exact name and string-keyed argument mapping")
             await self.ensure_catalog()
+            if name not in self.tools and (server := gateway.server_of(name)) is not None:
+                await self.load_server(server)  # A helper's server, out of this code's scope.
             tools = self.tools
             if name not in tools and name in self.aliases:
                 name = self.renamed(name)
@@ -739,9 +777,7 @@ class OneToolSandbox:
         )
         self.import_cache: dict[str, bool] = {}
         self.probe_lock = asyncio.Lock()
-        self.methods: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar(
-            "namespace_methods", default=None
-        )
+        self.resolve: ContextVar[Resolver | None] = ContextVar("namespace_resolver", default=None)
         self.pool: AsyncMonty | None = None
         self.pool_close: Callable[[], Awaitable[None]] | None = None
         # Each client's own session is keyed ("client", its ID), None over stdio; a named
@@ -903,24 +939,33 @@ class OneToolSandbox:
             gateway.preflight.validate(tree, current.checkable(), earlier)
         current.upstream = (external_functions or {})["call_tool"]
         namespaces = current.namespaces()
-        self.methods.set(
-            {
-                **namespaces,
-                "results": {action: current.result_action(action) for action in ACTIONS},
-                "ot": {
-                    name: current.guarded(current.lookup(function), f"ot.{name}")
-                    for name, function in current.lookups().items()
-                },
-            }
-        )
+        methods = {
+            **namespaces,
+            "results": {action: current.result_action(action) for action in ACTIONS},
+            "ot": {
+                name: current.guarded(current.lookup(function), f"ot.{name}")
+                for name, function in current.lookups().items()
+            },
+        }
+
+        def resolve(namespace: str, member: str) -> Callable[..., Any] | None:
+            # A helper kept from an earlier execution may call a server this code does not
+            # name, so its catalog was not read: read that server's on first use.
+            found = methods.get(namespace, {}).get(member)
+            if found is None and namespace in gateway.backends:
+                return current.later(namespace, member)
+            return found
+
+        self.resolve.set(resolve)
         lookup: dict[str, Any] = {
             **(external_functions or {}),
             "call_tool": current.call,
             "call_tools": current.guarded(current.call_tools, "call_tools"),
             "set_format": current.set_format,
-            "results": Dispatch("results", self.methods),
-            "ot": Dispatch("ot", self.methods),
-            **{name: Dispatch(name, self.methods) for name in namespaces},
+            "results": Dispatch("results", self.resolve),
+            "ot": Dispatch("ot", self.resolve),
+            # Every server, not only those this code names: a kept helper may call any.
+            **{name: Dispatch(name, self.resolve) for name in gateway.backends},
         }
 
         async def feed() -> Any:

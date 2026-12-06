@@ -171,6 +171,27 @@ async def test_later_executions_reach_new_and_slow_tools(tmp_path: Path) -> None
         assert described.data["format"] == "json"
 
 
+async def test_kept_helpers_reach_servers_the_current_code_does_not_name(tmp_path: Path) -> None:
+    events = tmp_path / "beta.jsonl"
+    servers = {"alpha": stdio(), "beta": stdio(events), "gamma": stdio()}
+    async with connected(tmp_path, {"servers": servers}) as (client, _, _):
+        await execute(client, "async def rd(a):\n    return await alpha.add(a=a, b=1)")
+        await execute(
+            client, "async def ct(a):\n    return await call_tool('alpha_add', {'a': a, 'b': 1})"
+        )
+        await execute(client, "async def dead():\n    return await gamma.add(a=1, b=1)")
+        assert (await execute(client, "return await rd(1)")).data == {"value": 2}
+        assert (await execute(client, "return await ct(2)")).data == {"value": 3}
+        # Code that names only beta is scoped to beta, and its helpers still reach alpha.
+        both = "b = await beta.add(a=1, b=1)\nreturn [b, await rd(3), await ct(4)]"
+        result = await execute(client, both)
+        assert "4" in result.content[0].text and "5" in result.content[0].text
+        await client.call_tool("onetool_manage_servers", {"action": "disable", "name": "gamma"})
+        dead = await execute(client, "return await dead()", raise_on_error=False)
+        assert dead.is_error and "disabled" in str(dead.content)
+        assert "has no attribute" not in str(dead.content)
+
+
 async def test_host_call_cap_discards_the_session(tmp_path: Path) -> None:
     data = {"servers": {"alpha": stdio()}, "session": {"max_host_calls": 6}}
     async with connected(tmp_path, data) as (client, _, _):
