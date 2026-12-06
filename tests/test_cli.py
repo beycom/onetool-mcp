@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
+from test_gateway import stdio
 
 from onetool import cli, shared
 
@@ -236,6 +238,18 @@ def test_execute_prints_compact_json_and_a_large_result_previews_its_value(tmp_p
     receipt = json.loads(large.stdout)
     assert large.returncode == 0 and receipt["preview"].startswith('{"rows": ["xxx')
     assert "content" not in receipt["preview"] and "Python session" not in large.stdout
+
+
+def test_execute_runs_a_call_written_without_await(tmp_path: Path) -> None:
+    config = tmp_path / "onetool.yaml"
+    config.write_text(
+        yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}, "shared": {"enabled": False}})
+    )
+    command = [sys.executable, "-m", "onetool", "execute", "--config", str(config)]
+    done = subprocess.run(
+        [*command, "-c", "alpha.add(a=1, b=2)"], capture_output=True, text=True, cwd=tmp_path
+    )
+    assert done.returncode == 0 and json.loads(done.stdout) == {"value": 3}, done.stderr
 
 
 def test_every_option_argument_and_action_has_help() -> None:

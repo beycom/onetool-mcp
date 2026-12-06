@@ -227,7 +227,7 @@ def test_python_session_discard_rules() -> None:
 
             async def feed(code: str, idle: float = 60) -> object:
                 return await session.feed(
-                    idle, lambda handle: handle.feed_run(code), capture, set()
+                    idle, lambda handle: handle.feed_run(code), capture, set(), set()
                 )
 
             await feed("x = 1")
@@ -254,7 +254,7 @@ def test_python_session_discard_rules() -> None:
                 raise RuntimeError("not Monty's")
 
             with pytest.raises(RuntimeError):
-                await session.feed(60, broken, capture, set())
+                await session.feed(60, broken, capture, set(), set())
             assert session.notice == "an execution failed with RuntimeError"
             await feed("z = 3")
             await asyncio.sleep(0.05)

@@ -44,6 +44,8 @@ echo 'return 1 + 1' | onetool execute
 onetool search "add two numbers"
 ```
 
+`await` may be left out in code that never uses it, so `onetool execute -c 'alpha.add(a=1, b=2)'` works too ([details](../learn/python.md#call-tools)).
+
 OneTool's admin tools, such as `onetool_manage_servers` and `onetool_reload`, are not commands.
 
 ### Where a call runs

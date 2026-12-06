@@ -9,7 +9,7 @@ from mcp import types as mt
 from test_gateway import connected, execute, local, stdio
 
 from onetool.discovery import did_you_mean
-from onetool.preflight import bound_names, references
+from onetool.preflight import add_awaits, async_functions, bound_names, references
 
 
 @pytest.mark.parametrize(
@@ -183,3 +183,52 @@ async def test_nesting_too_deep_to_parse_is_a_syntax_error(tmp_path: Path) -> No
     assert checked is not None and not checked["valid"]
     assert checked["errors"][0]["message"].startswith("Provisional syntax error")
     assert ran.is_error
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        # Rule 1: no await anywhere; every call is awaited where it stands.
+        ('ot.help("confluence page")', '(await ot.help("confluence page"))'),
+        ("x = alpha.add(a=2, b=3)", "x = (await alpha.add(a=2, b=3))"),
+        ('alpha.add(a=2, b=3)["value"]', '(await alpha.add(a=2, b=3))["value"]'),
+        ("[alpha.add(a=n, b=1) for n in ids]", "[(await alpha.add(a=n, b=1)) for n in ids]"),
+        ('docs_for("fastmcp", "code mode")', '(await docs_for("fastmcp", "code mode"))'),
+        ("call_tool('alpha_add', {})", "(await call_tool('alpha_add', {}))"),
+        (
+            "for n in ids:\n    if n:\n        results.read(h)",
+            "for n in ids:\n    if n:\n        (await results.read(h))",
+        ),
+        ("é = 1; x = alpha.add(a=é,\n  b=1)", "é = 1; x = (await alpha.add(a=é,\n  b=1))"),
+        # Rule 2: code that awaits; only a bare statement or a top-level return is awaited.
+        ("alpha.add(a=1)\nawait beta.add(a=1)", "(await alpha.add(a=1))\nawait beta.add(a=1)"),
+        ("import asyncio\nreturn alpha.add(a=1)", "import asyncio\nreturn (await alpha.add(a=1))"),
+        (
+            "async def f():\n    alpha.add(a=1)\n    return alpha.add(a=2)",
+            "async def f():\n    (await alpha.add(a=1))\n    return alpha.add(a=2)",
+        ),
+        # Left as written.
+        ("task = alpha.add(a=1)\nreturn await task", None),
+        ("first = await asyncio.gather(alpha.add(a=1), beta.add(a=2))", None),
+        ("return await alpha.add(a=1)", None),
+        ("alpha = 1\nalpha.add(a=1)", None),  # A rebound server name is not a tool.
+        ("unknown.add(a=1)\nprint(len([]))\nset_format('yaml')", None),
+    ],
+)
+def test_add_awaits(code: str, expected: str | None) -> None:
+    servers, tree = {"alpha", "beta"}, ast.parse(code)
+    source, refused = add_awaits(code, tree, servers, bound_names(tree), {"docs_for"})
+    assert refused == [] and source == (code if expected is None else expected)
+
+
+def test_add_awaits_refuses_a_call_inside_a_def_and_tracks_async_functions() -> None:
+    code = "x = 1\ndef f():\n    return alpha.add(a=1)\ng = lambda: ot.help()"
+    tree = ast.parse(code)
+    _, refused = add_awaits(code, tree, {"alpha"}, bound_names(tree), set())
+    assert [(item["line"], item["column"]) for item in refused] == [(3, 12), (4, 13)]
+    # A saved function's name bound again by this code is not awaited.
+    code = "docs_for = len\ndocs_for([])"
+    tree = ast.parse(code)
+    assert add_awaits(code, tree, set(), bound_names(tree), {"docs_for"})[0] == code
+    tree = ast.parse("async def a(): pass\nasync def b(): pass\nb = 1\ndef c(): pass")
+    assert async_functions(tree) == {"a"}

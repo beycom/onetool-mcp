@@ -43,6 +43,88 @@ def bound_names(tree: ast.AST) -> set[str]:
     return bound
 
 
+def async_functions(tree: ast.Module) -> set[str]:
+    """Names the code binds with a top-level `async def` and nothing else."""
+    defined = {node.name for node in tree.body if isinstance(node, ast.AsyncFunctionDef)}
+    rest = [node for node in tree.body if not isinstance(node, ast.AsyncFunctionDef)]
+    return defined - bound_names(ast.Module(body=rest, type_ignores=[]))
+
+
+def tool_call(node: ast.Call, servers: set[str], bound: set[str]) -> bool:
+    """`server.tool(...)`, `ot.*`, `results.*`, `call_tool` or `call_tools`, not rebound."""
+    function = node.func
+    if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
+        name = function.value.id
+        return name not in bound and (name in servers or name in {"ot", "results"})
+    return (
+        isinstance(function, ast.Name)
+        and function.id in {"call_tool", "call_tools"}
+        and function.id not in bound
+    )
+
+
+def add_awaits(
+    source: str, tree: ast.Module, servers: set[str], bound: set[str], saved: set[str]
+) -> tuple[str, list[dict[str, Any]]]:
+    """The source with `(await ...)` around the tool calls and saved async functions that
+    need it, and the calls it refuses. Nothing has run, so this is not a replay.
+
+    Code with no `await`, async block or `asyncio` awaits every such call where it stands
+    and refuses one inside a `def` or `lambda`. Other code awaits only a statement that is
+    just a call, or a top-level `return` of one. `bound`: names this code and earlier
+    executions bind; `saved`: earlier executions' `async def` names. Text is inserted
+    within lines, so error line numbers still match the submitted code."""
+    local = bound_names(tree)
+
+    def target(node: ast.AST | None) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        function = node.func
+        if isinstance(function, ast.Name) and function.id in saved and function.id not in local:
+            return True
+        return tool_call(node, servers, bound)
+
+    plain = not any(
+        isinstance(node, ast.Await | ast.AsyncFunctionDef | ast.AsyncFor | ast.AsyncWith)
+        or (isinstance(node, ast.comprehension) and node.is_async)
+        or (isinstance(node, ast.Name) and node.id == "asyncio")
+        for node in ast.walk(tree)
+    )
+    calls: list[ast.Call] = []
+    refused: list[dict[str, Any]] = []
+    stack: list[tuple[ast.AST, str]] = [(tree, "module")]
+    while stack:
+        node, scope = stack.pop()
+        if plain and isinstance(node, ast.Call) and target(node):
+            if scope == "sync":
+                refused.append(
+                    {
+                        "line": node.lineno,
+                        "column": node.col_offset + 1,
+                        "message": "a call inside a def or lambda cannot be awaited there; "
+                        "write async def and await",
+                    }
+                )
+            else:
+                calls.append(node)
+        elif not plain and isinstance(node, ast.Expr | ast.Return) and target(node.value):
+            if scope == "module" or (isinstance(node, ast.Expr) and scope == "async"):
+                assert isinstance(node.value, ast.Call)
+                calls.append(node.value)
+        if isinstance(node, ast.FunctionDef | ast.Lambda):
+            scope = "sync"
+        elif isinstance(node, ast.AsyncFunctionDef):
+            scope = "async"
+        stack.extend((child, scope) for child in ast.iter_child_nodes(node))
+    # AST columns are UTF-8 byte offsets; insert from the end so earlier offsets hold.
+    lines = [line.encode() for line in source.split("\n")]
+    edits = [(call.lineno, call.col_offset, b"(await ") for call in calls]
+    edits += [(call.end_lineno or call.lineno, call.end_col_offset or 0, b")") for call in calls]
+    for line, column, text in sorted(edits, reverse=True):
+        lines[line - 1] = lines[line - 1][:column] + text + lines[line - 1][column:]
+    return b"\n".join(lines).decode(), sorted(refused, key=lambda item: item["line"])
+
+
 LOOKUPS = (
     "search",
     "help",
@@ -355,8 +437,12 @@ class Preflight:
         # An accepted upstream name passes as the tool it means, as it would run.
         tools |= {alias: tools[tool] for alias, tool in gateway.discovery.fuzzy(tools).items()}
         try:
-            tree = ast.parse(prepare(code))
+            source = prepare(code)
+            tree = ast.parse(source)
             result = analyze(tree, tools, set(gateway.backends), unknown)
+            result["errors"] += add_awaits(
+                source, tree, set(gateway.backends), bound_names(tree), set()
+            )[1]
         except ToolError as exc:
             result = {"errors": [{"line": 1, "column": 1, "message": str(exc)}], "warnings": []}
         except (SyntaxError, RecursionError, MemoryError) as exc:

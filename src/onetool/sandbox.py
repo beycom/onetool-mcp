@@ -42,7 +42,15 @@ from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
 from onetool.discovery import did_you_mean
 from onetool.names import dot_callable, split
-from onetool.preflight import bound_names, call_form, misuses, prepare, references
+from onetool.preflight import (
+    add_awaits,
+    async_functions,
+    bound_names,
+    call_form,
+    misuses,
+    prepare,
+    references,
+)
 from onetool.results import ACTIONS, safe_value
 from onetool.session import HOST_CALL_LIMIT, PythonSession, hold
 from onetool.shared import NOTICE, PRINTED
@@ -933,10 +941,26 @@ class OneToolSandbox:
         current = Execution(gateway, state)
         persistent = gateway.config.model.session.enabled and not self.throwaway.get()
         # Names the session's earlier executions bound shadow a server, as in Python.
-        earlier = self.session(self.selected.get()).names if persistent else set()
+        held = self.session(self.selected.get()) if persistent else None
+        earlier = held.names if held else set()
         if tree and scope_catalog(gateway, tree, earlier):
             await current.ensure_catalog()
             gateway.preflight.validate(tree, current.checkable(), earlier)
+        if tree:
+            assert isinstance(tree, ast.Module)
+            source, refused = add_awaits(
+                source,
+                tree,
+                set(gateway.backends),
+                bound_names(tree) | earlier,
+                held.functions if held else set(),
+            )
+            if refused:
+                first = refused[0]
+                raise ToolError(
+                    f"Preflight line {first['line']}, column {first['column']}: "
+                    f"{first['message']}; nothing was run."
+                )
         current.upstream = (external_functions or {})["call_tool"]
         namespaces = current.namespaces()
         methods = {
@@ -969,7 +993,7 @@ class OneToolSandbox:
         }
 
         async def feed() -> Any:
-            if not persistent:
+            if held is None:
                 pool = await self.open()
                 async with pool.checkout(
                     limits=self.limits(persistent=False), script_name="submitted.py"
@@ -977,13 +1001,14 @@ class OneToolSandbox:
                     return await session.feed_run(
                         source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                     )
-            return await self.session(self.selected.get()).feed(
+            return await held.feed(
                 gateway.config.model.session.idle_seconds,
                 lambda session: session.feed_run(
                     source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
                 ),
                 state.capture,
                 bound_names(tree) if tree else set(),
+                async_functions(tree) if isinstance(tree, ast.Module) else set(),
             )
 
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.

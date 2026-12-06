@@ -46,6 +46,15 @@ return {"values": values}
 
 The result is `{"values": [12, 13]}`. A final expression works as well as `return`.
 
+`await` is optional in code that never uses it: with no `await`, no `async` block and no `asyncio` anywhere, OneTool adds `await` to every tool call before the code runs. Such calls run one after another, in the order written:
+
+```python
+total = alpha.add(a=2, b=3)
+return beta.add(a=total["value"], b=1)
+```
+
+That returns `{"value": 6}`. A call inside a `def` or `lambda` can't be awaited there, so that code is refused before anything runs; write `async def` and `await`. In code that does use `await`, OneTool adds it only to a statement that is just a call, and to a `return` of one at the top level. To run calls at the same time, write `await asyncio.gather(...)` as in [Run calls together](#run-calls-together).
+
 Arguments go by keyword or, in the order `detail="signatures"` shows, by position: `await alpha.add(2, 3)` is the same call. `await call_tool("alpha_add", {"a": 2, "b": 3})` takes the full `server_tool` name. Use it when a tool's name is a Python keyword or starts with an underscore.
 
 OneTool checks the code before anything runs. A misspelled tool or argument stops the whole submission, even when it is on the last line, and the error names the right spelling. The same check catches three common slips:
@@ -113,6 +122,19 @@ return totals
 ```
 
 The second call returns `{"seen": 1}`. Concurrent executions queue on the one session and share its names.
+
+A function defined with `async def` is kept too, and a later call may leave out `await`:
+
+```python
+async def plus_one(n):
+    return (await alpha.add(a=n, b=1))["value"]
+```
+
+```python
+return plus_one(41)
+```
+
+The second call returns `42`. Once the name is bound to anything else, a call to it is no longer awaited.
 
 The session is cleared by any of these, and the next result starts with a line saying why:
 
@@ -238,7 +260,7 @@ One deadline, `execution.timeout_seconds` (300 seconds by default), covers the w
 !!! warning "Never repeat a call whose outcome is unknown"
     If a call is cancelled, times out or loses its connection after it was sent, it may have happened. OneTool never retries it, and neither should the model, even for a call that looks read-only. Check the target's state, or ask its owner, before doing anything else.
 
-A call written without `await` counts too. Python starts it anyway and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported, so write `await` on every call.
+One case remains where OneTool cannot add `await`: code that uses `await` somewhere, and starts a call it never awaits, such as `task = alpha.add(a=1, b=2)` with no later `await task`. Python starts that call anyway and OneTool stops it when the code ends, so it may have run. The reply names each such call (`[Not awaited: alpha.add. ...]`) beside the returned value, and a returned value that holds such a call is an error rather than a result. Check the state first, then run the call again with `await`. A quick call that finishes before the code ends goes unreported.
 
 ## Images, resources and prompts
 

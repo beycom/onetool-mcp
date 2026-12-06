@@ -20,7 +20,7 @@ The inner FastMCP server applies native CodeMode. The outer server registers the
 
 Runtime ContextVars carry the execution deadline, the request ID for log correlation and the catalog permission and scope. Each call gets the smaller of the time left and its server's timeout. Monty owns compute and memory limits; CodeMode enforces the shared tool-call budget.
 
-`preflight.py` checks static references against the kept lists before the first call. The separate `check` tool uses the same lists and provisional CPython syntax, because Monty's public type checker rejects a valid top-level `return`. `discovery.py` implements `search`, `help` and the `ot` lookups over the kept lists.
+`preflight.py` checks static references against the kept lists before the first call, and adds `(await ...)` around tool calls and saved `async def` functions written without it (`add_awaits`), inserting text within lines so error line numbers still match. Nothing has run yet, so this is not a replay. The separate `check` tool uses the same lists and provisional CPython syntax, because Monty's public type checker rejects a valid top-level `return`. `discovery.py` implements `search`, `help` and the `ot` lookups over the kept lists.
 
 ## Operations and output
 

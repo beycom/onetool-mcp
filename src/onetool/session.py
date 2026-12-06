@@ -108,6 +108,8 @@ class PythonSession:
         self.notice: str | None = None
         # Every name an execution in this session may have bound, for preflight.
         self.names: set[str] = set()
+        # The names among them last bound by `async def`, so a call may leave out `await`.
+        self.functions: set[str] = set()
 
     @property
     def active(self) -> bool:
@@ -124,6 +126,7 @@ class PythonSession:
         close, self.close, self.handle = self.close, None, None
         self.started = self.used = None
         self.names = set()
+        self.functions = set()
         if close is not None:
             # Record why first: a cancellation can arrive as the close finishes.
             if reason:
@@ -161,9 +164,11 @@ class PythonSession:
         run: Callable[[AsyncMontySession], Awaitable[Any]],
         capture: Callable[[str, str], None],
         names: set[str],
+        functions: set[str],
     ) -> Any:
         """Run one execution in the session, discarding it when its state can't be trusted.
-        `names` are those the code binds; they stay in the session unless it is discarded."""
+        `names` are those the code binds; they stay in the session unless it is discarded.
+        `functions` are those among them bound only by `async def`."""
         # Concurrent executions queue on the one session and share its names.
         async with self.lock:
             handle = await self.ensure_session(idle)
@@ -203,3 +208,4 @@ class PythonSession:
             finally:
                 if self.handle is handle:
                     self.names |= names
+                    self.functions = (self.functions - names) | functions

@@ -68,21 +68,20 @@ async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -
         assert [item.text for item in awaited.content] == ['{"value":3}']
         added = runs("add")
 
-        # Assigned and never awaited: the value comes back, with the call named.
-        result = await execute(client, "x = alpha.add(a=1, b=2)\nreturn 1")
+        # In code that uses await or async, a call assigned and never awaited keeps the
+        # report: the value comes back, with the call named.
+        marker = "async def unused():\n    pass\n"
+        result = await execute(client, marker + "x = alpha.add(a=1, b=2)\nreturn 1")
         notice, value = (item.text for item in result.content)
         assert value == "1" and not result.is_error
         assert "Not awaited: alpha.add" in notice and "outcome is unknown" in notice
-        # A returned call, alone or inside a list or dict, is no result.
-        for code in [
-            "return alpha.add(a=1, b=2)",
-            "return [alpha.add(a=1, b=2), {'k': alpha.add(a=3, b=4)}]",
-        ]:
-            returned = await execute(client, code, raise_on_error=False)
-            text = returned.content[0].text
-            assert returned.is_error and "alpha.add" in text and "outcome is unknown" in text
-            assert "external_future" not in text
-        # OneTool never awaits or repeats one: none ran more than the code started.
+        # A call inside a returned list or dict is no result.
+        code = marker + "return [alpha.add(a=1, b=2), {'k': alpha.add(a=3, b=4)}]"
+        returned = await execute(client, code, raise_on_error=False)
+        text = returned.content[0].text
+        assert returned.is_error and "alpha.add" in text and "outcome is unknown" in text
+        assert "external_future" not in text
+        # OneTool never repeats one: none ran more than the code started.
         await asyncio.sleep(0.3)
         assert runs("add") - added <= 3
 
@@ -93,6 +92,66 @@ async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -
         await eventually(
             lambda: asyncio.sleep(0, runs("delay-start") == 1 == runs("delay-cancelled"))
         )
+
+
+async def test_calls_run_without_await(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+
+        def runs() -> int:
+            if not events.exists():
+                return 0
+            return [json.loads(line)["event"] for line in events.read_text().splitlines()].count(
+                "add"
+            )
+
+        async def value(code: str) -> Any:
+            result = await execute(client, code)
+            assert not result.is_error and "Not awaited" not in str(result.content), code
+            return json.loads(result.content[-1].text)
+
+        # Rule 1: no await anywhere, so every call is awaited in order, each run once.
+        chain = 'x = alpha.add(a=2, b=3)\ny = alpha.add(a=x["value"], b=1)\nreturn y'
+        assert await value(chain) == {"value": 6} and runs() == 2
+        assert await value("[alpha.add(a=n, b=1)['value'] for n in [1, 2]]") == [2, 3]
+        assert await value("alpha.add(a=1, b=1)") == {"value": 2}
+        # A call inside a def cannot be awaited there: refused, nothing run.
+        refused = await execute(
+            client, "def f():\n    return alpha.add(a=1, b=2)\nreturn 1", raise_on_error=False
+        )
+        text = refused.content[0].text
+        assert refused.is_error and "Preflight line 2" in text and "async def" in text
+        assert runs() == 5
+        # An error on a rewritten line names that line of the submitted code.
+        failed = await execute(
+            client, "a = 1\nb = alpha.add(a=1, b=2)['missing']", raise_on_error=False
+        )
+        assert failed.is_error and "line 2" in failed.content[0].text
+
+        # A saved async def is called without await; rebound to a plain function, it is not.
+        await execute(
+            client, "async def twice(n):\n    return (await alpha.add(a=n, b=n))['value']"
+        )
+        assert await value("return twice(4)") == 8
+        await execute(client, "def twice(n):\n    return n")
+        assert await value("return twice(3)") == 3
+
+        # Rule 2: with await elsewhere, only a bare statement call is awaited.
+        before = runs()
+        assert await value("alpha.add(a=1, b=1)\nreturn await alpha.add(a=2, b=2)") == {"value": 4}
+        assert runs() - before == 2
+        gather = (
+            "import asyncio\n"
+            "first, second = await asyncio.gather(alpha.add(a=1, b=2), alpha.add(a=3, b=4))\n"
+            "return [first, second]"
+        )
+        assert await value(gather) == [{"value": 3}, {"value": 7}]
+        assert await value("task = alpha.add(a=1, b=2)\nreturn await task") == {"value": 3}
+
+        checked = await client.call_tool("check", {"code": chain})
+        assert checked.data["valid"] is True
+        checked = await client.call_tool("check", {"code": "f = lambda: alpha.add(a=1, b=2)"})
+        assert checked.data["valid"] is False and "async def" in str(checked.data["errors"])
 
 
 async def test_dot_calls_preparation_names_and_print_hygiene(tmp_path: Path) -> None:
