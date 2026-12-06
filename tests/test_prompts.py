@@ -35,14 +35,14 @@ async def test_overrides_reach_the_client_and_reload_reports_them(tmp_path: Path
     data = {
         "instructions": "Mine: call {example}.",
         "help_rules": ["mine"],
-        "descriptions": {"execute": "Run code as {example}.", "onetool_get_status": "State."},
+        "descriptions": {"execute": 'Run code; {"result": value}.', "onetool_get_status": "State."},
         "servers": {"alpha": stdio(description="Fixture arithmetic")},
     }
     async with local(tmp_path, data) as (client, config, _):
-        assert client.instructions.startswith("Mine: call await alpha.<tool>(arg=value).")
+        assert client.instructions.startswith("Mine: call {example}.")  # Sent as written.
         assert "- alpha: Fixture arithmetic" in client.instructions
         tools = {tool.name: tool.description for tool in await client.list_tools()}
-        assert tools["execute"] == "Run code as await alpha.<tool>(arg=value)."
+        assert tools["execute"] == 'Run code; {"result": value}.'
         assert tools["onetool_get_status"] == "State."
         assert (await client.call_tool("help", {})).data["rules"] == ["mine"]
         data["descriptions"]["execute"] = "Changed."
@@ -65,3 +65,42 @@ def test_built_in_instructions_leave_room_for_the_server_list() -> None:
     instructions = GatewayConfig(version=4, servers={}).instructions
     assert len(instructions) <= 1000, len(instructions)
     assert "skill" not in instructions
+
+
+async def test_the_call_example_is_fixed_and_disabled_servers_are_named(tmp_path: Path) -> None:
+    configs = {
+        "mixed": {
+            "on": stdio(description="Fixture arithmetic"),
+            "off": stdio(enabled=False, description="Never listed", instructions="Hidden."),
+            "spare": stdio(enabled=False),
+        },
+        "all-disabled": {"off": stdio(enabled=False), "spare": stdio(enabled=False)},
+        "none": {},
+    }
+    texts = {}
+    for name, servers in configs.items():
+        async with local(tmp_path / name, {"servers": servers}) as (client, _, _):
+            tools = {tool.name: tool.description for tool in await client.list_tools()}
+            usage = (await client.call_tool("help", {})).data["usage"]
+            instructions = client.instructions or ""
+            texts[name] = (instructions.split("\n\n")[0], tools["execute"], usage)
+            for text in texts[name]:
+                assert "foo" in text.split("await foo.<tool>(arg=value)")[0]
+            if name == "mixed":
+                assert "- on: Fixture arithmetic" in instructions
+                assert instructions.endswith("\n\nDisabled: off, spare")
+                assert "Never listed" not in instructions and "Hidden." not in instructions
+            if name == "all-disabled":
+                assert "Servers:" not in instructions
+                assert instructions.endswith("\n\nDisabled: off, spare")
+            if name == "none":
+                assert "Disabled:" not in instructions and "Servers:" not in instructions
+                nameless = await client.call_tool(
+                    "onetool_servers", {"action": "enable"}, raise_on_error=False
+                )
+                assert 'such as name="foo"' in str(nameless.content)
+                placeholder = await client.call_tool(
+                    "check", {"code": "return await server.add(a=1)"}, raise_on_error=False
+                )
+                assert "write await foo.<tool>(...)" in str(placeholder.content)
+    assert texts["mixed"] == texts["all-disabled"] == texts["none"]

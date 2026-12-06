@@ -1,9 +1,8 @@
 # OneTool's built-in prompts. This is an include file, not a config of its own, so
 # check-config on it alone fails. Include it and edit what you want to change:
 #   include: [prompts.yaml]
-# {example} becomes a call line with one of your server names.
 instructions: |-
-  The configured MCP servers' tools are not listed; call them from Python in execute as {example}: the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.describe_tool look things up. help shows servers and their state, onetool_servers controls them, onetool_get_status diagnoses, and onetool_results reads stored output. Never replay unknown outcomes.
+  The configured MCP servers' tools are not listed; call them from Python in execute. For a server named foo, write await foo.<tool>(arg=value): the server name, a dot, then the tool name as search shows it. One search returns each tool's exact call line and what it returns; then do the whole job in one execute, returning only the answer. Inside execute, ot.search, ot.help and ot.describe_tool look things up. help shows servers and their state, onetool_servers controls them, onetool_get_status diagnoses, and onetool_results reads stored output. Never replay unknown outcomes.
 help_rules:
   - return selects the answer; print is for diagnostics, captured and bounded
   - await ot.search, ot.help, ot.list_tools, ot.describe_tool, ot.list_servers and ot.get_status inside execute too
@@ -12,7 +11,7 @@ help_rules:
   - never replay a call whose outcome is unknown
 descriptions:
   execute: |-
-    Run Python that calls the configured MCP servers' tools as `{example}`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages, and no `io` (csv reads a list of lines); no subclassing of built-in types, super(), method decorators, yield or del.
+    Run Python that calls the configured MCP servers' tools. For a server named `foo`, write `await foo.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by keyword, or by position in the order search shows. `await call_tool(name, arguments)` takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and `ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back wrapped as {"result": value}. `return` selects the answer, so loop, join and filter here and return only what is needed; `print` is for diagnostics. Names persist between calls unless `reset` is true. To look at unfamiliar data first, cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. This is Monty, a Python subset: no files, environment, network, subprocesses or third-party packages, and no `io` (csv reads a list of lines); no subclassing of built-in types, super(), method decorators, yield or del.
   search: |-
     Find tools by task. Each hit carries the exact line to write in execute.
   help: |-

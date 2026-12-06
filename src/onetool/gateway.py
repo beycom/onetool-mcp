@@ -109,11 +109,7 @@ class Descriptions(Transform):
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         texts = self.gateway.config.model.descriptions
         return [
-            tool.model_copy(
-                update={
-                    "description": texts[tool.name].replace("{example}", self.gateway.example())
-                }
-            )
+            tool.model_copy(update={"description": texts[tool.name]})
             if tool.name in texts
             else tool
             for tool in tools
@@ -468,7 +464,7 @@ class Gateway:
                         self.discovery.help_factory,
                         self.preflight.factory,
                     ],
-                    execute_description=EXECUTE_DESCRIPTION.replace("{example}", self.example()),
+                    execute_description=EXECUTE_DESCRIPTION,
                     max_tool_calls=execution.max_tool_calls,
                     wall_clock_timeout_secs=execution.timeout_seconds,
                 ),
@@ -595,29 +591,28 @@ class Gateway:
         except RuntimeError:
             pass  # No request in flight, so only listen streams hear it.
 
-    def example(self) -> str:
-        """A call line with a real configured server name, never the word `server`."""
-        names = [name for name, backend in self.backends.items() if backend.enabled]
-        return f"await {names[0] if names else 'github'}.<tool>(arg=value)"
-
     def call_form(self) -> str:
         return (
-            f"{self.example()}, with the server name, a dot and the tool name as search shows "
-            "it; await call_tool(exact_name, arguments) for names that are not Python names"
+            "for a server named foo: await foo.<tool>(arg=value), with the server name, a dot "
+            "and the tool name as search shows it; await call_tool(exact_name, arguments) for "
+            "names that are not Python names"
         )
 
     def instructions(self) -> str:
-        text = self.config.model.instructions.replace("{example}", self.example())
+        servers = self.config.model.servers
+        text = self.config.model.instructions
         lines = [
             f"- {name}: {server.description}" if server.description else f"- {name}"
-            for name, server in self.config.model.servers.items()
+            for name, server in servers.items()
             if server.enabled
         ]
         if lines:
             text += "\n\nServers:\n" + "\n".join(lines)
+        if disabled := [name for name, server in servers.items() if not server.enabled]:
+            text += "\n\nDisabled: " + ", ".join(disabled)
         sections = [
             f"## {name}\n{server.instructions}"
-            for name, server in self.config.model.servers.items()
+            for name, server in servers.items()
             if server.enabled and server.instructions
         ]
         return cast(

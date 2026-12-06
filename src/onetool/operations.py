@@ -178,7 +178,7 @@ class Operations:
             return {"servers": await every[action]()}
         if name not in gateway.backends:
             if name is None:
-                example = next(iter(gateway.backends), "github")
+                example = next(iter(gateway.backends), "foo")
                 raise ToolError(f'{action} needs a server name, such as name="{example}"')
             raise ToolError("Unknown server; configured names: " + ", ".join(gateway.backends))
         if action == "describe":

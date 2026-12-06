@@ -60,8 +60,9 @@ async def test_names_are_the_published_name_cleaned_after_rename_tools(tmp_path:
         assert detail.data["renamed"]["get_page"] == "acme_getPage"
         overview = (await client.call_tool("help", {})).structured_content
         # Compact JSON bytes: 1,225 before the overview left out renames and status detail;
-        # 817 with raw's two rule warnings; 919 with the rule for undeclared returns.
-        assert len(json.dumps(overview, separators=(",", ":"))) <= 950
+        # 817 with raw's two rule warnings; 919 with the rule for undeclared returns; 968 with
+        # the usage line saying foo is a made-up server name.
+        assert len(json.dumps(overview, separators=(",", ":"))) <= 1000
         python = await execute(client, 'return await ot.describe_tool("acme.get_page")')
         assert python.data["original_name"] == "acme_getPage"
         assert python.data["call"] == "await acme.get_page()"
@@ -227,10 +228,10 @@ async def test_marks_search_filter_and_server_lines(tmp_path: Path) -> None:
     async with local(tmp_path, {"servers": servers}) as (client, _, _):
         assert "- acme: Pages, read and delete" in client.instructions
         assert "Never listed" not in client.instructions
-        assert "await acme.<tool>(arg=value)" in client.instructions
+        assert "await foo.<tool>(arg=value)" in client.instructions
         assert "server.tool" not in client.instructions
         tools = {tool.name: tool for tool in await client.list_tools()}
-        assert "await acme.<tool>(arg=value)" in (tools["execute"].description or "")
+        assert "await foo.<tool>(arg=value)" in (tools["execute"].description or "")
         hits = (await client.call_tool("search", {"query": "page"})).data["tools"]
         marks = {hit["name"]: hit.get("marks", []) for hit in hits}
         assert marks["acme_delete_page"] == ["destructive"]

@@ -386,9 +386,12 @@ OWN_TOOLS = (
 
 class GatewayConfig(StrictModel):
     env: dict[str, Text] = Field(default_factory=dict)
+    # The call form uses a made-up server, `foo`, and says so: a config name made the text
+    # depend on server order and `enabled`, and the server lines give the real names.
     instructions: str = (
-        "The configured MCP servers' tools are not listed; call them from Python in execute "
-        "as {example}: the server name, a dot, then the tool name as search shows it. One "
+        "The configured MCP servers' tools are not listed; call them from Python in execute. "
+        "For a server named foo, write await foo.<tool>(arg=value): the server name, a dot, "
+        "then the tool name as search shows it. One "
         "search returns each tool's exact call line and what it returns; then do the whole job "
         "in one execute, returning only the answer. Inside execute, ot.search, ot.help and "
         "ot.describe_tool look things up. help shows servers and their state, onetool_servers "

@@ -59,7 +59,7 @@ def call_form(name: str, servers: set[str]) -> tuple[str, str | None] | None:
     if name in LOOKUPS and name not in servers:
         return f"inside execute, {name} is an ot lookup: write await ot.{name}(...)", None
     if name == "server" and name not in servers:
-        example = min(servers) if servers else "github"
+        example = min(servers) if servers else "foo"
         return (
             "`server` stands for a configured server name ("
             + ", ".join(sorted(servers))

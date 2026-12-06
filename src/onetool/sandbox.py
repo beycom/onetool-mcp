@@ -53,9 +53,9 @@ if TYPE_CHECKING:
 FORMATS = frozenset({"json", "json-indent", "yaml", "yaml-block", "text"})
 
 EXECUTE_DESCRIPTION = (
-    "Run Python that calls the configured MCP servers' tools as `{example}`: the server name, "
-    "a dot, then the tool name; arguments by keyword, or by position in the order search "
-    "shows. `await call_tool(name, arguments)` "
+    "Run Python that calls the configured MCP servers' tools. For a server named `foo`, write "
+    "`await foo.<tool>(arg=value)`: the server name, a dot, then the tool name; arguments by "
+    "keyword, or by position in the order search shows. `await call_tool(name, arguments)` "
     "takes an exact name, and `await call_tools([...])` a batch. One `search` call first gives "
     "each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and "
     "`ot.describe_tool` do the same inside this code. A typed scalar, string or list comes back "

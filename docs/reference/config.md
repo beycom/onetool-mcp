@@ -160,11 +160,11 @@ Includes resolve from the declaring file, depth first in the listed order, and t
 
 OneTool's instructions and its tools' descriptions are the first thing the model reads, and both can be replaced:
 
-- `instructions` replaces the built-in instructions. OneTool still adds one line per enabled server and each server's own `instructions`.
+- `instructions` replaces the built-in instructions. OneTool still adds one line per enabled server, each enabled server's own `instructions` and a line naming the disabled servers.
 - `descriptions` replaces the description of `execute`, `search`, `help`, `check`, `onetool_get_status`, `onetool_reload`, `onetool_servers` or `onetool_results`.
 - `help_rules` replaces the list of rules the `help` overview shows. The model reads it only when it calls `help`, so it suits longer guidance than the instructions, which every session pays for.
 
-In `instructions` and `descriptions`, `{example}` becomes a call line with one of your server names. `examples/prompts.yaml` in the checkout holds the built-in texts, and a test keeps it current. Copy it beside your config, include it and edit what you want:
+Both are sent as written. The built-in texts show the call form with a made-up server, `await foo.<tool>(arg=value)`, and say so; the server lines give the real names. `examples/prompts.yaml` in the checkout holds the built-in texts, and a test keeps it current. Copy it beside your config, include it and edit what you want:
 
 ```yaml
 version: 4
