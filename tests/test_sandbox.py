@@ -140,6 +140,14 @@ async def test_calls_run_without_await(tmp_path: Path) -> None:
         )
         assert failed.is_error and "line 2" in failed.content[0].text
 
+        # A coroutine of the code's own function reaching the answer never ran: an error.
+        await execute(client, "async def adds():\n    return await alpha.add(a=1, b=1)")
+        before = runs()
+        for code in ["a2 = adds\nreturn a2()", "a2 = adds\nreturn {'k': [a2()]}"]:
+            held = await execute(client, code, raise_on_error=False)
+            text = held.content[0].text
+            assert held.is_error and "adds(...)" in text and "never ran" in text, text
+        assert runs() == before
         # A saved async def is called without await; rebound to a plain function, it is not.
         await execute(
             client, "async def twice(n):\n    return (await alpha.add(a=n, b=n))['value']"

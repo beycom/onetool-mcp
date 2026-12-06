@@ -360,16 +360,23 @@ NOTICES = 256
 
 # How Monty shows a host call the code never awaited, as a value (pydantic/monty#172).
 FUTURE = re.compile(r"<coroutine external_future\(\d+\)>")
+# Monty returns a coroutine of the code's own async function as its repr.
+COROUTINE = re.compile(r"<coroutine object ([\w.]+)>")
+
+
+def strings(value: Any) -> list[str]:
+    """Every string in a returned value, keys included."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for key, item in value.items() for text in strings(key) + strings(item)]
+    if isinstance(value, list | tuple):
+        return [text for item in value for text in strings(item)]
+    return []
 
 
 def holds_future(value: Any) -> bool:
-    if isinstance(value, str):
-        return FUTURE.search(value) is not None
-    if isinstance(value, dict):
-        return any(holds_future(key) or holds_future(item) for key, item in value.items())
-    if isinstance(value, list | tuple):
-        return any(holds_future(item) for item in value)
-    return False
+    return any(FUTURE.search(text) for text in strings(value))
 
 
 def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
@@ -388,6 +395,21 @@ def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
                 f"The returned value holds a call made without `await` ({named or 'a host call'}); "
                 "nothing it would return is shown. It may have run, so its outcome is unknown: "
                 "check before running it again, with `await`."
+            ),
+            is_error=True,
+        )
+    coroutines = [
+        match.group(1)
+        for text in ([] if isinstance(result, ToolResult) else strings(result))
+        if (match := COROUTINE.fullmatch(text))
+    ]
+    if coroutines:
+        # A coroutine runs only when awaited, so this one never ran: nothing to check.
+        state.value = None
+        return ToolResult(
+            content=(
+                f"The returned value holds {', '.join(sorted(set(coroutines)))}(...) called "
+                "without `await`, so it never ran. Write `await` before the call."
             ),
             is_error=True,
         )

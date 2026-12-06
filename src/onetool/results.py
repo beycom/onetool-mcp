@@ -43,7 +43,10 @@ ACTIONS = {
     "read": "Lines of a stored result: offset, limit (default 100, at most 500) or tail",
     "grep": "Lines matching a regular expression, with optional context lines",
     "slice": 'Lines "N:M", Markdown section "#N", or the section whose heading contains the text',
-    "outline": "Markdown headings, or the keys, types and sizes of structured data",
+    "outline": (
+        "Markdown headings, or the keys, types and sizes of structured data "
+        "or of a list's first record"
+    ),
     "query": "A JMESPath expression over stored JSON or YAML",
     "append": "Add text to a stored result, keeping its handle",
     "list": "Every handle of this client, with format and source",
@@ -501,20 +504,23 @@ class ResultFiles:
             value = self._typed(entry, envelope)
         except ToolError:
             return []
-        if isinstance(value, list):
-            return [{"key": "[array]", "type": "list", "size": len(value)}]
-        return (
-            [
+
+        def fields(record: dict[Any, Any], prefix: str = "") -> list[dict[str, Any]]:
+            return [
                 {
-                    "key": str(key),
+                    "key": prefix + str(key),
                     "type": type(item).__name__,
                     **({"size": len(item)} if isinstance(item, dict | list) else {}),
                 }
-                for key, item in list(value.items())[:500]
+                for key, item in list(record.items())[:500]
             ]
-            if isinstance(value, dict)
-            else []
-        )
+
+        if isinstance(value, list):
+            # A list of records also shows the first record's keys, so a query can be written
+            # without reading the raw lines first.
+            first = value[0] if value and isinstance(value[0], dict) else {}
+            return [{"key": "[array]", "type": "list", "size": len(value)}, *fields(first, "[*].")]
+        return fields(value) if isinstance(value, dict) else []
 
     def _grep(
         self,

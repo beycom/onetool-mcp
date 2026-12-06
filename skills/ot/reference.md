@@ -160,7 +160,7 @@ Python only.
 | `read` | `results.read(handle)` | `onetool_read_results` | Lines of a stored result: offset, limit (default 100, at most 500) or tail |
 | `grep` | `results.grep(handle, pattern)` | `onetool_read_results` | Lines matching a regular expression, with optional context lines |
 | `slice` | `results.slice(handle, select)` | `onetool_read_results` | Lines "N:M", Markdown section "#N", or the section whose heading contains the text |
-| `outline` | `results.outline(handle)` | `onetool_read_results` | Markdown headings, or the keys, types and sizes of structured data |
+| `outline` | `results.outline(handle)` | `onetool_read_results` | Markdown headings, or the keys, types and sizes of structured data or of a list's first record |
 | `query` | `results.query(handle, expression)` | `onetool_read_results` | A JMESPath expression over stored JSON or YAML |
 | `append` | `results.append(handle, value)` | Python only | Add text to a stored result, keeping its handle |
 | `list` | `results.list()` | `onetool_read_results` | Every handle of this client, with format and source |

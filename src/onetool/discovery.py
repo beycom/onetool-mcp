@@ -559,10 +559,17 @@ class Discovery:
         return [self.tool_detail(tool, detail) for _, tool in found]
 
     async def describe_tool(self, name: str) -> dict[str, Any]:
-        tool = self.known().get(self.resolve(name))
+        resolved = self.resolve(name)
+        tool = self.known().get(resolved)
+        if tool is None and self.gateway.server_of(resolved) is not None:
+            # A server not read yet is read, as search does; one that cannot be read (a
+            # login, a failure) is named with its state rather than called unknown.
+            tool = (await self.read_all_tools()).get(resolved)
         if tool is None:
             raise LookupError(
-                f"Unknown tool {name}; await ot.list_tools() or await ot.search(words) finds names"
+                self.missing(resolved)
+                or f"Unknown tool {name}; "
+                "await ot.list_tools() or await ot.search(words) finds names"
             )
         return cast(dict[str, Any], self.tool_detail(tool, "full"))
 

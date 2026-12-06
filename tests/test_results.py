@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
-from test_gateway import connected, execute, runtime_of, stdio
+from test_gateway import connected, execute, local, runtime_of, stdio
 
 from onetool.results import ResultFiles, encoded
 
@@ -564,3 +564,19 @@ async def test_results_actions_split_by_risk_and_all_stay_in_python(tmp_path: Pa
         assert gone.is_error and "Handle deleted" in str(gone.content)
         purged = await execute(client, "return await results.purge()")
         assert purged.data == {"deleted": 1}
+
+
+async def test_outline_of_a_list_of_records_shows_the_first_records_keys(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
+        code = (
+            'rows = [{"sha": "a1", "files": ["x", "y"], "stats": {"add": 1}} for _ in range(100)]\n'
+            "saved = await results.write(rows)\n"
+            'return await results.outline(saved["handle"])'
+        )
+        outline = json.loads((await execute(client, code)).content[-1].text)["sections"]
+        assert outline == [
+            {"key": "[array]", "type": "list", "size": 100},
+            {"key": "[*].sha", "type": "str"},
+            {"key": "[*].files", "type": "list", "size": 2},
+            {"key": "[*].stats", "type": "dict", "size": 1},
+        ]

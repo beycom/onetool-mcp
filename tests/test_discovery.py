@@ -156,3 +156,22 @@ async def test_help_reads_what_the_servers_tool_no_longer_does(tmp_path: Path) -
                 "onetool_manage_servers", {"action": action, "name": "alpha"}, raise_on_error=False
             )
             assert gone.is_error and "enable, disable, restart, refresh" in str(gone.content)
+
+
+async def test_describe_tool_reads_an_unread_server_and_names_an_unavailable_one(
+    tmp_path: Path,
+) -> None:
+    servers = {
+        "alpha": stdio(),
+        "off": stdio(enabled=False),
+        "broken": {"command": str(tmp_path / "no-such-server")},
+    }
+    async with local(tmp_path, {"servers": servers}) as (client, _, _):
+        described = await execute(client, 'return await ot.describe_tool("alpha.add")')
+        assert not described.is_error and "alpha.add" in described.content[-1].text
+        for name, state in [("off.add", "disabled"), ("broken.add", "Server broken is")]:
+            failed = await execute(
+                client, f'return await ot.describe_tool("{name}")', raise_on_error=False
+            )
+            text = failed.content[-1].text
+            assert failed.is_error and state in text and "Unknown tool" not in text, text
