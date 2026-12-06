@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import anyio
 from fastmcp import FastMCP
 from fastmcp.client.auth import OAuth
+from fastmcp.client.oauth_callback import OAuthCallbackResult, create_oauth_callback_server
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.mcp_config import MCPConfig
@@ -40,6 +41,7 @@ from fastmcp.tools import Tool, ToolResult
 from key_value.aio.stores.keyring import KeyringStore
 from mcp import types as mt
 from mcp.client.stdio import get_default_environment
+from mcp.shared.auth import AuthorizationCodeResult
 from mcp.shared.exceptions import MCPError
 
 from onetool.cache import LISTINGS, ToolCache, fingerprint, return_shape
@@ -229,8 +231,12 @@ async def run_on_close(closer: Closer) -> str:
     return "success" if code == 0 else "failure"
 
 
-# Seconds an explicit enable, restart or refresh may spend on a browser login.
+# Seconds an explicit enable, restart or refresh waits for the browser approval; the call
+# gets LOGIN_GRACE more for registration and the token exchange around it.
 LOGIN_SECONDS = 300
+LOGIN_GRACE = 30
+# The OAuth callback listener's host, as FastMCP's default; OneTool passes it explicitly.
+CALLBACK_HOST = "localhost"
 # A CLI lookup with no gateway running reads only saved tool lists; this server has none.
 NOT_READ = "tools not read yet; run onetool execute, or connect a client, to read them"
 
@@ -301,6 +307,57 @@ class LoginGuard(OAuth):
             )
             raise NeedsLogin(self.backend.login_message())
         await super().redirect_handler(authorization_url)
+
+    async def callback_handler(self) -> AuthorizationCodeResult:
+        """Wait for the browser approval on the callback listener, then always close it.
+
+        Stand-in for a FastMCP gap: its callback_handler stops the listener with
+        `should_exit` and a 0.1 s sleep in a `finally`, which a cancellation interrupts, so
+        the port stays bound and the next login cannot start. Both OneTool's call deadline
+        and a caller that went away cancel it. This one waits for the shutdown, shielded.
+        Upgrade check: delete it when FastMCP's callback_handler finishes the listener's
+        shutdown under cancellation."""
+        result, ready = OAuthCallbackResult(), anyio.Event()
+        server = create_oauth_callback_server(
+            port=self.redirect_port,
+            host=CALLBACK_HOST,
+            server_url=self.mcp_url,
+            result_container=result,
+            result_ready=ready,
+        )
+
+        async def serve() -> None:
+            try:
+                await server.serve()
+            except SystemExit:  # uvicorn exits when it cannot bind its port.
+                raise OSError(
+                    f"{self.backend.name}: the login's callback port {self.redirect_port} is in use"
+                ) from None
+
+        serving = asyncio.create_task(serve())
+        approved = asyncio.create_task(ready.wait())
+        try:
+            await asyncio.wait(
+                {serving, approved}, timeout=LOGIN_SECONDS, return_when="FIRST_COMPLETED"
+            )
+            if not ready.is_set():
+                if serving.done():
+                    serving.result()  # The listener could not start.
+                raise NeedsLogin(
+                    f"{self.backend.name}: the browser login was not approved within "
+                    f"{LOGIN_SECONDS:g} seconds; "
+                    f'onetool_manage_servers(action="enable", name="{self.backend.name}") '
+                    "starts a new one"
+                )
+            if result.error or result.code is None:
+                raise result.error or NeedsLogin(f"{self.backend.name}: the login sent no code")
+            return AuthorizationCodeResult(code=result.code, state=result.state, iss=result.iss)
+        finally:
+            approved.cancel()
+            server.should_exit = True
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({serving}, timeout=5)  # Closes the listener first.
+            serving.cancel()
 
 
 class MetadataClient(StatefulProxyClient[Any]):
@@ -557,7 +614,9 @@ class Backend:
         self.former: dict[str, str] = {}  # any earlier spelling -> new name
         self.observed_at: float | None = None
         self.listing = asyncio.Lock()
-        self.allow_login = False  # Only an explicit enable, restart or refresh signs in.
+        # Only an explicit enable, restart or refresh signs in. A count, not a flag: a call
+        # its caller abandoned may still be unwinding when the retry starts its login.
+        self.logins = 0
         self.cache = ToolCache(self.loaded_config.runtime, name)
         self.cached: dict[str, Any] | None = None  # The cache the kept list came from, if any
         self.returns: dict[str, str | None] = {}  # Return shapes of cached tools, by full name
@@ -671,6 +730,7 @@ class Backend:
                         mcp_url=config.url,
                         scopes=config.auth.scopes,
                         token_storage=oauth_storage(self.name),
+                        callback_host=CALLBACK_HOST,
                     )
                     oauth.backend = self
                     self.oauth = target["auth"] = oauth
@@ -948,14 +1008,18 @@ class Backend:
         if count is not None:
             self.tool_count = count
 
+    @property
+    def allow_login(self) -> bool:
+        return self.logins > 0
+
     @contextmanager
     def signing_in(self, login: bool = True) -> Iterator[None]:
         """Only an explicit enable, restart or refresh may start a browser login."""
-        self.allow_login = login
+        self.logins += login
         try:
             yield
         finally:
-            self.allow_login = False
+            self.logins -= login
 
     async def drain(self, seconds: float, *, reopen: bool = True) -> None:
         """Stop new calls, let running ones finish for `seconds`, cancel the rest (their
@@ -1106,7 +1170,7 @@ class BackendCalls(Middleware):
     def timeout(self) -> float:
         timeout = self.backend.config.timeout_seconds
         if self.backend.allow_login:
-            timeout = max(timeout, LOGIN_SECONDS)
+            timeout = max(timeout, LOGIN_SECONDS + LOGIN_GRACE)
         deadline = self.backend.gateway.deadline.get()
         return min(timeout, max(0, deadline - time.monotonic())) if deadline else timeout
 

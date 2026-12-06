@@ -66,7 +66,7 @@ Codex builds the model's first tool list after a 1-second grace period, and a fi
 
 ## A server needs a login
 
-The server signs in through the browser and has no stored login. OneTool never opens a browser on its own. When you are ready to sign in, call `onetool_manage_servers` with `"action": "enable"` and the server's name; the login has 300 seconds to finish. If it fails with a storage error, OneTool could not use a secure keyring. It stores logins in the macOS Keychain and refuses a keyring chain that includes plaintext storage.
+The server signs in through the browser and has no stored login. OneTool never opens a browser on its own. When you are ready to sign in, call `onetool_manage_servers` with `"action": "enable"` and the server's name; the login has 300 seconds to finish. If nobody approves it in time, or the call is abandoned, OneTool closes the login's callback listener and the error says so; enable again to start a new login. If it fails with a storage error, OneTool could not use a secure keyring. It stores logins in the macOS Keychain and refuses a keyring chain that includes plaintext storage.
 
 ## Authentication fails
 

@@ -23,12 +23,15 @@ from fastmcp import Client
 from fastmcp.client.auth import OAuth
 from key_value.aio.stores.keyring import KeyringStore
 from mcp.shared.auth import AuthorizationCodeResult
+from mcp.shared.exceptions import MCPError
 from test_gateway import (
     FIXTURE,
     config_yaml,
     connected,
+    eventually,
     execute,
     http_fixture,
+    local,
     plain_secrets,
     stdio,
 )
@@ -387,3 +390,61 @@ def test_check_config_warns_about_settings_without_effect(tmp_path: Path) -> Non
     assert "Warning: servers.quiet: no description" in result.stderr
     assert "Warning: servers.quiet.listing: has no effect outside proxy mode" in result.stderr
     assert "servers.said" not in result.stderr.split("Warning:", 1)[-1]
+
+
+# The store OneTool itself uses; upstream marks it unstable.
+@pytest.mark.filterwarnings("ignore:A configured store is unstable:UserWarning")
+async def test_an_unapproved_login_frees_its_callback_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody approves the browser login. Whether the login deadline ends it or the caller
+    gives up first, the callback listener closes and the next enable starts a new login."""
+    import socket
+    import webbrowser
+
+    import onetool.backend
+
+    sys.path.insert(0, str(FIXTURE.parent))
+    from keyring_backend import MemoryKeyring  # type: ignore[import-not-found]
+
+    previous = keyring.get_keyring()
+    keyring.set_keyring(MemoryKeyring())
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url, *_, **__: opened.append(url) or True)
+    monkeypatch.setattr(onetool.backend, "LOGIN_SECONDS", 2)
+    monkeypatch.setattr(onetool.backend, "LOGIN_GRACE", 2)
+
+    def listening() -> bool:
+        port = urlsplit(parse_qs(urlsplit(opened[-1]).query)["redirect_uri"][0]).port
+        with socket.socket() as probe:
+            return probe.connect_ex(("127.0.0.1", port)) == 0
+
+    script = FIXTURE.parent / "oauth_server.py"
+    try:
+        async with http_fixture(
+            "--expiry", "3600", "--events", str(tmp_path / "e.jsonl"), script=script
+        ) as port:
+            wiki = {
+                "url": f"http://127.0.0.1:{port}/mcp",
+                "auth": {"type": "oauth"},
+                "timeout_seconds": 1,
+            }
+            enable = {"action": "enable", "name": "wiki"}
+            async with local(tmp_path, {"servers": {"wiki": wiki}}) as (client, _, _):
+                # The caller gives up before the login deadline.
+                with pytest.raises(MCPError, match="timed out"):
+                    await client.call_tool("onetool_manage_servers", enable, timeout=1)
+                await eventually(lambda: asyncio.sleep(0, not listening()))
+                # The login deadline passes: a new login, then a clear error.
+                timed_out = (await client.call_tool("onetool_manage_servers", enable)).data
+                state = (timed_out.get("state"), timed_out.get("last_error"))
+                assert len(opened) == 2 and not listening(), state
+                error = timed_out["last_error"]
+                assert "wiki: the browser login was not approved within 2 seconds" in error
+                assert 'onetool_manage_servers(action="enable", name="wiki")' in error
+                assert "code=" not in error and "state=" not in error
+                await client.call_tool("onetool_manage_servers", enable)
+                assert len(opened) == 3, "each enable starts its own login"
+    finally:
+        keyring.set_keyring(previous)
+        sys.path.remove(str(FIXTURE.parent))
