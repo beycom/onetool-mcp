@@ -28,6 +28,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - `argument_detail: full` lists every argument in search hits, with its type, whether it is required or its default, and its meaning.
 - The `ot` namespace (`ot.search`, `ot.help`, `ot.list_tools`, `ot.describe_tool`, `ot.list_servers`, `ot.get_status`, `ot.get_usage`) answers lookups inside Python.
 - Results over the inline cap are saved under `runtime/<config>/results/` beside the config and come back as a receipt with a handle, read with `onetool_read_results` (marked read-only) or `results` in Python. `onetool_manage_results` deletes or purges them; `results.write` and `results.append` are Python only. A large `results.write` is prepared off the event loop, an append keeps the handle's owner, and an evicted or deleted handle says which.
+- A receipt for a dict or list carries an `outline` of its keys, types and sizes (a list's length and first record's keys), with a 512-byte preview beside it, so a query needs no second look. A text receipt is unchanged.
 
 ### Shaping what the model sees
 

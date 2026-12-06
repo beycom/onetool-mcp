@@ -113,8 +113,33 @@ GONE = {
     "saved elsewhere still reads. Do not rerun the call.",
 }
 
-# A stored result's preview: enough to see its shape, never most of the inline cap.
+# A stored result's preview: enough to see its shape, never most of the inline cap. Beside an
+# outline, which shows the shape already, the preview is shorter.
 PREVIEW_BYTES = 2048
+OUTLINED_PREVIEW_BYTES = 512
+# A receipt's outline: the first entries of what results.outline returns.
+RECEIPT_OUTLINE_ENTRIES = 40
+
+
+def shape(value: Any) -> list[dict[str, Any]]:
+    """Keys, types and sizes of a dict, or of a list and its first record; else nothing."""
+
+    def fields(record: dict[Any, Any], prefix: str = "") -> list[dict[str, Any]]:
+        return [
+            {
+                "key": prefix + str(key),
+                "type": type(item).__name__,
+                **({"size": len(item)} if isinstance(item, dict | list) else {}),
+            }
+            for key, item in list(record.items())[:500]
+        ]
+
+    if isinstance(value, list):
+        # A list of records also shows the first record's keys, so a query can be written
+        # without reading the raw lines first.
+        first = value[0] if value and isinstance(value[0], dict) else {}
+        return [{"key": "[array]", "type": "list", "size": len(value)}, *fields(first, "[*].")]
+    return fields(value) if isinstance(value, dict) else []
 
 
 class ResultFiles:
@@ -289,9 +314,24 @@ class ResultFiles:
                 "results.read(handle) or your file tools."
             ),
         }
+        # Structured data carries its outline, so a query needs no second round trip.
+        structured = native if isinstance(native, dict | list) else result.structured_content
+        outline = shape(structured)[:RECEIPT_OUTLINE_ENTRIES]
+        if outline:
+            receipt["outline"] = outline
+            receipt["message"] = (
+                "Completed; do not repeat the call. The outline shows its shape; read it with "
+                "onetool_read_results, results.query(handle, expression) or your file tools."
+            )
         # Serialized JSON escaping and the receipt itself count toward the inline cap. A deep
-        # config folder makes the path long; at a small cap, the hash and message go first.
+        # config folder makes the path long; at a small cap, the outline, then the hash and
+        # message go first.
         bounded = self.receipt(receipt, "", result.is_error)
+        while receipt.get("outline") and len(encoded(bounded)) > self.cap:
+            receipt["outline"] = receipt["outline"][: len(receipt["outline"]) // 2]
+            if not receipt["outline"]:
+                del receipt["outline"]
+            bounded = self.receipt(receipt, "", result.is_error)
         for optional in ("sha256", "message"):
             if len(encoded(bounded)) <= self.cap:
                 break
@@ -300,7 +340,8 @@ class ResultFiles:
         # The preview shows the returned value, not the MCP envelope around it with its
         # print output and notices; a server's own result has only the envelope.
         shown = raw if native is None else preview_bytes(native)
-        low, high = 0, min(len(shown), self.cap, PREVIEW_BYTES)
+        limit = OUTLINED_PREVIEW_BYTES if "outline" in receipt else PREVIEW_BYTES
+        low, high = 0, min(len(shown), self.cap, limit)
         while low <= high:
             middle = (low + high) // 2
             candidate = self.receipt(
@@ -501,26 +542,9 @@ class ResultFiles:
                         break
             return headings
         try:
-            value = self._typed(entry, envelope)
+            return shape(self._typed(entry, envelope))
         except ToolError:
             return []
-
-        def fields(record: dict[Any, Any], prefix: str = "") -> list[dict[str, Any]]:
-            return [
-                {
-                    "key": prefix + str(key),
-                    "type": type(item).__name__,
-                    **({"size": len(item)} if isinstance(item, dict | list) else {}),
-                }
-                for key, item in list(record.items())[:500]
-            ]
-
-        if isinstance(value, list):
-            # A list of records also shows the first record's keys, so a query can be written
-            # without reading the raw lines first.
-            first = value[0] if value and isinstance(value[0], dict) else {}
-            return [{"key": "[array]", "type": "list", "size": len(value)}, *fields(first, "[*].")]
-        return fields(value) if isinstance(value, dict) else []
 
     def _grep(
         self,

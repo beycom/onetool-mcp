@@ -197,7 +197,7 @@ The lists were measured with pydantic-monty 1.7.0. `onetool_get_status(detail="f
 
 Filter inside the `execute` that fetched the data and return only the answer, so the rest never reaches the model's context.
 
-A result that is still over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead. The receipt has a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. A 1,000,000-byte result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
+A result that is still over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead. The receipt has a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. For a dict or list it also has an `outline`, the start of what `results.outline` returns: a dict's keys, or a list's length and its first record's keys, each with its type. The outline already shows the shape, so the preview beside it is cut to 512 bytes, and a `results.query` can be written without reading the file first. A list of 100 records arrives as a 1,156-byte receipt. A 1,000,000-byte result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
 
 The model can then read just the part it needs, with `onetool_read_results` or with `results` inside Python:
 

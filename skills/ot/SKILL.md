@@ -83,7 +83,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
 
 ## Large results
 
-A result over the inline cap is saved, and you get a receipt with a `handle`, a file `path` and a preview. The call already ran; don't repeat it. Narrow it instead:
+A result over the inline cap is saved, and you get a receipt with a `handle`, a file `path`, a preview and, for a dict or list, an `outline` of its keys. The call already ran; don't repeat it. Narrow it instead:
 
 ```python
 saved = await results.write({"items": [{"name": "a", "count": 2}]})

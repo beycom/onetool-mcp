@@ -152,7 +152,8 @@ Modules that do not: `difflib`, `textwrap`, `html`, `urllib.parse`, `uuid`, `ope
 ## Stored results
 
 A result over the inline cap is saved, and a receipt with `handle`, `path`, `size`,
-`sha256` and `preview` is returned instead. Inside Python every action is
+`sha256` and `preview` is returned instead; for a dict or list it adds an `outline`
+of keys and types and a 512-byte preview. Inside Python every action is
 `await results.<action>(...)`. As MCP tools, `onetool_read_results(action=...)` reads
 (read-only) and `onetool_manage_results(action=...)` deletes; `write` and `append` are
 Python only.

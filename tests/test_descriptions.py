@@ -86,6 +86,28 @@ async def test_search_reads_server_descriptions_and_plurals(tmp_path: Path) -> N
         assert issues["tools"][0] == "alpha_echo"
 
 
+RECORDS = (
+    "return [{'sha': str(n) * 40, 'author': {'login': 'dev', 'avatar_url': 'u' * 300},"
+    " 'message': 'm' * 600} for n in range(100)]"
+)
+
+
+async def test_a_structured_receipt_carries_its_outline(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
+        records = (await execute(client, RECORDS)).data
+        keyed = (await execute(client, "return {'items': ['x' * 1000] * 60, 'total': 60}")).data
+        text = (await execute(client, 'return "x" * 100000')).data
+    assert records["outline"] == [
+        {"key": "[array]", "type": "list", "size": 100},
+        {"key": "[*].sha", "type": "str"},
+        {"key": "[*].author", "type": "dict", "size": 2},
+        {"key": "[*].message", "type": "str"},
+    ]
+    assert len(records["preview"].encode()) <= 512 and "outline" in records["message"]
+    assert [entry["key"] for entry in keyed["outline"]] == ["items", "total"]
+    assert "outline" not in text and len(text["preview"].encode()) > 512
+
+
 async def test_a_stored_preview_is_at_most_two_kilobytes(tmp_path: Path) -> None:
     async with local(tmp_path, {"servers": {}}) as (client, _, _):
         receipt = (await execute(client, 'return "x" * 100000')).data
