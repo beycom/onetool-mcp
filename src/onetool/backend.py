@@ -747,7 +747,16 @@ class Backend:
                 # public transport attribute is set after it. Upgrade check: a log_file
                 # option on StdioMCPServer.
                 transport.log_file = Path(os.devnull)
-            client = MetadataClient(transport, timeout=config.timeout_seconds, mode="auto")
+            # A proxy client forwards the caller's HTTP headers by default, Authorization
+            # included. An upstream gets only its own entry's headers and login: the MCP
+            # authorization spec forbids passing a token on, and a shared gateway's bearer
+            # token must never leave OneTool.
+            client = MetadataClient(
+                transport,
+                timeout=config.timeout_seconds,
+                mode="auto",
+                forward_incoming_headers=False,
+            )
             self.opened[key] = time.time()
             client.observe = self.observe_metadata
             if isinstance(config, HttpServer) and config.command is not None:

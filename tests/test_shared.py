@@ -1481,3 +1481,25 @@ async def test_session_less_runs_are_throwaway_and_run_side_by_side(tmp_path: Pa
         assert code == 0 and json.loads(out)["active"] is False, "no client session was made"
     finally:
         stop_gateway(tmp_path)
+
+
+async def test_a_shared_gateway_sends_no_caller_header_upstream(tmp_path: Path) -> None:
+    """The shared gateway's bearer token stays at OneTool: an upstream sees only the
+    headers its entry configures (token passthrough, MCP authorization spec)."""
+    import hashlib
+
+    from test_gateway import http_fixture
+
+    async with http_fixture("--transport", "http") as port:
+        config = tmp_path / "onetool.yaml"
+        upstream = {"url": f"http://127.0.0.1:{port}/mcp", "mode": "proxy"}
+        config.write_text(config_yaml({"servers": {"alpha": upstream}}, shared=True))
+        async with shared_gateway(config) as (_, info):
+            bearer = {"Authorization": f"Bearer {info['token']}"}
+            transport = StreamableHttpTransport(info["url"], headers=bearer)
+            async with Client(transport, timeout=20, mode=MODE) as client:
+                # A restart makes the next call open the upstream connection inside a request.
+                restart = {"action": "restart", "name": "alpha"}
+                await client.call_tool("onetool_manage_servers", restart)
+                digest = (await client.call_tool("alpha_authorization_digest", {})).data
+    assert digest == hashlib.sha256(b"").hexdigest()
