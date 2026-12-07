@@ -142,7 +142,7 @@ llm:
 
 ## Client hints
 
-OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps them loaded rather than deferred behind Claude Code's tool search, and proxy-listed tools carry it too. `anthropic/maxResultSizeChars` on `execute` and `onetool_read_results` matches `execution.max_output_bytes` (up to 500,000), so a result OneTool has already bounded stays inline. `search`, `help`, `check`, `onetool_get_status` and `onetool_read_results` are marked read-only. Set `client_hints: false` to leave the hints out; a client's own `alwaysLoad` setting still wins.
+OneTool marks its own tools for Claude Code. `anthropic/alwaysLoad` keeps `execute` and `search` loaded in every request, and proxy-listed tools carry it too. OneTool's other tools wait behind Claude Code's tool search, which lists them by name and loads one when the model first needs it; from Python, `ot.help`, `ot.get_status` and `results` reach the same answers. `anthropic/maxResultSizeChars` on `execute` and `onetool_read_results` matches `execution.max_output_bytes` (up to 500,000), so a result OneTool has already bounded stays inline. `search`, `help`, `check`, `onetool_get_status` and `onetool_read_results` are marked read-only. Set `client_hints: false` to leave the hints out; a client's own `alwaysLoad` setting still wins.
 
 ## Environment references
 

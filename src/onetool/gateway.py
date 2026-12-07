@@ -93,11 +93,15 @@ LARGE_RESULTS = {"execute", "onetool_read_results"}
 CODE_TOOLS = {"execute", "search", "help", "check"}
 
 
+# Loaded up front in Claude Code; the rest wait behind its tool search until first used.
+ALWAYS_LOADED = {"execute", "search"}
+
+
 def client_hints(config: LoadedConfig, name: str) -> dict[str, Any]:
-    """Claude Code hints: load OneTool's few tools eagerly; keep bounded results inline."""
+    """Claude Code hints: load execute and search eagerly; keep bounded results inline."""
     if not config.model.client_hints:
         return {}
-    meta: dict[str, Any] = {"anthropic/alwaysLoad": True}
+    meta: dict[str, Any] = {"anthropic/alwaysLoad": True} if name in ALWAYS_LOADED else {}
     if name in LARGE_RESULTS:
         meta["anthropic/maxResultSizeChars"] = min(config.model.execution.max_output_bytes, 500_000)
     return meta

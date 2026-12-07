@@ -75,7 +75,7 @@ claude mcp add ot -- onetool serve --config "$PWD/.onetool/onetool.yaml"
 
 Add `--scope project` to write the entry to `.mcp.json` for everyone on the project. `claude mcp remove ot` takes it out again.
 
-OneTool marks its tools so that Claude Code always loads them, rather than deferring them behind its own tool search; see [client hints](../reference/config.md#client-hints).
+OneTool marks `execute` and `search` so that Claude Code always loads them; its other tools wait behind Claude Code's tool search until first used. See [client hints](../reference/config.md#client-hints).
 
 ### Codex
 

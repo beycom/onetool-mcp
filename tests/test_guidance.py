@@ -20,8 +20,10 @@ async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
         tools = {tool.name: tool for tool in await client.list_tools()}
     assert set(tools) >= {"search", "execute", "help", "check", "onetool_get_status"}
     assert "get_schema" not in tools
+    # Only execute and search load up front; Claude Code's tool search finds the rest.
     for name, tool in tools.items():
-        assert (tool.meta or {}).get("anthropic/alwaysLoad") is True, name
+        loaded = (tool.meta or {}).get("anthropic/alwaysLoad")
+        assert loaded is (True if name in {"execute", "search"} else None), name
     for name in ["execute", "onetool_read_results"]:
         assert tools[name].meta["anthropic/maxResultSizeChars"] == 65536
     for name in ["search", "help", "check", "onetool_get_status", "onetool_read_results"]:

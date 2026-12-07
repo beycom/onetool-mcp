@@ -1,7 +1,6 @@
 [
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "fastmcp": {
         "tags": []
       }
@@ -46,7 +45,6 @@
   },
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "fastmcp": {
         "tags": []
       }
@@ -66,7 +64,6 @@
   },
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "fastmcp": {
         "tags": []
       }
@@ -111,7 +108,6 @@
   },
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "anthropic/maxResultSizeChars": 65536,
       "fastmcp": {
         "tags": []
@@ -229,7 +225,6 @@
   },
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "fastmcp": {
         "tags": []
       }
@@ -325,7 +320,6 @@
   },
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "fastmcp": {
         "tags": []
       }
@@ -372,7 +366,6 @@
   },
   {
     "_meta": {
-      "anthropic/alwaysLoad": true,
       "fastmcp": {
         "tags": []
       }
