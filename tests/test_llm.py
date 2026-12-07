@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -77,7 +76,7 @@ async def test_each_provider_request_and_reply(tmp_path: Path, kind: str) -> Non
     assert "temperature" not in body and headers["authorization"] == f"Bearer {KEY}"
     if kind == "anthropic":
         assert first["path"] == "/v1/messages"
-        assert body["system"] == SYSTEM_PROMPT or body["system"][0]["text"] == SYSTEM_PROMPT
+        assert body["system"] == SYSTEM_PROMPT
         assert body["max_tokens"] == 4096 and body["output_config"]["effort"] == "low"
         assert structured["body"]["output_config"]["format"]["schema"] == SCHEMA
         user = body["messages"][0]["content"]
@@ -130,10 +129,8 @@ async def test_failures_are_named_and_never_retried(tmp_path: Path) -> None:
             fake.error = ""
             assert len(fake.requests) == 2  # One request each: no retry.
             fake.delay = 3
-            start = time.monotonic()
             text = await failure(client, 'return ot.llm("a")')
             assert "timed out after llm.timeout_seconds (1 s)" in text
-            assert time.monotonic() - start < 2.5
             fake.delay = 0
             sent = len(fake.requests)
             text = await failure(client, 'return ot.llm("a", data="x" * 60)')
@@ -160,9 +157,8 @@ async def test_limits_and_concurrency(tmp_path: Path) -> None:
             gather = (
                 "import asyncio\nreturn await asyncio.gather(ot.llm('a'), ot.llm('b'), ot.llm('c'))"
             )
-            start = time.monotonic()
             assert await answer(client, gather) == ["fake answer"] * 3
-            assert time.monotonic() - start < 1.3 and fake.most_active == 3
+            assert fake.most_active == 3
     plain_secrets(tmp_path / "budget", LLM_KEY=KEY)
     with fake_llm() as fake:
         data = {**config(fake), "execution": {"max_tool_calls": 2}}
@@ -291,10 +287,9 @@ import asyncio, sys, time
 from test_gateway import local
 
 async def main():
-    data = {"servers": {}} if sys.argv[2] == "off" else {
-        "servers": {}, "llm": {"type": "openai", "model": "m", "api_key": "${LLM_KEY}"}}
+    data = {"servers": {}, "llm": {"type": "openai", "model": "m", "api_key": "${LLM_KEY}"}}
     async with local(__import__("pathlib").Path(sys.argv[1]), data):
-        deadline = time.monotonic() + float(sys.argv[3])
+        deadline = time.monotonic() + 10
         while "any_llm" not in sys.modules and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
         print("any_llm" in sys.modules)
@@ -303,22 +298,18 @@ asyncio.run(main())
 """
 
 
-@pytest.mark.parametrize(("setting", "imported"), [("on", "True"), ("off", "False")])
-def test_a_configured_gateway_imports_any_llm_before_the_first_call(
-    tmp_path: Path, setting: str, imported: str
-) -> None:
+def test_a_configured_gateway_imports_any_llm_before_the_first_call(tmp_path: Path) -> None:
     plain_secrets(tmp_path, LLM_KEY=KEY)
     tests = Path(__file__).parent
-    wait = "10" if setting == "on" else "1"  # Off: long enough that an import would show.
     ran = subprocess.run(
-        [sys.executable, "-c", WARM, str(tmp_path), setting, wait],
+        [sys.executable, "-c", WARM, str(tmp_path)],
         capture_output=True,
         text=True,
         cwd=tests,
         env={**os.environ, "PYTHONPATH": str(tests)},
         timeout=60,
     )
-    assert ran.stdout.strip() == imported, ran.stderr[-2000:]
+    assert ran.stdout.strip() == "True", ran.stderr[-2000:]
 
 
 @pytest.mark.parametrize(

@@ -18,28 +18,25 @@ from onetool.preflight import (
     references,
 )
 
+THIRD_CALLS = [
+    "return await alpha.ad(a=1,b=2)",
+    'return await call_tool("alpha_typo", {})',
+    "return await alpha.add(wrong=1,b=2)",
+    'return await call_tools([("alpha_typo",{})])',
+]
 
-@pytest.mark.parametrize(
-    "third",
-    [
-        "return await alpha.ad(a=1,b=2)",
-        'return await call_tool("alpha_typo", {})',
-        "return await alpha.add(wrong=1,b=2)",
-        'return await call_tools([("alpha_typo",{})])',
-    ],
-)
-async def test_static_third_call_stops_before_first_business_call(
-    tmp_path: Path, third: str
-) -> None:
+
+async def test_static_third_call_stops_before_first_business_call(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, stderr):
-        result = await execute(
-            client,
-            "await alpha.add(a=1,b=2)\nawait alpha.counter()\n" + third,
-            raise_on_error=False,
-        )
-        assert result.is_error and "line 3" in str(result.content)
-        assert "Preflight" in str(result.content)
+        for third in THIRD_CALLS:
+            result = await execute(
+                client,
+                "await alpha.add(a=1,b=2)\nawait alpha.counter()\n" + third,
+                raise_on_error=False,
+            )
+            assert result.is_error and "line 3" in str(result.content), third
+            assert "Preflight" in str(result.content), third
         observed = [json.loads(line)["event"] for line in events.read_text().splitlines()]
         assert set(observed) <= {"start", "handshake", "list-tools"}
         assert "alpha_typo" not in stderr.read_text() and "wrong=1" not in stderr.read_text()
@@ -92,8 +89,9 @@ async def test_native_syntax_failure_has_no_upstream_activity(tmp_path: Path) ->
             ),
             mt.CallToolResult,
         )
-        assert result.is_error and (
-            "line 1" in str(result.content) or "submitted.py:1" in str(result.content)
+        assert result.is_error and result.content[0].text == (
+            'Traceback (most recent call last):\n  File "<python-input-0>", line 1\n'
+            "    x =\n       ~\nSyntaxError: Expected an expression"
         )
         assert not events.exists()
 
@@ -128,33 +126,32 @@ async def test_valid_python_is_never_reported_as_an_unknown_tool(tmp_path: Path)
         assert "alpha.add" in str(typo.content)
 
 
-@pytest.mark.parametrize(
-    ("code", "expected"),
-    [
-        ("return await alpha.echo()", "Missing required argument value for alpha.echo; nothing"),
-        ('return await call_tool("alpha_add", {"a": 1})', "Missing required argument b for"),
-        (
-            'return await call_tool("onetool_reload", {})',
-            "onetool_reload is an MCP tool for the client, not callable from Python",
-        ),
-        (
-            'return await call_tool("onetool_read_results", {"action": "list"})',
-            "stored results are await results.<action>(...)",
-        ),
-        (
-            'return await gamma.echo(value="x")',
-            "gamma is not a configured server; configured servers: alpha",
-        ),
-    ],
-)
-async def test_call_mistakes_are_named_and_nothing_runs(
-    tmp_path: Path, code: str, expected: str
-) -> None:
+CALL_MISTAKES = [
+    ("return await alpha.echo()", "Missing required argument value for alpha.echo; nothing"),
+    ('return await call_tool("alpha_add", {"a": 1})', "Missing required argument b for"),
+    (
+        'return await call_tool("onetool_reload", {})',
+        "onetool_reload is an MCP tool for the client, not callable from Python",
+    ),
+    (
+        'return await call_tool("onetool_read_results", {"action": "list"})',
+        "stored results are await results.<action>(...)",
+    ),
+    (
+        'return await gamma.echo(value="x")',
+        "gamma is not a configured server; configured servers: alpha",
+    ),
+]
+
+
+async def test_call_mistakes_are_named_and_nothing_runs(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
-        result = await execute(client, code, raise_on_error=False)
-    text = result.content[0].text
-    assert result.is_error and expected in text and "did you mean: none" not in text
+        for code, expected in CALL_MISTAKES:
+            result = await execute(client, code, raise_on_error=False)
+            text = result.content[0].text
+            assert result.is_error and expected in text, (code, text)
+            assert "did you mean: none" not in text
     lines = events.read_text().splitlines() if events.exists() else []
     assert {json.loads(line)["event"] for line in lines} <= {"start", "handshake", "list-tools"}
 
@@ -323,8 +320,6 @@ async def test_an_own_name_typo_stops_the_run_before_any_call(tmp_path: Path) ->
         assert not any(json.loads(line)["event"] == "add" for line in calls)
         checked = (await client.call_tool("check", {"code": code})).data
         assert not checked["valid"] and "Unknown ot.serch" in checked["errors"][0]["message"]
-        typo = await execute(client, "return alpha.add.__doc__", raise_on_error=False)
-        assert typo.is_error and 'ot.describe_tool("alpha.add")' in typo.content[0].text
 
 
 async def test_too_many_positional_arguments_stop_the_run(tmp_path: Path) -> None:

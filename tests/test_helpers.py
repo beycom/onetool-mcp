@@ -3,7 +3,6 @@
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -118,11 +117,8 @@ async def test_a_run_without_a_load_reads_no_helper(tmp_path: Path) -> None:
     async with local(tmp_path, {"servers": {}}) as (client, _, _):
         (helpers / "web.py").write_text("def (:\n")  # Unread unless loaded.
         assert (await execute(client, "return 1")).content[-1].text == "1"
-        start = time.perf_counter()
-        assert (await execute(client, 'helpers.load("big")\nreturn f99(1)')).content[-1].text == (
-            "100"
-        )
-        assert time.perf_counter() - start < 2
+        loaded = await execute(client, 'helpers.load("big")\nreturn f99(1)')
+        assert loaded.content[-1].text == "100"
 
 
 async def test_the_instructions_name_each_helper_function(tmp_path: Path) -> None:

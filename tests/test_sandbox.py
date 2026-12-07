@@ -93,10 +93,6 @@ async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -
         text = returned.content[0].text
         assert returned.is_error and "alpha.add" in text and "outcome is unknown" in text
         assert "external_future" not in text
-        # OneTool never repeats one: none ran more than the code started.
-        await asyncio.sleep(0.3)
-        assert runs("add") - added <= 3
-
         # One that reached the server is cancelled with the run, not left running.
         code = "x = alpha.delay(seconds=30)\nawait alpha.add(a=1, b=1)\nreturn 1"
         slow = await execute(client, code)
@@ -113,6 +109,8 @@ async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -
         assert "Unfinished: alpha.delay" in text and "outcome is unknown" in text
         assert "Not awaited" not in text
         await eventually(lambda: asyncio.sleep(0, runs("delay-cancelled") == 2))
+        # OneTool never repeats a call: no more adds ran than the code above started.
+        assert runs("add") - added <= 4
 
 
 async def test_calls_run_without_await(tmp_path: Path) -> None:

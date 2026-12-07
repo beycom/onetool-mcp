@@ -1,6 +1,7 @@
 """One runtime Monty pool and one persistent Python session, through a real MCP client."""
 
 import asyncio
+import json
 import logging
 import os
 import subprocess
@@ -186,7 +187,7 @@ async def test_kept_helpers_reach_servers_the_current_code_does_not_name(tmp_pat
         # Code that names only beta is scoped to beta, and its helpers still reach alpha.
         both = "b = await beta.add(a=1, b=1)\nreturn [b, await rd(3), await ct(4)]"
         result = await execute(client, both)
-        assert "4" in result.content[0].text and "5" in result.content[0].text
+        assert json.loads(result.content[0].text) == [{"value": 2}, {"value": 4}, {"value": 5}]
         await client.call_tool("onetool_manage_servers", {"action": "disable", "name": "gamma"})
         dead = await execute(client, "return await dead()", raise_on_error=False)
         assert dead.is_error and "disabled" in str(dead.content)

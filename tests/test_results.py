@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -225,7 +227,13 @@ async def test_result_paging_sections_and_typed_queries(tmp_path: Path) -> None:
                 {"action": "read", "handle": handle, "tail": True, "limit": 1},
             )
         ).data
-        assert "[+200 chars]" in tail.get("text", tail.get("preview", "")) or tail.get("truncated")
+        # The last line, 700 emoji, is over the 2,048-byte cap: the reply is a cut preview.
+        assert {k: v for k, v in tail.items() if k != "preview"} == {
+            "truncated": True,
+            "message": "Narrow the selection or page limit; do not repeat the upstream call.",
+            "is_error": False,
+        }
+        assert tail["preview"].startswith(f'{{"handle": "{handle}", "text": "😀😀')
         section = (
             await client.call_tool(
                 "onetool_read_results", {"action": "slice", "handle": handle, "select": "#2"}
@@ -395,16 +403,26 @@ async def test_large_output_lives_beside_the_config_until_exit(tmp_path: Path) -
 
 
 async def test_a_stored_file_reads_with_shell_tools_the_documented_way(tmp_path: Path) -> None:
-    """python.md: the file is the MCP result; `.content[0].text | fromjson` is the value, as
-    jq would read it, and `.content[0].text` a text value."""
+    """python.md: the file is the MCP result; `.content[0].text | fromjson` is the value and
+    `.content[0].text` a text value. The documented jq filters run when jq is installed."""
     rows = [{"number": n, "draft": n % 2 == 0, "title": "t" * 100} for n in range(800)]
+
+    def jq(*args: str) -> str:
+        return subprocess.run(["jq", *args], capture_output=True, text=True, check=True).stdout
+
     async with local(tmp_path, {"servers": {}}) as (client, _, _):
         listed = await execute(client, f"return {rows!r}")
         text = await execute(client, "return 'line\\n' * 20000")
         receipts = [json.loads(result.content[-1].text) for result in (listed, text)]
         files = [json.loads(Path(receipt["path"]).read_text()) for receipt in receipts]
-    assert json.loads(files[0]["content"][0]["text"]) == rows
-    assert files[1]["content"][0]["text"] == "line\n" * 20000
+        assert json.loads(files[0]["content"][0]["text"]) == rows
+        assert files[1]["content"][0]["text"] == "line\n" * 20000
+        if shutil.which("jq") is not None:  # The files go when the gateway stops.
+            listed_path, text_path = (receipt["path"] for receipt in receipts)
+            assert json.loads(jq(".content[0].text | fromjson", listed_path)) == rows
+            drafts = ".content[0].text | fromjson | .[] | select(.draft == false) | .number"
+            assert jq(drafts, listed_path).split() == [str(n) for n in range(1, 800, 2)]
+            assert jq("-r", ".content[0].text", text_path) == "line\n" * 20000 + "\n"
 
 
 def test_a_sweep_keeps_a_live_process_folder(tmp_path: Path) -> None:
