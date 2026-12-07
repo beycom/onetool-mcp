@@ -63,6 +63,7 @@ from onetool.sandbox import (
     OneToolSandbox,
     Presentation,
     own_functions,
+    withheld,
 )
 from onetool.session import REQUESTED, SESSION_NAME, session_name
 from onetool.shared import (
@@ -479,9 +480,9 @@ class Gateway:
 
         self.discovery = Discovery(self)
         self.llm = Llm(self)
-        # OneTool's own Python functions, by whether ot.llm is configured: a reload can add
-        # or remove it.
-        self.described: dict[bool, dict[str, dict[str, Any]]] = {}
+        # OneTool's own Python functions, by the config that decides which ot_util functions
+        # code may call: a reload can add or remove one.
+        self.described: dict[tuple[str, ...], dict[str, dict[str, Any]]] = {}
 
         self.preflight = Preflight(self)
         execution = config.model.execution
@@ -671,7 +672,7 @@ class Gateway:
         )
         self.results.sweep()
         await self.sandbox.open()
-        # any_llm imported in the background now, so the first ot.llm call rarely waits.
+        # any_llm imported in the background now, so the first ot_util.llm call rarely waits.
         warm = (
             asyncio.create_task(asyncio.to_thread(importlib.import_module, "any_llm"))
             if self.config.model.llm is not None
@@ -755,10 +756,15 @@ class Gateway:
     @property
     def own_functions(self) -> dict[str, dict[str, Any]]:
         """OneTool's own Python functions, described from the code; help and describe_tool."""
-        configured = self.config.model.llm is not None
-        if configured not in self.described:
-            self.described[configured] = own_functions(self)
-        return self.described[configured]
+        key = tuple(sorted(self.withheld))
+        if key not in self.described:
+            self.described[key] = own_functions(self)
+        return self.described[key]
+
+    @property
+    def withheld(self) -> dict[str, str]:
+        """Each ot_util function code may not call, with why: preflight refuses it by name."""
+        return withheld(self)
 
     async def read_results(
         self,

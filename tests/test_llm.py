@@ -1,4 +1,5 @@
-"""ot.llm against a local fake provider, through a real MCP client; config rules in plain tests."""
+"""ot_util.llm against a local fake provider, through a real MCP client; config rules in plain
+tests."""
 
 import json
 import os
@@ -61,14 +62,14 @@ async def test_each_provider_request_and_reply(tmp_path: Path, kind: str) -> Non
     plain_secrets(tmp_path, LLM_KEY=KEY)
     with fake_llm() as fake:
         async with local(tmp_path, config(fake, kind, thinking="low")) as (client, _, _):
-            text = await answer(client, 'return ot.llm("Summarize", data={"rows": [1, 2]})')
+            text = await answer(client, 'return ot_util.llm("Summarize", data={"rows": [1, 2]})')
             assert text == "fake answer" and THOUGHT not in json.dumps(text)
             fake.reply = '{"answer": 42}'
-            assert await answer(client, f'return ot.llm("Answer", schema={SCHEMA!r})') == {
+            assert await answer(client, f'return ot_util.llm("Answer", schema={SCHEMA!r})') == {
                 "answer": 42
             }
             fake.reply = "not json " + "x" * 400
-            refused = await failure(client, f'return ot.llm("Answer", schema={SCHEMA!r})')
+            refused = await failure(client, f'return ot_util.llm("Answer", schema={SCHEMA!r})')
             assert "does not parse as JSON" in refused and "x" * 280 in refused
             assert "x" * 400 not in refused
     first, structured = fake.requests[0], fake.requests[1]
@@ -104,8 +105,8 @@ async def test_thinking_unset_sends_nothing_and_a_call_overrides(tmp_path: Path)
     plain_secrets(tmp_path, LLM_KEY=KEY)
     with fake_llm() as fake:
         async with local(tmp_path, config(fake)) as (client, _, _):
-            await answer(client, 'return ot.llm("a")')
-            await answer(client, 'return ot.llm("a", model="gpt-other", thinking="high")')
+            await answer(client, 'return ot_util.llm("a")')
+            await answer(client, 'return ot_util.llm("a", model="gpt-other", thinking="high")')
     plain, override = fake.requests[0]["body"], fake.requests[1]["body"]
     assert "reasoning_effort" not in plain and plain["messages"][1]["content"] == "a"
     assert override["model"] == "gpt-other" and override["reasoning_effort"] == "high"
@@ -118,22 +119,22 @@ async def test_failures_are_named_and_never_retried(tmp_path: Path) -> None:
         async with local(tmp_path, data) as (client, _, _):
             # OpenAI's 401 shows part of the key: none of the provider's text is passed on.
             fake.statuses, fake.error = [401], f"Incorrect API key provided: sk-own***{KEY[-4:]}"
-            text = await failure(client, 'return ot.llm("a")')
-            assert "ot.llm openai: the provider refused the API key (401)" in text
+            text = await failure(client, 'return ot_util.llm("a")')
+            assert "ot_util.llm openai: the provider refused the API key (401)" in text
             assert "llm api_key secret" in text and KEY[-4:] not in text and "sk-own" not in text
             # Any other error loses the key and its last 8 characters.
             fake.statuses, fake.error = [500], f"echo {KEY} and ...{KEY[-8:]}"
-            text = await failure(client, 'return ot.llm("a")')
+            text = await failure(client, 'return ot_util.llm("a")')
             assert "openai ProviderError" in text and "echo *** and ...***" in text
             assert KEY[-8:] not in text
             fake.error = ""
             assert len(fake.requests) == 2  # One request each: no retry.
             fake.delay = 3
-            text = await failure(client, 'return ot.llm("a")')
+            text = await failure(client, 'return ot_util.llm("a")')
             assert "timed out after llm.timeout_seconds (1 s)" in text
             fake.delay = 0
             sent = len(fake.requests)
-            text = await failure(client, 'return ot.llm("a", data="x" * 60)')
+            text = await failure(client, 'return ot_util.llm("a", data="x" * 60)')
             assert "61 characters, over llm.max_input_chars (50); nothing was sent" in text
             assert len(fake.requests) == sent
             for message in (text,):
@@ -142,7 +143,7 @@ async def test_failures_are_named_and_never_retried(tmp_path: Path) -> None:
     with fake_llm() as fake:
         haiku = config(fake, "anthropic", model="claude-haiku-4-5", max_output_tokens=100)
         async with local(tmp_path / "haiku", haiku) as (client, _, _):
-            text = await failure(client, 'return ot.llm("a", thinking="low")')
+            text = await failure(client, 'return ot_util.llm("a", thinking="low")')
             assert "UnsupportedParameterError" in text and not fake.requests
 
 
@@ -150,32 +151,101 @@ async def test_limits_and_concurrency(tmp_path: Path) -> None:
     plain_secrets(tmp_path, LLM_KEY=KEY)
     with fake_llm() as fake:
         async with local(tmp_path, config(fake, max_calls=10)) as (client, _, _):
-            loop = "out = []\nfor n in range(11):\n    out.append(ot.llm('a'))\nreturn out"
+            loop = "out = []\nfor n in range(11):\n    out.append(ot_util.llm('a'))\nreturn out"
             text = await failure(client, loop)
             assert "llm.max_calls (10) reached" in text and len(fake.requests) == 10
             fake.delay = 0.5
-            gather = (
-                "import asyncio\nreturn await asyncio.gather(ot.llm('a'), ot.llm('b'), ot.llm('c'))"
-            )
+            calls = "ot_util.llm('a'), ot_util.llm('b'), ot_util.llm('c')"
+            gather = f"import asyncio\nreturn await asyncio.gather({calls})"
             assert await answer(client, gather) == ["fake answer"] * 3
             assert fake.most_active == 3
     plain_secrets(tmp_path / "budget", LLM_KEY=KEY)
     with fake_llm() as fake:
         data = {**config(fake), "execution": {"max_tool_calls": 2}}
         async with local(tmp_path / "budget", data) as (client, _, _):
-            text = await failure(client, "ot.llm('a')\not.llm('b')\nreturn ot.llm('c')")
+            text = await failure(
+                client, "ot_util.llm('a')\not_util.llm('b')\nreturn ot_util.llm('c')"
+            )
             assert "Tool call limit of 2 reached" in text and len(fake.requests) == 2
 
 
 async def test_unconfigured_ot_llm_is_refused_and_unlisted(tmp_path: Path) -> None:
     async with local(tmp_path, {"servers": {}}) as (client, _, _):
-        text = await failure(client, 'x = 1\nreturn ot.llm("a")')
-        assert "ot.llm needs an llm section in the config: type, model and api_key" in text
+        text = await failure(client, 'x = 1\nreturn ot_util.llm("a")')
+        assert "ot_util.llm needs an llm section in the config: type, model and api_key" in text
         assert "nothing was run" in text
-        listed = (await client.call_tool("help", {"query": "ot"})).data["functions"]
-        assert "ot.llm" not in {item["name"] for item in listed}
+        listed = (await client.call_tool("help", {"query": "ot_util"})).data
+        assert "functions" not in listed
         status = (await client.call_tool("onetool_get_status", {})).data
         assert "llm" not in status
+
+
+async def test_ot_util_names_are_checked_before_the_run(tmp_path: Path) -> None:
+    plain_secrets(tmp_path, LLM_KEY=KEY)
+    with fake_llm() as fake:
+        async with local(tmp_path, config(fake)) as (client, _, _):
+            moved = await failure(client, 'return ot.llm("a")')
+            assert "Unknown ot.llm; did you mean: ot_util.llm" in moved
+            typo = await failure(client, 'return ot_util.lm("a")')
+            assert "Unknown ot_util.lm; did you mean: ot_util.llm?" in typo
+            assert "nothing was run" in moved and "nothing was run" in typo
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize(
+    ("section", "refusal", "warning"),
+    [
+        ({"exclude_tools": ["l*"]}, "ot_util.llm is turned off by ot_util.exclude_tools", None),
+        (
+            {"include_tools": ["read_*"]},
+            "ot_util.llm is turned off: ot_util.include_tools does not name it",
+            "ot_util: include_tools matches nothing: read_*",
+        ),
+    ],
+)
+async def test_the_ot_util_section_turns_a_function_off(
+    tmp_path: Path, section: dict[str, list[str]], refusal: str, warning: str | None
+) -> None:
+    plain_secrets(tmp_path, LLM_KEY=KEY)
+    with fake_llm() as fake:
+        async with local(tmp_path, {**config(fake), "ot_util": section}) as (client, _, _):
+            text = await failure(client, 'x = 1\nreturn ot_util.llm("a")')
+            assert refusal in text and "nothing was run" in text
+            listed = (await client.call_tool("help", {"query": "ot_util"})).data
+            assert "functions" not in listed
+            assert refusal in await failure(client, 'return ot.describe_tool("ot_util.llm")')
+            usage = await answer(client, "return ot.get_usage()")
+            warnings = (await client.call_tool("onetool_get_status", {})).data["warnings"]
+    assert fake.requests == []
+    assert usage["stumbles"] == {"own_name": 1}
+    assert [item for item in warnings if item.startswith("ot_util")] == (
+        [warning] if warning else []
+    )
+
+
+async def test_the_ot_util_section_allows_by_pattern(tmp_path: Path) -> None:
+    plain_secrets(tmp_path, LLM_KEY=KEY)
+    section = {"include_tools": ["*"], "exclude_tools": ["write_*"]}
+    with fake_llm() as fake:
+        async with local(tmp_path, {**config(fake), "ot_util": section}) as (client, _, _):
+            assert await answer(client, 'return ot_util.llm("a")') == fake.reply
+            warnings = (await client.call_tool("onetool_get_status", {})).data["warnings"]
+    assert warnings == ["ot_util: exclude_tools matches nothing: write_*"]
+
+
+def test_the_ot_util_section_takes_only_its_keys(tmp_path: Path) -> None:
+    path = tmp_path / "onetool.yaml"
+    section = {"include_tool": ["llm"]}
+    path.write_text(yaml.safe_dump({"version": 4, "servers": {}, "ot_util": section}))
+    with pytest.raises(
+        ConfigError, match=r"ot_util.include_tool: unknown key \(did you mean include_tools\?\)"
+    ):
+        load_config(path)
+    path.write_text(
+        yaml.safe_dump({"version": 4, "servers": {"ot_util": {"url": "http://localhost:9/mcp"}}})
+    )
+    with pytest.raises(ConfigError, match="reserved; the reserved names are .*ot_util"):
+        load_config(path)
 
 
 async def test_configured_ot_llm_is_described_and_records_hold_no_content(
@@ -191,10 +261,12 @@ async def test_configured_ot_llm_is_described_and_records_hold_no_content(
         }
         async with local(tmp_path, settings) as (client, _, _):
             listed = (await client.call_tool("help", {"query": "ot"})).data["functions"]
-            assert "ot.llm" in {item["name"] for item in listed}
-            described = await answer(client, 'return ot.describe_tool("ot.llm")')
-            assert described["call"].startswith("await ot.llm(prompt, data=None, schema=None")
-            await answer(client, f'return ot.llm("{prompt_marker}", data="{data_marker}")')
+            assert not [item for item in listed if "llm" in item["name"]]
+            listed = (await client.call_tool("help", {"query": "ot_util"})).data["functions"]
+            assert [item["name"] for item in listed] == ["ot_util.llm"]
+            described = await answer(client, 'return ot.describe_tool("ot_util.llm")')
+            assert described["call"].startswith("await ot_util.llm(prompt, data=None, schema=None")
+            await answer(client, f'return ot_util.llm("{prompt_marker}", data="{data_marker}")')
             status = (await client.call_tool("onetool_get_status", {})).data
             assert status["llm"] == {
                 "type": "openai",
@@ -238,7 +310,7 @@ async def test_a_loose_schema_is_made_strict_for_openai_apis(tmp_path: Path, kin
     with fake_llm() as fake:
         fake.reply = '{"a": 1}'
         async with local(tmp_path, config(fake, kind)) as (client, _, _):
-            await answer(client, f"s = {LOOSE!r}\nr = ot.llm('a', schema=s)\nreturn s")
+            await answer(client, f"s = {LOOSE!r}\nr = ot_util.llm('a', schema=s)\nreturn s")
     sent = fake.requests[0]["body"]["response_format"]["json_schema"]["schema"]
     assert sent["additionalProperties"] is False
     assert sent["required"] == ["a", "rows", "pick", "some"]
@@ -256,7 +328,7 @@ async def test_cached_tokens_the_provider_reports_reach_usage(tmp_path: Path) ->
     with fake_llm() as fake:
         fake.cached = (5, 3)
         async with local(tmp_path, config(fake, "anthropic")) as (client, _, _):
-            await answer(client, 'return ot.llm("a", data="b")')
+            await answer(client, 'return ot_util.llm("a", data="b")')
             usage = json.loads((await execute(client, "return ot.get_usage()")).content[-1].text)
     tokens = usage["llm"]["claude-sonnet-5-5"]
     assert tokens["cache_read_tokens"] == 5 and tokens["cache_write_tokens"] == 3
@@ -270,15 +342,15 @@ async def test_one_held_client_for_200_calls_replaced_on_reload(tmp_path: Path) 
     plain_secrets(tmp_path, LLM_KEY=KEY)
     with fake_llm() as fake:
         async with local(tmp_path, config(fake, max_calls=100)) as (client, _, _):
-            await answer(client, 'return ot.llm("a")')
+            await answer(client, 'return ot_util.llm("a")')
             before = open_files()
-            loop = "for n in range(100):\n    ot.llm('a')\nreturn n"
+            loop = "for n in range(100):\n    ot_util.llm('a')\nreturn n"
             for _ in range(2):
                 await answer(client, loop)
             assert open_files() - before <= 2 and fake.connections == 1
             assert len(fake.requests) == 201
             await client.call_tool("onetool_reload", {})
-            await answer(client, 'return ot.llm("a")')
+            await answer(client, 'return ot_util.llm("a")')
             assert fake.connections == 2  # A new client after the reload.
 
 
@@ -362,9 +434,9 @@ def test_a_valid_llm_section_loads_without_a_request(tmp_path: Path) -> None:
 
 
 TAGS = '''async def tag(items, labels):
-    """One label per item, in one ot.llm call."""
+    """One label per item, in one ot_util.llm call."""
     schema = {"type": "object", "properties": {"labels": {"type": "array"}}}
-    return (await ot.llm("Label each item: " + ", ".join(labels), data=items, schema=schema))[
+    return (await ot_util.llm("Label each item: " + ", ".join(labels), data=items, schema=schema))[
         "labels"
     ]
 '''

@@ -45,7 +45,7 @@ def utc_day(seconds: float) -> date:
     return datetime.fromtimestamp(seconds, UTC).date()
 
 
-# An ot.llm record's token counts; the cache counts are part of the input count.
+# An ot_util.llm record's token counts; the cache counts are part of the input count.
 TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
@@ -55,7 +55,7 @@ class Tally:
 
     tools: dict[str, dict[str, Any]] = field(default_factory=dict)
     stumbles: dict[str, int] = field(default_factory=dict)
-    llm: dict[str, dict[str, Any]] = field(default_factory=dict)  # ot.llm calls, by model
+    llm: dict[str, dict[str, Any]] = field(default_factory=dict)  # ot_util.llm calls, by model
 
     def add(self, record: dict[str, Any]) -> None:
         if record.get("type") == "llm":
@@ -244,7 +244,7 @@ class Usage:
         cache_read_tokens: int,
         cache_write_tokens: int,
     ) -> None:
-        """One ot.llm call: its model, outcome and tokens; never the prompt, data or reply."""
+        """One ot_util.llm call: its model, outcome and tokens; never the prompt, data or reply."""
         self.write(
             {
                 "type": "llm",

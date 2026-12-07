@@ -47,7 +47,8 @@ from onetool.helpers import Feeds, HelperFile, available, matching, read
 from onetool.helpers import folder as helper_folder
 from onetool.helpers import load as load_helpers
 from onetool.helpers import loads as helper_loads
-from onetool.names import dot_callable, split
+from onetool.llm import NOT_CONFIGURED
+from onetool.names import UTILS, dot_callable, refused_by, split
 from onetool.preflight import (
     add_awaits,
     argument_order,
@@ -623,18 +624,18 @@ class Execution:
         return {**self.tools, **{alias: self.tools[tool] for alias, tool in self.aliases.items()}}
 
     def counted(self) -> Callable[..., Any]:
-        """ot.llm: each call counts toward execution.max_tool_calls and llm.max_calls."""
+        """ot_util.llm: each call counts toward execution.max_tool_calls and llm.max_calls."""
 
         async def invoke(*args: Any, **kwargs: Any) -> Any:
             config = self.gateway.config.model.llm
             if self.count >= self.limit:
                 raise CallBudgetExceeded(
-                    f"Tool call limit of {self.limit} reached; this ot.llm call was not sent. "
+                    f"Tool call limit of {self.limit} reached; this ot_util.llm call was not sent. "
                     "Split the work across executions, or raise execution.max_tool_calls."
                 )
             if config is not None and self.llm_count >= config.max_calls:
                 raise ToolError(
-                    f"llm.max_calls ({config.max_calls}) reached; this ot.llm call was not "
+                    f"llm.max_calls ({config.max_calls}) reached; this ot_util.llm call was not "
                     "sent. Put more in one call, or raise llm.max_calls."
                 )
             self.count += 1
@@ -828,9 +829,7 @@ def lookups(gateway: Gateway) -> dict[str, Callable[..., Any]]:
         unchanged. Never raises, and is not a tool call."""
         return parse(value)
 
-    llm = {"llm": gateway.llm.complete} if gateway.config.model.llm is not None else {}
     return {
-        **llm,
         "parse": parse_value,
         "search": discovery.search,
         "help": discovery.help,
@@ -840,6 +839,32 @@ def lookups(gateway: Gateway) -> dict[str, Callable[..., Any]]:
         "get_status": get_status,
         "get_usage": get_usage,
     }
+
+
+def utils(gateway: Gateway) -> dict[str, Callable[..., Any]]:
+    """The `ot_util.<name>` functions code may call: those the `ot_util` section allows whose
+    own requirement is configured, as `llm` needs the llm section."""
+    configured = {"llm": gateway.llm.complete} if gateway.config.model.llm is not None else {}
+    refused = withheld(gateway)
+    return {name: item for name, item in configured.items() if f"ot_util.{name}" not in refused}
+
+
+def withheld(gateway: Gateway) -> dict[str, str]:
+    """{"ot_util.<name>": refusal} for each `ot_util` function code may not call: the key
+    that turns it off, or the section it needs."""
+    section = gateway.config.model.ot_util
+    found = {}
+    for name in UTILS:
+        key = refused_by(name, section.include_tools, section.exclude_tools)
+        if key == "exclude_tools":
+            found[f"ot_util.{name}"] = f"ot_util.{name} is turned off by ot_util.exclude_tools"
+        elif key == "include_tools":
+            found[f"ot_util.{name}"] = (
+                f"ot_util.{name} is turned off: ot_util.include_tools does not name it"
+            )
+        elif name == "llm" and gateway.config.model.llm is None:
+            found[f"ot_util.{name}"] = NOT_CONFIGURED
+    return found
 
 
 def helper_functions(
@@ -895,6 +920,7 @@ def own_functions(gateway: Gateway) -> dict[str, dict[str, Any]]:
         f"{namespace}.{name}": signature_detail(f"{namespace}.{name}", function, True)
         for namespace, members in (
             ("ot", lookups(gateway)),
+            ("ot_util", utils(gateway)),
             ("helpers", helper_functions(gateway, {})),
         )
         for name, function in sorted(members.items())
@@ -1214,11 +1240,15 @@ class OneToolSandbox:
             **namespaces,
             "results": {action: current.result_action(action) for action in ACTIONS},
             "ot": {
+                name: current.guarded(current.lookup(function), f"ot.{name}")
+                for name, function in lookups(gateway).items()
+            },
+            "ot_util": {
                 name: current.guarded(
                     current.lookup(current.counted() if name == "llm" else function),
-                    f"ot.{name}",
+                    f"ot_util.{name}",
                 )
-                for name, function in lookups(gateway).items()
+                for name, function in utils(gateway).items()
             },
             "helpers": {
                 name: current.guarded(current.lookup(function), f"helpers.{name}")
@@ -1242,6 +1272,7 @@ class OneToolSandbox:
             "set_format": current.set_format,
             "results": Dispatch("results", self.resolve),
             "ot": Dispatch("ot", self.resolve),
+            "ot_util": Dispatch("ot_util", self.resolve),
             "helpers": Dispatch("helpers", self.resolve),
             # Every server, not only those this code names: a kept helper may call any.
             **{name: Dispatch(name, self.resolve) for name in gateway.backends},

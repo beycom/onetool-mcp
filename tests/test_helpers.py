@@ -149,7 +149,7 @@ async def test_owner_instructions_get_the_helpers_bounded(tmp_path: Path) -> Non
     assert len(section) <= 1550 and section.endswith(" more: helpers.list()")
     assert "- many: task_000(item): Do task 0." in section
     # A configured model adds no line: only the helpers' functions are named.
-    assert "ot.llm" not in text and "sk-owned" not in text
+    assert "llm" not in section and "ot_util" not in text and "sk-owned" not in text
 
 
 async def test_a_reload_lists_a_new_helper_to_the_next_session(tmp_path: Path) -> None:

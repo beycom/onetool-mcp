@@ -9,6 +9,7 @@ import logging
 import re
 import textwrap
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from fastmcp.exceptions import ToolError
@@ -17,13 +18,12 @@ from fastmcp.tools import Tool
 from onetool.backend import failure_category
 from onetool.diagnostics import log_event
 from onetool.discovery import did_you_mean
-from onetool.llm import NOT_CONFIGURED
 from onetool.names import NAMESPACES, split
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
-HELPERS = {"call_tool", "call_tools", "set_format", "results", "ot", "helpers"}
+HELPERS = {"call_tool", "call_tools", "set_format", "results", "ot", "ot_util", "helpers"}
 
 
 def bound_names(tree: ast.AST) -> set[str]:
@@ -224,11 +224,18 @@ TOP_LEVEL = ("call_tool", "call_tools", "set_format")
 
 
 def own_misuses(
-    tree: ast.AST, servers: set[str], bound: set[str], own: set[str]
+    tree: ast.AST,
+    servers: set[str],
+    bound: set[str],
+    own: set[str],
+    withheld: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Mistakes with OneTool's own names, found without the catalog: a member of `ot`,
-    `results` or `helpers` that does not exist, a misspelt top-level helper, `dir(server)`,
-    and a tool named without a call. `own`: OneTool's function names; `bound` shadows."""
+    `ot_util`, `results` or `helpers` that does not exist, a misspelt top-level helper,
+    `dir(server)`, and a tool named without a call. `own`: OneTool's function names;
+    `withheld`: {name: refusal} for the ot_util functions code may not call; `bound`
+    shadows."""
+    withheld = withheld or {}
     found = []
     called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     for node in ast.walk(tree):
@@ -239,11 +246,14 @@ def own_misuses(
             owner, member = node.value.id, node.attr
             if owner in bound:
                 continue
-            if owner == "ot" and member == "llm" and "ot.llm" not in own:
-                found.append({**location, "message": NOT_CONFIGURED, "kind": "own_name"})
+            if f"{owner}.{member}" in withheld:
+                found.append(
+                    {**location, "message": withheld[f"{owner}.{member}"], "kind": "own_name"}
+                )
             elif owner in NAMESPACES and f"{owner}.{member}" not in own:
-                names = [name for name in own if name.startswith(owner + ".")]
-                close = difflib.get_close_matches(f"{owner}.{member}", names, n=3)
+                # Every namespace's names, so a function that moved, as ot.llm to
+                # ot_util.llm, is named.
+                close = difflib.get_close_matches(f"{owner}.{member}", [*own, *withheld], n=3)
                 found.append(
                     {
                         **location,
@@ -389,10 +399,14 @@ def analyze(
     unknown: set[str],
     bound: set[str],
     own: set[str] | None,
+    withheld: Mapping[str, str] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """`bound`: the names this code binds and the session's earlier executions bound, which
-    shadow a server. `own`: OneTool's own function names; None when already checked."""
-    errors: list[dict[str, Any]] = [] if own is None else own_misuses(tree, servers, bound, own)
+    shadow a server. `own`: OneTool's own function names, None when already checked;
+    `withheld`: the ot_util functions code may not call, with why."""
+    errors: list[dict[str, Any]] = (
+        [] if own is None else own_misuses(tree, servers, bound, own, withheld)
+    )
     errors += misuses(tree, servers, bound)
     warnings: list[dict[str, Any]] = []
     for node, name, arguments in references(tree, servers, bound):
@@ -488,7 +502,9 @@ class Preflight:
     def validate_own(self, tree: ast.AST, bound: set[str]) -> None:
         """Refuse a mistake with OneTool's own names before the catalog is read."""
         gateway = self.gateway
-        found = own_misuses(tree, set(gateway.backends), bound, set(gateway.own_functions))
+        found = own_misuses(
+            tree, set(gateway.backends), bound, set(gateway.own_functions), gateway.withheld
+        )
         if found:
             self.refuse(found[0], {})
 
@@ -567,7 +583,9 @@ class Preflight:
             tree = ast.parse(source)
             bound = bound_names(tree)
             servers = set(gateway.backends)
-            result = analyze(tree, tools, servers, unknown, bound, set(gateway.own_functions))
+            result = analyze(
+                tree, tools, servers, unknown, bound, set(gateway.own_functions), gateway.withheld
+            )
             result["errors"] += add_awaits(source, tree, servers, bound, set())[1]
         except ToolError as exc:
             result = {"errors": [{"line": 1, "column": 1, "message": str(exc)}], "warnings": []}

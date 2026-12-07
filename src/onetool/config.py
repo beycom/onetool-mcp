@@ -103,6 +103,25 @@ SECRET_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 LAUNCH_KEYS = ("args", "env", "cwd", "on_close")
 
 
+def nonempty_patterns(value: list[str] | None) -> list[str] | None:
+    if value is not None and any(not name.strip() for name in value):
+        raise ValueError("names and patterns must not be empty")
+    return value
+
+
+class UtilConfig(StrictModel):
+    """`ot_util`: which of OneTool's escapes from the sandbox code may call, by the same
+    `*` patterns as a server's include_tools and exclude_tools. All, without the section."""
+
+    include_tools: list[str] | None = None
+    exclude_tools: list[str] | None = None
+
+    @field_validator("include_tools", "exclude_tools")
+    @classmethod
+    def nonempty(cls, value: list[str] | None) -> list[str] | None:
+        return nonempty_patterns(value)
+
+
 class ToolCuration(StrictModel):
     description: str | None = None
     listing: Listing | None = None
@@ -180,10 +199,8 @@ class Server(StrictModel):
 
     @field_validator("include_tools", "exclude_tools", "proxy_tools")
     @classmethod
-    def nonempty_patterns(cls, value: list[str] | None) -> list[str] | None:
-        if value is not None and any(not name.strip() for name in value):
-            raise ValueError("names and patterns must not be empty")
-        return value
+    def nonempty(cls, value: list[str] | None) -> list[str] | None:
+        return nonempty_patterns(value)
 
     @field_validator("rename_tools")
     @classmethod
@@ -299,6 +316,7 @@ class HttpServer(Server):
 RESERVED_NAMES = (
     "onetool",
     "ot",
+    "ot_util",
     "call_tool",
     "call_tools",
     "set_format",
@@ -373,7 +391,7 @@ LLM_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
 class LlmConfig(StrictModel):
-    """One model connection for ot.llm: a provider, a model and an API key from secrets."""
+    """One model connection for ot_util.llm: a provider, a model and an API key from secrets."""
 
     type: Literal["openai", "anthropic", "openrouter"]
     model: Annotated[str, Field(min_length=1)]
@@ -480,6 +498,7 @@ class GatewayConfig(StrictModel):
     usage: UsageConfig = Field(default_factory=UsageConfig)
     shared: SharedConfig = Field(default_factory=SharedConfig)
     llm: LlmConfig | None = None
+    ot_util: UtilConfig = Field(default_factory=UtilConfig)
 
     @field_validator("version")
     @classmethod
@@ -998,6 +1017,7 @@ _KEYS = {
         SessionConfig,
         SharedConfig,
         UsageConfig,
+        UtilConfig,
         OAuthConfig,
         BasicAuth,
     )

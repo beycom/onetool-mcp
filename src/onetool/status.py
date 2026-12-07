@@ -18,7 +18,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from onetool import __version__
 from onetool.config import HttpServer
 from onetool.discovery import compact
-from onetool.names import matches, unprefixed
+from onetool.names import UTILS, matches, unprefixed
 from onetool.sandbox import UNSUPPORTED
 from onetool.shared import STALE_CONFIG, config_hash
 
@@ -173,6 +173,13 @@ class Status:
             for warning in backend.warnings
         ]
         warnings.extend(self.proxy_warnings())
+        section = self.gateway.config.model.ot_util
+        warnings.extend(
+            f"ot_util: {key} matches nothing: {rule}"
+            for key in ("include_tools", "exclude_tools")
+            for rule in getattr(section, key) or ()
+            if not matches(rule, *UTILS)
+        )
         if self.gateway.reconnect:
             warnings.append("the listed tools changed; reconnect the client to see them")
         if self.gateway.usage.warning:
@@ -244,7 +251,7 @@ class Status:
             },
         }
         if llm is not None:
-            # The model ot.llm asks; never its key.
+            # The model ot_util.llm asks; never its key.
             data["llm"] = {
                 "type": llm.type,
                 "model": llm.model,

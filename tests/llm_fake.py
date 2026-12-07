@@ -1,4 +1,4 @@
-"""A local fake of the OpenAI Chat Completions and Anthropic Messages APIs for ot.llm tests.
+"""A local fake of the OpenAI Chat Completions and Anthropic Messages APIs for ot_util.llm tests.
 
 It records each request and answers a planned status, a fixed reply with thinking beside
 the text, and an optional delay. Keep-alive, as the real APIs are.

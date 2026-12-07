@@ -56,8 +56,21 @@ def matches(text: str, *names: str) -> bool:
 
 # ToolCuration fields OneTool reads itself; the rest go to FastMCP's ToolTransformConfig.
 ONETOOL_FIELDS = {"listing", "code", "read_only", "destructive"}
-# OneTool's own namespaces in Python: `ot.*`, `results.*` and `helpers.*`.
-NAMESPACES = ("ot", "results", "helpers")
+# OneTool's own namespaces in Python: `ot.*`, `ot_util.*`, `results.*` and `helpers.*`.
+NAMESPACES = ("ot", "ot_util", "results", "helpers")
+# `ot_util.*`: escapes from the sandbox, mainly for helper files, each one allowed or
+# refused by the `ot_util` section's include_tools and exclude_tools.
+UTILS = ("llm",)
+
+
+def refused_by(name: str, include: list[str] | None, exclude: list[str] | None) -> str | None:
+    """The key that refuses `name`, by a server's include_tools and exclude_tools rules: any
+    exclude match, or no include match when include_tools is set. None when allowed."""
+    if any(matches(rule, name) for rule in exclude or ()):
+        return "exclude_tools"
+    if include is not None and not any(matches(rule, name) for rule in include):
+        return "include_tools"
+    return None
 
 
 def split(name: str, servers: Iterable[str]) -> tuple[str, str] | None:

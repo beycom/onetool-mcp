@@ -260,13 +260,20 @@ return hit["call"]
 | `await ot.get_status(detail)` | The gateway status: `"summary"` by default, or `"full"` |
 | `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
 | `await ot.parse(value)` | Python data from JSON text, JSON lines or a content envelope; anything else unchanged |
-| `await ot.llm(prompt, data, schema, model, thinking)` | A model's reply, with an [`llm` section](../reference/config.md#llm) only; see [ask a model](#ask-a-model) |
 
 `help("ot")` and `help("results")` list these functions and the `results` actions with their call lines, and `help` or `describe_tool` with one name, such as `ot.search`, `results.query`, `call_tools` or `set_format`, gives its arguments, defaults, return type and description. Each is read from the function itself, so it matches the code.
 
-## Ask a model
+## Ways out of the sandbox
 
-With an [`llm` section](../reference/config.md#llm) in the config, `ot.llm` asks that model about data the code already has. Exact facts come from sources of record: a tool, a file, a database. `ot.llm` extracts, classifies and ranks what they return. Here it sorts issues a tool listed:
+`ot_util` holds the functions that reach outside the sandbox. They are mainly for [helper files](#helper-files), and the agent's `help("ot")` does not list them. `help("ot_util")` lists those code may call. The [`ot_util` section](../reference/config.md#sandbox-escapes) allows or refuses each one, and a refused one is turned down before the code runs, naming the key.
+
+| Call | Returns |
+| --- | --- |
+| `await ot_util.llm(prompt, data, schema, model, thinking)` | A model's reply, with an [`llm` section](../reference/config.md#llm) only; see [ask a model](#ask-a-model) |
+
+### Ask a model
+
+With an [`llm` section](../reference/config.md#llm) in the config, `ot_util.llm` asks that model about data the code already has. Exact facts come from sources of record: a tool, a file, a database. `ot_util.llm` extracts, classifies and ranks what they return. Here it sorts issues a tool listed:
 
 ```py
 page = await github.list_issues(owner="acme", repo="shop", state="OPEN", fields=["number", "title"])
@@ -277,7 +284,7 @@ schema = {
     "required": ["bugs"],
     "additionalProperties": False,
 }
-found = await ot.llm("Which of these issues report a bug? Give their numbers.", data=rows, schema=schema)
+found = await ot_util.llm("Which of these issues report a bug? Give their numbers.", data=rows, schema=schema)
 return [row for row in rows if row["number"] in found["bugs"]]
 ```
 
@@ -294,13 +301,13 @@ Tokens cost money and time:
 - Leave `thinking` unset for extraction and ranking.
 - Assign a reply to a variable and reuse it, rather than asking again.
 
-### Recipe: sources first, one model call
+#### Recipe: sources first, one model call
 
 The cheap way to answer a question over many items has four steps:
 
 1. Take exact facts from sources of record, never from the model.
 2. Fetch every source at once with `asyncio.gather`.
-3. Read all of it in one `ot.llm` call with a `schema`, every item in the same batch.
+3. Read all of it in one `ot_util.llm` call with a `schema`, every item in the same batch.
 4. Return only the compact answer, and let the client's model write the prose.
 
 Here three repositories' open issues are fetched together, one call labels every issue, and the answer holds counts per repository and the three most urgent bugs:
@@ -328,7 +335,7 @@ schema = {
     "required": ["labels", "urgent"],
     "additionalProperties": False,
 }
-read = await ot.llm(
+read = await ot_util.llm(
     "Label each issue bug, feature or question, in order. Then give the positions of "
     "the three most urgent bugs, most urgent first.",
     data=[{"position": n, "title": issue["title"]} for n, issue in enumerate(issues)],
@@ -349,7 +356,7 @@ return {
 
 The numbers, titles and links come from GitHub; only the labels and the order come from the model.
 
-In a real run on 2026-12-07, the same pattern found the newest release of five libraries. A helper took versions from GitHub releases and made one `ot.llm` call for all five. It was compared with Claude Sonnet using web search, one prompt per library. Both got every version right. With OneTool, Sonnet's cost was $0.073 against $0.726, from 3.3 KB of tool results against 872 KB, and one tool call against 38.
+In a real run on 2026-12-07, the same pattern found the newest release of five libraries. A helper took versions from GitHub releases and made one `ot_util.llm` call for all five. It was compared with Claude Sonnet using web search, one prompt per library. Both got every version right. With OneTool, Sonnet's cost was $0.073 against $0.726, from 3.3 KB of tool results against 872 KB, and one tool call against 38.
 
 OneTool's tools add about 3,000 to 4,500 tokens to each request. The first request after a config change writes the client's prompt cache, and later requests read it.
 

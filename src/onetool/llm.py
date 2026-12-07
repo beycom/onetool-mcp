@@ -1,4 +1,4 @@
-"""ot.llm: one request to the configured model, through any-llm.
+"""ot_util.llm: one request to the configured model, through any-llm.
 
 any-llm owns each provider's request format (thinking, structured output, reply limits);
 OneTool owns the config, the guards and the messages. It is imported on first use, so a
@@ -33,7 +33,7 @@ SHOWN = 300  # Characters of a provider message or an unparsed reply in an error
 # The SDK's own timeout backs up OneTool's, which names the limit.
 BACKSTOP_SECONDS = 5
 
-NOT_CONFIGURED = "ot.llm needs an llm section in the config: type, model and api_key"
+NOT_CONFIGURED = "ot_util.llm needs an llm section in the config: type, model and api_key"
 
 
 class Llm:
@@ -83,7 +83,7 @@ class Llm:
         if config is None:
             raise ToolError(NOT_CONFIGURED)
         if not isinstance(prompt, str) or not prompt.strip():
-            raise ToolError("ot.llm needs a prompt: what to do with the data")
+            raise ToolError("ot_util.llm needs a prompt: what to do with the data")
         if schema is not None and not isinstance(schema, dict):
             raise ToolError("schema is a JSON Schema as a dict")
         if data is None or isinstance(data, str):
@@ -93,7 +93,7 @@ class Llm:
         size = len(prompt) + len(text)
         if size > config.max_input_chars:
             raise ToolError(
-                f"ot.llm input is {size:,} characters, over llm.max_input_chars "
+                f"ot_util.llm input is {size:,} characters, over llm.max_input_chars "
                 f"({config.max_input_chars:,}); nothing was sent. Narrow the data first."
             )
         used = model or config.model
@@ -127,7 +127,7 @@ class Llm:
         except TimeoutError:
             kind = "timeout"
             raise ToolError(
-                f"ot.llm timed out after llm.timeout_seconds ({config.timeout_seconds:g} s)"
+                f"ot_util.llm timed out after llm.timeout_seconds ({config.timeout_seconds:g} s)"
             ) from None
         except ToolError:
             raise
@@ -150,7 +150,7 @@ class Llm:
             return json.loads(text)
         except ValueError:
             raise ToolError(
-                f"ot.llm reply does not parse as JSON for the schema: {text[:SHOWN]!r}"
+                f"ot_util.llm reply does not parse as JSON for the schema: {text[:SHOWN]!r}"
             ) from None
 
     def failure(self, config: LlmConfig, exc: Exception) -> str:
@@ -160,7 +160,7 @@ class Llm:
 
         if isinstance(exc, AuthenticationError):
             return (
-                f"ot.llm {config.type}: the provider refused the API key (401); "
+                f"ot_util.llm {config.type}: the provider refused the API key (401); "
                 "check the llm api_key secret"
             )
         message = str(exc)
@@ -168,7 +168,7 @@ class Llm:
         for part in (key, key[-8:]) if len(key) >= 8 else ():
             message = message.replace(part, "***")
         message = " ".join(message.split())[:SHOWN]
-        return f"ot.llm {config.type} {type(exc).__name__}: {message}"
+        return f"ot_util.llm {config.type} {type(exc).__name__}: {message}"
 
 
 def content(text: str, prompt: str) -> str | list[dict[str, Any]]:

@@ -4,11 +4,13 @@ OneTool gives a model Python and your servers' tools. This page covers what that
 
 ## What the Python can reach
 
-The sandbox reaches the tools your config exposes and nothing else. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes:
+The sandbox reaches the tools your config exposes, and the `ot_util` functions you allow, and nothing else. It cannot read files or environment variables, open network connections or start processes. Narrow what each server exposes:
 
 - `include_tools` lists the tools a server may use and `exclude_tools` hides tools; a hidden tool is refused before it reaches the server.
 - A wildcard such as `get_*` also admits tools the server adds later. List exact names where that matters.
 - `code: false` on a [proxy-mode](servers.md#code-mode-or-proxy-mode) tool keeps it out of Python, so every use passes your client's approval prompt.
+
+The one way out the sandbox has is `ot_util`, which only you configure. `ot_util.llm` sends the prompt and data the code gives it to the model in your [`llm` section](../reference/config.md#llm), and exists only with that section. The [`ot_util` section](../reference/config.md#sandbox-escapes) turns each function off or on with `include_tools` and `exclude_tools`; a refused call is turned down before the code runs.
 
 ## Limit what prompt injection can do
 

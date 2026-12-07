@@ -22,10 +22,11 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
 | `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
 | `help_rules` | built in | Replace the rules the `help` overview shows; see [prompts](#prompts) |
-| `llm` | none | The model `ot.llm` asks; see [llm](#llm) |
+| `llm` | none | The model `ot_util.llm` asks; see [llm](#llm) |
+| `ot_util` | all allowed | Which `ot_util` functions code may call; see [ot_util](#sandbox-escapes) |
 | `execution`, `session`, `logging`, `usage`, `shared` | | See below |
 
-Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `call_tool`, `call_tools`, `set_format`, `results` and `helpers` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
+Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `ot_util`, `call_tool`, `call_tools`, `set_format`, `results` and `helpers` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
 ## Servers
 
@@ -115,7 +116,7 @@ Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.f
 
 ## llm
 
-Without an `llm` section, `ot.llm` does not exist. With one, Python code can [ask a model](../learn/python.md#ask-a-model):
+Without an `llm` section, `ot_util.llm` does not exist. With one, Python code can [ask a model](../learn/python.md#ask-a-model):
 
 ```yaml
 version: 4
@@ -136,9 +137,22 @@ llm:
 | `timeout_seconds` | `60` | 1 to 600, for one call |
 | `max_input_chars` | `100000` | 1 to 2,000,000 characters of prompt plus data; a larger call is refused before anything is sent |
 | `max_output_tokens` | `4096` | 1 to 200,000; the reply limit, thinking included |
-| `max_calls` | `10` | 1 to 100 `ot.llm` calls per execution; each also counts toward `execution.max_tool_calls` |
+| `max_calls` | `10` | 1 to 100 `ot_util.llm` calls per execution; each also counts toward `execution.max_tool_calls` |
 
 `check-config` validates the section without a network call. Status shows the type, model, thinking level and the `base_url` host, never the key. The gateway keeps one connection to the provider and replaces it on reload.
+
+## Sandbox escapes
+
+`ot_util` holds the functions that reach outside the sandbox, such as `ot_util.llm`; see [ways out of the sandbox](../learn/python.md#ways-out-of-the-sandbox). Without this section, code may call each one whose own requirement is configured, as `llm` needs the `llm` section. `include_tools` and `exclude_tools` take the same `*` patterns and rules as a server's:
+
+```yaml
+version: 4
+servers: {}
+ot_util:
+  include_tools: [llm]
+```
+
+A function they refuse is turned down before the code runs, with the key named, and is left out of `help("ot_util")` and `describe_tool`. A pattern that matches no function is a status warning. Mode, `code` and description settings do not apply: the client never sees these functions.
 
 ## Client hints
 

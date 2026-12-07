@@ -596,6 +596,8 @@ class Discovery:
         own = self.gateway.own_functions
         if name in own:
             return own[name]
+        if name in (withheld := self.gateway.withheld):
+            raise LookupError(withheld[name])
         if name.partition(".")[0] in NAMESPACES:
             close = difflib.get_close_matches(name, list(own), n=3)
             raise LookupError(
