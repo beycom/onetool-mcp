@@ -115,6 +115,10 @@ class UtilConfig(StrictModel):
 
     include_tools: list[str] | None = None
     exclude_tools: list[str] | None = None
+    # The largest image read_image may send back to the model: about what model APIs take.
+    max_image_bytes: Annotated[int, Field(ge=1, le=100 * 1024 * 1024)] = 5 * 1024 * 1024
+    # The most runtime/<config>/images/ may hold in total; write_image refuses past it.
+    max_images_bytes: Annotated[int, Field(ge=1, le=100 * 1024**3)] = 100 * 1024 * 1024
 
     @field_validator("include_tools", "exclude_tools")
     @classmethod

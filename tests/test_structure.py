@@ -19,6 +19,7 @@ LAYERS = {
     "results": 4,
     "usage": 4,
     "backend": 5,
+    "images": 5,
     "catalog": 6,
     "listing": 6,
     "discovery": 6,

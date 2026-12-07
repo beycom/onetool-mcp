@@ -103,6 +103,33 @@ class ResultEntry:
     owner: str | None
 
 
+# Image types OneTool writes, by MIME type: the extensions each may have, first preferred.
+IMAGE_TYPES = {
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/gif": (".gif",),
+    "image/webp": (".webp",),
+}
+
+
+def image_suffix(mime_type: str) -> str:
+    """The extension a stored image's file gets; an unlisted type keeps a neutral one."""
+    return IMAGE_TYPES.get(mime_type, (".img",))[0]
+
+
+def sniffed(data: bytes) -> str | None:
+    """The image type the bytes' own signature names, if it is one OneTool writes."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 # Text longer than this is never scanned for YAML: the pure-Python scanner is slow.
 YAML_SCAN_BYTES = 1024 * 1024
 
@@ -251,34 +278,7 @@ class ResultFiles:
                 is_error=True,
             )
         try:
-            if self.directory is None:
-                self.directory = self.open_directory()
-            # The limits are the process's. The caller's own oldest results make room first,
-            # then the oldest of any client, so one that left frees its share in time.
-            owner = self.owner()
-            mine = [handle for handle, entry in self.entries.items() if entry.owner == owner]
-            others = [handle for handle, entry in self.entries.items() if entry.owner != owner]
-            for oldest in mine + others:
-                if (
-                    self.total + len(raw) <= self.directory_limit
-                    and len(self.entries) < self.handle_limit
-                ):
-                    break
-                self._remove(oldest, "evicted")
-                log_event(self.logger, "result_evicted")
-            fd, name = tempfile.mkstemp(suffix=".json", dir=self.directory)
-            path = Path(name)
-            # Up to 16 MiB, written off the event loop; its size counts against the limit
-            # meanwhile, so concurrent writes cannot all claim the same room.
-            self.total += len(raw)
-            try:
-                await asyncio.to_thread(save, fd, raw)
-            except BaseException:
-                # Only on failure or cancellation; one unlink, no data.
-                path.unlink(missing_ok=True)  # noqa: ASYNC240
-                raise
-            finally:
-                self.total -= len(raw)
+            path = await self._place(raw, ".json")
         except OSError:
             return ToolResult(
                 content=(
@@ -287,9 +287,7 @@ class ResultFiles:
                 ),
                 is_error=True,
             )
-        handle = secrets.token_hex(6)
-        while handle in self.entries or handle in self.tombstones:
-            handle = secrets.token_hex(6)
+        handle = self._new_handle()
         kind = type(native).__name__
         detected = format or (
             "json"
@@ -362,6 +360,82 @@ class ResultFiles:
         log_event(self.logger, "result_saved", outcome="error" if result.is_error else "success")
         return bounded
 
+    async def _place(self, raw: bytes, suffix: str) -> Path:
+        """A new private file in this process's folder holding `raw`, after evicting the
+        oldest results to make room."""
+        if self.directory is None:
+            self.directory = self.open_directory()
+        # The limits are the process's. The caller's own oldest results make room first,
+        # then the oldest of any client, so one that left frees its share in time.
+        owner = self.owner()
+        mine = [handle for handle, entry in self.entries.items() if entry.owner == owner]
+        others = [handle for handle, entry in self.entries.items() if entry.owner != owner]
+        for oldest in mine + others:
+            if (
+                self.total + len(raw) <= self.directory_limit
+                and len(self.entries) < self.handle_limit
+            ):
+                break
+            self._remove(oldest, "evicted")
+            log_event(self.logger, "result_evicted")
+        fd, name = tempfile.mkstemp(suffix=suffix, dir=self.directory)
+        path = Path(name)
+        # Written off the event loop; its size counts against the limit meanwhile, so
+        # concurrent writes cannot all claim the same room.
+        self.total += len(raw)
+        try:
+            await asyncio.to_thread(save, fd, raw)
+        except BaseException:
+            # Only on failure or cancellation; one unlink, no data.
+            path.unlink(missing_ok=True)  # noqa: ASYNC240
+            raise
+        finally:
+            self.total -= len(raw)
+        return path
+
+    def _new_handle(self) -> str:
+        handle = secrets.token_hex(6)
+        while handle in self.entries or handle in self.tombstones:
+            handle = secrets.token_hex(6)
+        return handle
+
+    async def store_image(self, data: bytes, mime_type: str, source: str | None) -> dict[str, Any]:
+        """An image a tool returned, stored as a file with its type's extension; its
+        placeholder for Python. Any size within the store's total; never resized."""
+        if len(data) > self.directory_limit:
+            raise ToolError(
+                f"Image of {len(data):,} bytes is over the result store's "
+                f"{self.directory_limit:,}; not retained. Do not replay the call."
+            )
+        try:
+            path = await self._place(data, image_suffix(mime_type))
+        except OSError:
+            raise ToolError(
+                "The image file could not be written. Do not replay the call."
+            ) from None
+        handle = self._new_handle()
+        self._add(
+            handle,
+            ResultEntry(
+                path, len(data), "image", mime_type, source, False, time.time(), self.owner()
+            ),
+        )
+        return {
+            "type": "image",
+            "mimeType": mime_type,
+            "bytes": len(data),
+            "handle": handle,
+            "path": str(path),
+            "see": "open path with your file reader",
+        }
+
+    def image(self, handle: str) -> ResultEntry:
+        """A stored image's entry; any other handle is the caller's error."""
+        entry = self._entry(handle)
+        if entry.kind != "image":
+            raise ToolError(f"{handle} is not an image")
+        return entry
+
     @staticmethod
     def receipt(fields: dict[str, Any], preview: str, is_error: bool) -> ToolResult:
         data = {**fields, "preview": preview}
@@ -399,6 +473,11 @@ class ResultFiles:
 
     def _snapshot(self, handle: str | None) -> tuple[ResultEntry, dict[str, Any], str]:
         entry = self._entry(handle)
+        if entry.kind == "image":
+            raise ToolError(
+                "An image, not text: open its path with your file reader, or return "
+                "await ot_util.read_image(handle) to show it"
+            )
         if self.last is not None and self.last[0] is entry:
             return self.last
         try:

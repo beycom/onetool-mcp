@@ -127,6 +127,17 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         return ToolResult(content=[ImageContent(type="image", data=png, mimeType="image/png")])
 
     @server.tool
+    def picture(caption: str = "", mime_type: str = "image/png") -> ToolResult:
+        """Return the tiny PNG under a chosen MIME type, after a caption block if given."""
+        png = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/"
+            "x8AAwMCAO+jBakAAAAASUVORK5CYII="
+        )
+        caption_block = [TextContent(type="text", text=caption)] if caption else []
+        image = ImageContent(type="image", data=png, mimeType=mime_type)
+        return ToolResult(content=[*caption_block, image])
+
+    @server.tool
     def fail() -> None:
         """Deliberately fail."""
         raise ToolError("fixture deliberate error")

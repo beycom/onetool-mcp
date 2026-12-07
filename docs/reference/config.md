@@ -152,6 +152,12 @@ ot_util:
   include_tools: [llm]
 ```
 
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `include_tools`, `exclude_tools` | all allowed | `*` patterns of the functions code may call |
+| `max_image_bytes` | `5242880` (5 MiB) | The largest image `ot_util.read_image` sends back to the client; a larger one stays a named placeholder. Stored images have no size limit of their own |
+| `max_images_bytes` | `104857600` (100 MiB) | The most `runtime/<config>/images/` may hold; `ot_util.write_image` refuses a write past it, and nothing there is deleted for you |
+
 A function they refuse is turned down before the code runs, with the key named, and is left out of `help("ot_util")` and `describe_tool`. A pattern that matches no function is a status warning. Mode, `code` and description settings do not apply: the client never sees these functions.
 
 ## Client hints

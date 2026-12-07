@@ -270,6 +270,8 @@ return hit["call"]
 | Call | Returns |
 | --- | --- |
 | `await ot_util.llm(prompt, data, schema, model, thinking)` | A model's reply, with an [`llm` section](../reference/config.md#llm) only; see [ask a model](#ask-a-model) |
+| `await ot_util.read_image(image)` | A reference block for an image placeholder, store handle or saved name; return it to show the image. It holds no image data |
+| `await ot_util.write_image(image, name, overwrite=False)` | The absolute path of the image saved as `runtime/<config>/images/<name>` beside the config: png, jpeg, gif or webp, never in the project; see [images](#images-resources-and-prompts) |
 
 ### Ask a model
 
@@ -399,4 +401,18 @@ One case remains where OneTool cannot add `await`: code that uses `await` somewh
 
 ## Images, resources and prompts
 
-An image from a tool becomes a base64 string in Python, and returning it gives the model text, not a picture. Put a server whose value is images in [proxy mode](servers.md#code-mode-or-proxy-mode). Server resources and prompts are available through the normal MCP requests, not from Python.
+An image a tool returns is stored as a file, and Python gets a small placeholder instead of the picture's data:
+
+```py
+shot = await browser.screenshot()
+# {"type": "image", "mimeType": "image/png", "bytes": 48213, "handle": "…", "path": "/…/9f2c.png", "see": "…"}
+```
+
+There are two ways to see it:
+
+- Open `path` with your client's file reader. Claude Code's Read shows an image file as a picture, so the agent opens only the ones it chooses.
+- Return `await ot_util.read_image(shot)` from `execute`. The image then reaches the client as a real MCP image, at any depth in the returned value, which works for clients that cannot read local files. An image over `ot_util.max_image_bytes`, or one that would take the reply past `execution.max_output_bytes`, is named in the reply instead.
+
+A result with text and images gives `{"content": [...]}`, with the text blocks as text in order. Image files follow the stored results' rules: `results.delete` and `results.purge` remove them, and old ones are evicted to make room. `ot_util.write_image(shot, "shots/home.png")` keeps one under a name in OneTool's own folder; see [ways out of the sandbox](#ways-out-of-the-sandbox).
+
+Proxy mode still shows an image on a [direct call](servers.md#code-mode-or-proxy-mode). Server resources and prompts are available through the normal MCP requests, not from Python.

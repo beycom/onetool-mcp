@@ -34,7 +34,7 @@ from mcp import types as mt
 from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
-from onetool import __version__
+from onetool import __version__, images
 from onetool.backend import ON_CLOSE_SECONDS, Backend
 from onetool.catalog import Catalog
 from onetool.config import LoadedConfig
@@ -401,6 +401,14 @@ class GatewayCalls(Middleware):
         result = gateway.sandbox.compose(gateway.protection.sanitize_error(result), presentation)
         result = gateway.protection.protect_result(result)
         presentation.value = gateway.protection.protect_value(presentation.value)
+        # Each read_image block the value returns goes out as a real MCP image, after the text.
+        return await images.attach(
+            gateway, await self.reply(result, presentation), presentation.value
+        )
+
+    async def reply(self, result: ToolResult, presentation: Presentation) -> ToolResult:
+        """The execute reply's text, bounded: inline, or a receipt for the stored result."""
+        gateway = self.gateway
         # With prints, notices or a chosen format the reply is text only: a client may show
         # structured content alone (Claude Code does), taking the text for a copy of it.
         # A stored result keeps its structured content for queries.

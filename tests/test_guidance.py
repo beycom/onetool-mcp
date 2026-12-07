@@ -12,7 +12,7 @@ from onetool.config import load_config
 from onetool.diagnostics import Identity, Redactor
 from onetool.gateway import Gateway
 from onetool.results import ACTIONS
-from onetool.sandbox import MODULES, PROBED, UNSUPPORTED, lookups
+from onetool.sandbox import MODULES, PROBED, UNSUPPORTED, lookups, utils
 
 
 async def test_client_hints_and_read_only_annotations(tmp_path: Path) -> None:
@@ -179,6 +179,7 @@ def test_every_own_function_is_described(tmp_path: Path) -> None:
     gateway = Gateway(load_config(path), logging.getLogger("test"), Redactor(()), Identity())
     own = gateway.own_functions
     expected = {f"ot.{name}" for name in lookups(gateway)}
+    expected |= {f"ot_util.{name}" for name in utils(gateway)}
     expected |= {"helpers.list", "helpers.load"}
     expected |= {f"results.{action}" for action in ACTIONS}
     expected |= {"call_tool", "call_tools", "set_format"}

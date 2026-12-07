@@ -174,8 +174,8 @@ async def test_unconfigured_ot_llm_is_refused_and_unlisted(tmp_path: Path) -> No
         text = await failure(client, 'x = 1\nreturn ot_util.llm("a")')
         assert "ot_util.llm needs an llm section in the config: type, model and api_key" in text
         assert "nothing was run" in text
-        listed = (await client.call_tool("help", {"query": "ot_util"})).data
-        assert "functions" not in listed
+        listed = (await client.call_tool("help", {"query": "ot_util"})).data["functions"]
+        assert "ot_util.llm" not in {item["name"] for item in listed}
         status = (await client.call_tool("onetool_get_status", {})).data
         assert "llm" not in status
 
@@ -187,7 +187,7 @@ async def test_ot_util_names_are_checked_before_the_run(tmp_path: Path) -> None:
             moved = await failure(client, 'return ot.llm("a")')
             assert "Unknown ot.llm; did you mean: ot_util.llm" in moved
             typo = await failure(client, 'return ot_util.lm("a")')
-            assert "Unknown ot_util.lm; did you mean: ot_util.llm?" in typo
+            assert "Unknown ot_util.lm; did you mean: ot_util.llm" in typo
             assert "nothing was run" in moved and "nothing was run" in typo
     assert fake.requests == []
 
@@ -197,9 +197,9 @@ async def test_ot_util_names_are_checked_before_the_run(tmp_path: Path) -> None:
     [
         ({"exclude_tools": ["l*"]}, "ot_util.llm is turned off by ot_util.exclude_tools", None),
         (
-            {"include_tools": ["read_*"]},
+            {"include_tools": ["x_*"]},
             "ot_util.llm is turned off: ot_util.include_tools does not name it",
-            "ot_util: include_tools matches nothing: read_*",
+            "ot_util: include_tools matches nothing: x_*",
         ),
     ],
 )
@@ -212,7 +212,7 @@ async def test_the_ot_util_section_turns_a_function_off(
             text = await failure(client, 'x = 1\nreturn ot_util.llm("a")')
             assert refusal in text and "nothing was run" in text
             listed = (await client.call_tool("help", {"query": "ot_util"})).data
-            assert "functions" not in listed
+            assert "ot_util.llm" not in {item["name"] for item in listed.get("functions", [])}
             assert refusal in await failure(client, 'return ot.describe_tool("ot_util.llm")')
             usage = await answer(client, "return ot.get_usage()")
             warnings = (await client.call_tool("onetool_get_status", {})).data["warnings"]
@@ -225,12 +225,14 @@ async def test_the_ot_util_section_turns_a_function_off(
 
 async def test_the_ot_util_section_allows_by_pattern(tmp_path: Path) -> None:
     plain_secrets(tmp_path, LLM_KEY=KEY)
-    section = {"include_tools": ["*"], "exclude_tools": ["write_*"]}
+    section = {"include_tools": ["*"], "exclude_tools": ["write_*", "fetch"]}
     with fake_llm() as fake:
         async with local(tmp_path, {**config(fake), "ot_util": section}) as (client, _, _):
             assert await answer(client, 'return ot_util.llm("a")') == fake.reply
+            refused = await failure(client, 'return ot_util.write_image("ab12cd34ef56", "a.png")')
+            assert "ot_util.write_image is turned off by ot_util.exclude_tools" in refused
             warnings = (await client.call_tool("onetool_get_status", {})).data["warnings"]
-    assert warnings == ["ot_util: exclude_tools matches nothing: write_*"]
+    assert warnings == ["ot_util: exclude_tools matches nothing: fetch"]
 
 
 def test_the_ot_util_section_takes_only_its_keys(tmp_path: Path) -> None:
@@ -263,7 +265,11 @@ async def test_configured_ot_llm_is_described_and_records_hold_no_content(
             listed = (await client.call_tool("help", {"query": "ot"})).data["functions"]
             assert not [item for item in listed if "llm" in item["name"]]
             listed = (await client.call_tool("help", {"query": "ot_util"})).data["functions"]
-            assert [item["name"] for item in listed] == ["ot_util.llm"]
+            assert [item["name"] for item in listed] == [
+                "ot_util.llm",
+                "ot_util.read_image",
+                "ot_util.write_image",
+            ]
             described = await answer(client, 'return ot.describe_tool("ot_util.llm")')
             assert described["call"].startswith("await ot_util.llm(prompt, data=None, schema=None")
             await answer(client, f'return ot_util.llm("{prompt_marker}", data="{data_marker}")')

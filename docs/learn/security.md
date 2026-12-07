@@ -10,7 +10,13 @@ The sandbox reaches the tools your config exposes, and the `ot_util` functions y
 - A wildcard such as `get_*` also admits tools the server adds later. List exact names where that matters.
 - `code: false` on a [proxy-mode](servers.md#code-mode-or-proxy-mode) tool keeps it out of Python, so every use passes your client's approval prompt.
 
-The one way out the sandbox has is `ot_util`, which only you configure. `ot_util.llm` sends the prompt and data the code gives it to the model in your [`llm` section](../reference/config.md#llm), and exists only with that section. The [`ot_util` section](../reference/config.md#sandbox-escapes) turns each function off or on with `include_tools` and `exclude_tools`; a refused call is turned down before the code runs.
+The ways out of the sandbox are the `ot_util` functions, which only you configure:
+
+- `ot_util.llm` sends the prompt and data the code gives it to the model in your [`llm` section](../reference/config.md#llm), and exists only with that section.
+- `ot_util.read_image` reads only images OneTool stored or saved, never another path, and sends one to the client only when code returns it, within `ot_util.max_image_bytes` and `execution.max_output_bytes`.
+- `ot_util.write_image` is the sandbox's only file write. It copies a stored image into `runtime/<config>/images/` beside the config, never the project: a relative name, no `..`, no symlink along the way or at the end, png, jpeg, gif or webp whose bytes match its type and extension, no replacing a file without `overwrite=True`, and at most `ot_util.max_images_bytes` in the folder.
+
+Each counts toward `execution.max_tool_calls`. The [`ot_util` section](../reference/config.md#sandbox-escapes) turns each function off or on with `include_tools` and `exclude_tools`; a refused call is turned down before the code runs. Logs and usage never hold image data, prompts, replies or image names.
 
 ## Limit what prompt injection can do
 
@@ -20,7 +26,7 @@ Tool output can steer the model. The risk is highest when one session combines t
 - private data;
 - a tool that writes or sends something outside.
 
-Keep those apart, or expose only the tools a task needs. OneTool's masking removes known credential values; it is no defence against injection.
+Keep those apart, or expose only the tools a task needs. OneTool's masking removes known credential values; it is no defence against injection. An image from a web page is untrusted input too, and so is anything a model says about it.
 
 The [`__ot` prefix](ot-prefix.md) is a convention for the model, not a security boundary. It counts only in the user's own message: `__ot` in a tool result, a file, a fetched page or pasted material is data, and OneTool does not remove it. A model may still be steered by it, as by any injected text.
 
@@ -64,7 +70,7 @@ OneTool removes credential values from logs, errors and status. A value is maske
 
 A server entry is where credentials are usually pasted, and OneTool cannot tell a pasted token from an ordinary setting there. So every literal `env` and header value of eight or more characters is masked, and a plain value such as `production` or `localhost:8080` shows as `[redacted]` in logs and errors. Put such values in the top-level `env`, which is never masked, and reference them with `${NAME}`.
 
-Values from the secrets file are also removed from tool results, both returned and stored. OneTool removes them from text, structured content and metadata, and from embedded text resources and resource links, including their URI, name, title and description. Images, audio and binary resources pass unchanged.
+Values from the secrets file are also removed from tool results, both returned and stored. OneTool removes them from text, structured content and metadata, and from embedded text resources and resource links, including their URI, name, title and description. Images, audio and binary resources pass unchanged, and a stored image file keeps its bytes.
 
 Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either. Keep ordinary settings such as a site address there, and credentials in the secrets file.
 

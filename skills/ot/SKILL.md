@@ -93,7 +93,7 @@ Better still, filter inside the `execute` that fetched the data and return only 
 
 ## What does not work through OneTool
 
-- **Images.** A screenshot arrives in Python as base64 text, and returning it gives you text, not a picture. Call a listed (proxy-mode) tool directly to see the image, or use the server's text output, such as a page snapshot.
+- **Images.** A screenshot arrives in Python as a placeholder with a file `path`: open the path with your file reader to see it, or `return await ot_util.read_image(shot)` to get the picture back.
 - **Tools that ask the user or your model a question** fail inside `execute`.
 
 If the user needs either, say so and suggest they connect that server to the client directly.

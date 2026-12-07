@@ -280,7 +280,7 @@ In code mode, the default, the client sees only OneTool's own tools, and the mod
 
 Proxy mode also lists a server's tools to the client, so the model can call them directly. Use it when a direct call matters:
 
-- The tool returns images. Through `execute` an image becomes base64 text; a direct call shows the picture.
+- The tool returns images and your client cannot read local files. Through `execute` an image is a [stored file](python.md#images-resources-and-prompts) with a placeholder; a direct call shows the picture.
 - You want your client's approval prompt on each call to that tool.
 - The agent calls one tool so often that a direct call saves a step. [Usage counts](operations.md#usage-counts) suggest these for you.
 
@@ -307,7 +307,4 @@ servers:
 
 ## When to connect a server directly instead
 
-Two kinds of tool don't work through `execute`:
-
-- A tool that returns images gives Python base64 text. Use proxy mode for it.
-- A tool that asks the user a question (elicitation) or asks your client's model (sampling) cannot do so from inside Python on connections that use MCP protocol version 2026-07-28. These have not been tested through direct proxy calls either, so connect a server that depends on them to your client directly.
+One kind of tool doesn't work through `execute`: a tool that asks the user a question (elicitation) or asks your client's model (sampling) cannot do so from inside Python on connections that use MCP protocol version 2026-07-28. These have not been tested through direct proxy calls either, so connect a server that depends on them to your client directly.

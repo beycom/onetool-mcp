@@ -44,6 +44,7 @@ from mcp.client.stdio import get_default_environment
 from mcp.shared.auth import AuthorizationCodeResult
 from mcp.shared.exceptions import MCPError
 
+from onetool import images
 from onetool.cache import LISTINGS, ToolCache, fingerprint, return_shape
 from onetool.cache import entry as cache_entry
 from onetool.cache import tool as cached_tool
@@ -1317,6 +1318,10 @@ class BackendCalls(Middleware):
             )
             if result.is_error:
                 return gateway.protection.sanitize_error(result)
+            if gateway.call_path.get() == "python":
+                # Stand-in: CodeMode would turn an image block into its base64 repr.
+                source = f"{backend.name}.{context.message.name}"
+                return await images.placeholders(gateway.results, result, source)
             return result
         except TimeoutError as exc:
             backend.failure(exc)

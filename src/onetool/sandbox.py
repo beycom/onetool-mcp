@@ -40,6 +40,7 @@ from pydantic_monty import (
     ResourceLimits,
 )
 
+from onetool import images
 from onetool.backend import UnknownOutcome, failure_category
 from onetool.catalog import Catalog
 from onetool.discovery import did_you_mean, related
@@ -623,25 +624,26 @@ class Execution:
         the tool it means, arguments included."""
         return {**self.tools, **{alias: self.tools[tool] for alias, tool in self.aliases.items()}}
 
-    def counted(self) -> Callable[..., Any]:
-        """ot_util.llm: each call counts toward execution.max_tool_calls and llm.max_calls."""
+    def counted(self, function: Callable[..., Any], *, llm: bool = False) -> Callable[..., Any]:
+        """An ot_util function: each call counts toward execution.max_tool_calls, and an
+        ot_util.llm call toward llm.max_calls too."""
 
         async def invoke(*args: Any, **kwargs: Any) -> Any:
             config = self.gateway.config.model.llm
             if self.count >= self.limit:
                 raise CallBudgetExceeded(
-                    f"Tool call limit of {self.limit} reached; this ot_util.llm call was not sent. "
+                    f"Tool call limit of {self.limit} reached; this ot_util call was not run. "
                     "Split the work across executions, or raise execution.max_tool_calls."
                 )
-            if config is not None and self.llm_count >= config.max_calls:
+            if llm and config is not None and self.llm_count >= config.max_calls:
                 raise ToolError(
                     f"llm.max_calls ({config.max_calls}) reached; this ot_util.llm call was not "
                     "sent. Put more in one call, or raise llm.max_calls."
                 )
             self.count += 1
-            self.llm_count += 1
+            self.llm_count += llm
             self.state.dispatched += 1
-            return await self.gateway.llm.complete(*args, **kwargs)
+            return await function(*args, **kwargs)
 
         return invoke
 
@@ -844,7 +846,24 @@ def lookups(gateway: Gateway) -> dict[str, Callable[..., Any]]:
 def utils(gateway: Gateway) -> dict[str, Callable[..., Any]]:
     """The `ot_util.<name>` functions code may call: those the `ot_util` section allows whose
     own requirement is configured, as `llm` needs the llm section."""
-    configured = {"llm": gateway.llm.complete} if gateway.config.model.llm is not None else {}
+
+    async def read_image(image: Any) -> dict[str, Any]:
+        """A reference block for an image: a tool's image placeholder, a store handle, or a
+        name write_image saved. Return it from execute to show the image; it holds no
+        image data."""
+        return await images.read_image(gateway, image)
+
+    async def write_image(image: Any, name: str, overwrite: bool = False) -> str:
+        """Save an image, given as a placeholder or handle, as runtime/<config>/images/<name>
+        beside the config; returns its absolute path. png, jpeg, gif and webp only."""
+        return await images.write_image(gateway, image, name, overwrite)
+
+    configured: dict[str, Callable[..., Any]] = {
+        "read_image": read_image,
+        "write_image": write_image,
+    }
+    if gateway.config.model.llm is not None:
+        configured["llm"] = gateway.llm.complete
     refused = withheld(gateway)
     return {name: item for name, item in configured.items() if f"ot_util.{name}" not in refused}
 
@@ -1245,7 +1264,7 @@ class OneToolSandbox:
             },
             "ot_util": {
                 name: current.guarded(
-                    current.lookup(current.counted() if name == "llm" else function),
+                    current.lookup(current.counted(function, llm=name == "llm")),
                     f"ot_util.{name}",
                 )
                 for name, function in utils(gateway).items()
