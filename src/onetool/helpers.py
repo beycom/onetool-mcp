@@ -92,7 +92,7 @@ def read(config: Path, name: str, servers: set[str]) -> HelperFile:
     try:
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=label)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         raise ToolError(f"{label} cannot be read; nothing was run") from None
     except SyntaxError as exc:
         raise ToolError(f"{label} line {exc.lineno}: {exc.msg}; nothing was run") from None

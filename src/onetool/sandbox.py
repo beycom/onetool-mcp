@@ -54,6 +54,7 @@ from onetool.preflight import (
     bound_names,
     call_form,
     misuses,
+    positional_rule,
     prepare,
     references,
 )
@@ -255,14 +256,14 @@ class Dispatch(ClassInstance):
         return method(*args, **kwargs)
 
 
-def scope_catalog(gateway: Gateway, tree: ast.AST, earlier: set[str]) -> bool:
+def scope_catalog(gateway: Gateway, tree: ast.AST, bound: set[str]) -> bool:
     """Whether the code names a tool or a server, so the catalog must be read for preflight.
 
     When every tool it names is known, the catalog is scoped to the servers it names, so a
     call to one server does not wait for every other server's catalog. Any computed or
     unknown name needs the full catalog, for dispatch and for suggestions.
     """
-    configured, bound = set(gateway.backends), bound_names(tree) | earlier
+    configured = set(gateway.backends)
     found = references(tree, configured, bound)
     # Misspelled call forms name the tool they meant; a misused lookup names none.
     misused = [item["tool"] for item in misuses(tree, configured, bound)]
@@ -649,8 +650,7 @@ class Execution:
                 if len(args) > len(order) or set(taken) & kwargs.keys():
                     self.gateway.usage.stumble("argument_order", name)
                     raise ToolError(
-                        f"{self.gateway.discovery.dotted(name)} takes at most {len(order)} "
-                        "arguments, in this order: " + ", ".join(order) + "; each one once"
+                        f"{self.gateway.discovery.dotted(name)} {positional_rule(order)}"
                     )
                 kwargs = {**dict(zip(taken, args, strict=True)), **kwargs}
             return await self.call(name, kwargs)
@@ -1147,8 +1147,10 @@ class OneToolSandbox:
         earlier = held.names if held else set()
         # Helper files the code loads run first, in the same session; read and checked now.
         loaded: dict[str, list[HelperFile]] = {}
+        # The names this code binds, walked once for every check below.
+        local = bound_names(tree) if tree else set()
         if isinstance(tree, ast.Module):
-            patterns = helper_loads(tree, bound_names(tree) | earlier)
+            patterns = helper_loads(tree, local | earlier)
             if patterns:
                 loaded = load_helpers(gateway.config.path, patterns, set(gateway.backends))
         files = [file for group in loaded.values() for file in group]
@@ -1158,26 +1160,23 @@ class OneToolSandbox:
             loaded_names |= file.names
             loaded_functions = (loaded_functions - file.names) | file.functions
         earlier = earlier | loaded_names
+        bound = local | earlier
         if tree:
-            gateway.preflight.validate_own(tree, earlier)
-        if tree and scope_catalog(gateway, tree, earlier):
+            gateway.preflight.validate_own(tree, bound)
+        if tree and scope_catalog(gateway, tree, bound):
             await current.ensure_catalog()
-            gateway.preflight.validate(tree, current.checkable(), earlier)
+            gateway.preflight.validate(tree, current.checkable(), bound)
         if tree:
             assert isinstance(tree, ast.Module)
             source, refused = add_awaits(
                 source,
                 tree,
                 set(gateway.backends),
-                bound_names(tree) | earlier,
+                bound,
                 ((held.functions if held else set()) - loaded_names) | loaded_functions,
             )
             if refused:
-                first = refused[0]
-                raise ToolError(
-                    f"Preflight line {first['line']}, column {first['column']}: "
-                    f"{first['message']}; nothing was run."
-                )
+                gateway.preflight.refuse({**refused[0], "kind": "call_in_def"}, {})
         current.upstream = (external_functions or {})["call_tool"]
         namespaces = current.namespaces()
         methods = {
@@ -1240,13 +1239,12 @@ class OneToolSandbox:
                     limits=self.limits(persistent=False), script_name="submitted.py"
                 ) as session:
                     return await run_in(session, Feeds())
-            bound = bound_names(tree) if tree else set()
             return await held.feed(
                 gateway.config.model.session.idle_seconds,
                 lambda session: run_in(session, held.feeds),
                 state.capture,
-                bound | loaded_names,
-                (loaded_functions - bound)
+                local | loaded_names,
+                (loaded_functions - local)
                 | (async_functions(tree) if isinstance(tree, ast.Module) else set()),
             )
 

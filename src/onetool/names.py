@@ -56,6 +56,8 @@ def matches(text: str, *names: str) -> bool:
 
 # ToolCuration fields OneTool reads itself; the rest go to FastMCP's ToolTransformConfig.
 ONETOOL_FIELDS = {"listing", "code", "read_only", "destructive"}
+# OneTool's own namespaces in Python: `ot.*`, `results.*` and `helpers.*`.
+NAMESPACES = ("ot", "results", "helpers")
 
 
 def split(name: str, servers: Iterable[str]) -> tuple[str, str] | None:

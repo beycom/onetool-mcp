@@ -18,7 +18,7 @@ from onetool.backend import failure_category
 from onetool.diagnostics import log_event
 from onetool.discovery import did_you_mean
 from onetool.llm import NOT_CONFIGURED
-from onetool.names import split
+from onetool.names import NAMESPACES, split
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -58,7 +58,7 @@ def tool_call(node: ast.Call, servers: set[str], bound: set[str]) -> bool:
     function = node.func
     if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
         name = function.value.id
-        return name not in bound and (name in servers or name in {"ot", "results", "helpers"})
+        return name not in bound and (name in servers or name in NAMESPACES)
     return (
         isinstance(function, ast.Name)
         and function.id in {"call_tool", "call_tools"}
@@ -213,7 +213,13 @@ def misuses(tree: ast.AST, servers: set[str], bound: set[str]) -> list[dict[str,
     return found
 
 
-NAMESPACES = ("ot", "results", "helpers")
+def positional_rule(order: list[str]) -> str:
+    """What a dot call's positional arguments may be, after the tool's name."""
+    if not order:
+        return "takes no positional arguments"
+    return f"takes at most {len(order)} arguments, in this order: {', '.join(order)}; each one once"
+
+
 TOP_LEVEL = ("call_tool", "call_tools", "set_format")
 
 
@@ -380,13 +386,12 @@ def analyze(
     tools: dict[str, Tool],
     servers: set[str],
     unknown: set[str],
-    earlier: set[str] | frozenset[str] = frozenset(),
-    own: set[str] | frozenset[str] = frozenset(),
+    bound: set[str],
+    own: set[str] | None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """`earlier`: names bound by the session's earlier executions, which shadow a server
-    as a name bound in this code does. `own`: OneTool's own function names."""
-    bound = bound_names(tree) | earlier
-    errors: list[dict[str, Any]] = own_misuses(tree, servers, bound, set(own))
+    """`bound`: the names this code binds and the session's earlier executions bound, which
+    shadow a server. `own`: OneTool's own function names; None when already checked."""
+    errors: list[dict[str, Any]] = [] if own is None else own_misuses(tree, servers, bound, own)
     errors += misuses(tree, servers, bound)
     warnings: list[dict[str, Any]] = []
     for node, name, arguments in references(tree, servers, bound):
@@ -426,9 +431,7 @@ def analyze(
                 errors.append(
                     {
                         **location,
-                        "message": f"{function.value.id}.{function.attr} takes at most "
-                        f"{len(order)} arguments, in this order: {', '.join(order)}; "
-                        "each one once",
+                        "message": f"{function.value.id}.{function.attr} " + positional_rule(order),
                         "tool": name,
                         "kind": "argument_order",
                     }
@@ -481,19 +484,16 @@ class Preflight:
     def factory(self, get_catalog: Any) -> Tool:
         return Tool.from_function(self.check, name="check")
 
-    def validate_own(self, tree: ast.AST, earlier: set[str] | frozenset[str]) -> None:
+    def validate_own(self, tree: ast.AST, bound: set[str]) -> None:
         """Refuse a mistake with OneTool's own names before the catalog is read."""
         gateway = self.gateway
-        bound = bound_names(tree) | earlier
         found = own_misuses(tree, set(gateway.backends), bound, set(gateway.own_functions))
         if found:
             self.refuse(found[0], {})
 
-    def validate(
-        self, tree: ast.AST, tools: dict[str, Tool], earlier: set[str] | frozenset[str]
-    ) -> None:
-        own = set(self.gateway.own_functions)
-        result = analyze(tree, tools, set(self.gateway.backends), set(), earlier, own)
+    def validate(self, tree: ast.AST, tools: dict[str, Tool], bound: set[str]) -> None:
+        """Refuse a mistake with the tools; OneTool's own names were checked already."""
+        result = analyze(tree, tools, set(self.gateway.backends), set(), bound, None)
         if result["errors"]:
             self.refuse(result["errors"][0], tools)
 
@@ -564,12 +564,10 @@ class Preflight:
         try:
             source = prepare(code)
             tree = ast.parse(source)
-            result = analyze(
-                tree, tools, set(gateway.backends), unknown, own=set(gateway.own_functions)
-            )
-            result["errors"] += add_awaits(
-                source, tree, set(gateway.backends), bound_names(tree), set()
-            )[1]
+            bound = bound_names(tree)
+            servers = set(gateway.backends)
+            result = analyze(tree, tools, servers, unknown, bound, set(gateway.own_functions))
+            result["errors"] += add_awaits(source, tree, servers, bound, set())[1]
         except ToolError as exc:
             result = {"errors": [{"line": 1, "column": 1, "message": str(exc)}], "warnings": []}
         except (SyntaxError, RecursionError, MemoryError) as exc:

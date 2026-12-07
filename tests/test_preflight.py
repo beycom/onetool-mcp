@@ -374,3 +374,23 @@ async def test_a_default_argument_calls_its_tool_once(tmp_path: Path) -> None:
         assert text.content[-1].text == "3"
     added = [json.loads(line)["event"] for line in events.read_text().splitlines()]
     assert added.count("add") == 1
+
+
+async def test_review_refusals_are_counted_and_worded(tmp_path: Path) -> None:
+    """A call inside a def counts as a stumble; a tool without parameters says so."""
+    (tmp_path / "helpers").mkdir()
+    (tmp_path / "helpers/latin.py").write_bytes(b"NAME = '\xe9'\n")  # Not UTF-8.
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        await execute(client, "kept = 1")
+        refused = await execute(
+            client, "def f():\n    return alpha.add(a=1, b=2)\nreturn f()", raise_on_error=False
+        )
+        assert refused.is_error and "cannot be awaited there" in refused.content[0].text
+        counter = await execute(client, "return alpha.counter(1)", raise_on_error=False)
+        assert "alpha.counter takes no positional arguments" in counter.content[0].text
+        latin = await execute(client, 'helpers.load("latin")', raise_on_error=False)
+        assert "helpers/latin.py cannot be read; nothing was run" in latin.content[0].text
+        # The session survives the refused load.
+        assert (await execute(client, "return kept")).content[-1].text == "1"
+        usage = json.loads((await execute(client, "return ot.get_usage()")).content[-1].text)
+    assert usage["stumbles"].get("call_in_def") == 1

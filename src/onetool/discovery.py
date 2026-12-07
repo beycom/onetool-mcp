@@ -21,7 +21,15 @@ from onetool.cache import return_shape, type_name
 from onetool.catalog import Catalog
 from onetool.config import OWN_TOOLS
 from onetool.diagnostics import log_event
-from onetool.names import aliases, dot_callable, matches, snake, split, unprefixed
+from onetool.names import (
+    NAMESPACES,
+    aliases,
+    dot_callable,
+    matches,
+    snake,
+    split,
+    unprefixed,
+)
 
 if TYPE_CHECKING:
     from onetool.backend import Backend
@@ -516,7 +524,7 @@ class Discovery:
                 )
             elif backend.tools is None:
                 data["next_action"] = f'onetool_manage_servers(action="enable", name="{query}")'
-        elif query in {"ot", "results", "helpers"}:
+        elif query in NAMESPACES:
             # OneTool's own Python functions; the names are reserved, so no server has them.
             data = {
                 "functions": [
@@ -588,7 +596,7 @@ class Discovery:
         own = self.gateway.own_functions
         if name in own:
             return own[name]
-        if name.partition(".")[0] in {"ot", "results", "helpers"}:
+        if name.partition(".")[0] in NAMESPACES:
             close = difflib.get_close_matches(name, list(own), n=3)
             raise LookupError(
                 f'Unknown function {name}; {did_you_mean(close)}help("ot") lists them'
