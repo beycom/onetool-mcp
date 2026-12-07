@@ -1034,7 +1034,7 @@ class OneToolSandbox:
         return self.pool
 
     def issue(self) -> str:
-        """A new session under an unguessable name, for a call that named none."""
+        """A new session under a random name, for a call that named none."""
         name = "s-" + secrets.token_hex(3)
         while name in self.sessions:
             name = "s-" + secrets.token_hex(3)
@@ -1172,7 +1172,7 @@ class OneToolSandbox:
         persistent = gateway.config.model.session.enabled and not self.throwaway.get()
         # Names the session's earlier executions bound shadow a server, as in Python.
         selected = self.selected.get()
-        held = self.session(selected if selected else self.issue()) if persistent else None
+        held = self.session(selected) if persistent and selected else None
         earlier = held.names if held else set()
         # Helper files the code loads run first, in the same session; read and checked now.
         loaded: dict[str, list[HelperFile]] = {}
