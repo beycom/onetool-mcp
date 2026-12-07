@@ -14,6 +14,7 @@ from onetool.preflight import (
     async_functions,
     bound_names,
     own_misuses,
+    prepare,
     references,
 )
 
@@ -240,6 +241,26 @@ def test_add_awaits_refuses_a_call_inside_a_def_and_tracks_async_functions() -> 
     assert async_functions(tree) == {"a"}
 
 
+def test_defaults_and_decorators_run_where_the_def_stands() -> None:
+    """A default, keyword default, annotation or decorator runs in the enclosing scope, so
+    its call is awaited there; only the body is inside the function."""
+    code = (
+        "@deco(alpha.add(a=0, b=0))\n"
+        "def f(x=alpha.add(a=1, b=2), *, y=alpha.add(a=3, b=4)) -> alpha.add(a=5, b=6):\n"
+        "    return alpha.add(a=7, b=8)\n"
+        "g = lambda z=alpha.add(a=9, b=9): z"
+    )
+    tree = ast.parse(code)
+    source, refused = add_awaits(code, tree, {"alpha"}, bound_names(tree), set())
+    assert [item["line"] for item in refused] == [3]  # The body's call alone.
+    assert source.count("(await alpha.add(") == 5
+
+
+def test_prepare_splits_only_on_python_line_ends() -> None:
+    code = 'x = "a\u2028b\x0cc\x85d"\r\nreturn len(x)'
+    assert prepare(code) == 'x = "a\u2028b\x0cc\x85d"\nreturn len(x)'
+
+
 async def test_call_tool_suggestions_use_the_server_tool_form(tmp_path: Path) -> None:
     async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         code = 'return await call_tool("alpha.add", {"a": 5, "b": 5})'
@@ -342,3 +363,14 @@ async def test_a_computed_call_tool_name_suggests_call_tool_names(tmp_path: Path
         batch = 'name = "alpha.add"\nreturn await call_tools([(name, {"a": 1, "b": 2})])'
         item = json.loads((await execute(client, batch)).content[-1].text)[0]
         assert "did you mean: alpha_add" in item["error"], item
+
+
+async def test_a_default_argument_calls_its_tool_once(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with local(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+        code = "def f(x=alpha.add(a=1, b=2)):\n    return x\nreturn f()"
+        assert json.loads((await execute(client, code)).content[-1].text) == {"value": 3}
+        text = await execute(client, 'x = "a\u2028b"\nreturn len(x)')
+        assert text.content[-1].text == "3"
+    added = [json.loads(line)["event"] for line in events.read_text().splitlines()]
+    assert added.count("add") == 1

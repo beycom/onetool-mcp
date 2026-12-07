@@ -114,10 +114,15 @@ def add_awaits(
             if scope == "module" or (isinstance(node, ast.Expr) and scope == "async"):
                 assert isinstance(node.value, ast.Call)
                 calls.append(node.value)
-        if isinstance(node, ast.FunctionDef | ast.Lambda):
-            scope = "sync"
-        elif isinstance(node, ast.AsyncFunctionDef):
-            scope = "async"
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            # Only the body runs in the function; defaults, decorators and annotations run
+            # where the def or lambda stands.
+            body = node.body if isinstance(node.body, list) else [node.body]
+            inner = "async" if isinstance(node, ast.AsyncFunctionDef) else "sync"
+            stack.extend((child, inner) for child in body)
+            outside = [child for child in ast.iter_child_nodes(node) if child not in body]
+            stack.extend((child, scope) for child in outside)
+            continue
         stack.extend((child, scope) for child in ast.iter_child_nodes(node))
     # AST columns are UTF-8 byte offsets; insert from the end so earlier offsets hold.
     lines = [line.encode() for line in source.split("\n")]
@@ -598,7 +603,9 @@ def prepare(code: str) -> str:
     backticks, and the common indent, retaining source lines.
 
     A model may send the user's `__ot` text as typed; this lets it run. It grants nothing."""
-    lines = code.splitlines()
+    # Python's own line ends only: str.splitlines also breaks on U+2028, \x0c and others,
+    # which may sit inside a string.
+    lines = re.split(r"\r\n|\r|\n", code)
     nonblank = [i for i, line in enumerate(lines) if line.strip()]
     if nonblank:
         first = nonblank[0]
