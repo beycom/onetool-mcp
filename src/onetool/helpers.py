@@ -173,3 +173,37 @@ def load(config: Path, patterns: list[str], servers: set[str]) -> dict[str, list
             )
         loaded[pattern] = [read(config, name, servers) for name in names]
     return loaded
+
+
+# The instructions' helper section stops near this size, so a large folder stays cheap.
+SUMMARY_CHARS = 1500
+
+
+def summary(config: Path, servers: set[str]) -> str:
+    """The instructions' helper section: each public function's call line and summary, by
+    file, bounded. Files are parsed, never run; one that is refused on load is left out."""
+    lines: list[str] = []
+    for name in available(config):
+        try:
+            found = read(config, name, servers).described
+        except ToolError:
+            continue
+        for item in found:
+            about = f": {item['description']}" if "description" in item else ""
+            lines.append(f"- {name}: {item['call']}{about}")
+    if not lines:
+        return ""
+    head = (
+        'Helper functions: write helpers.load("<file>") at the top of execute code, then call '
+        "them without await."
+    )
+    shown: list[str] = []
+    size = len(head)
+    for line in lines:
+        if size + len(line) + 1 > SUMMARY_CHARS:
+            break
+        shown.append(line)
+        size += len(line) + 1
+    if rest := len(lines) - len(shown):
+        shown.append(f"- … {rest} more: helpers.list()")
+    return "\n".join([head, *shown])

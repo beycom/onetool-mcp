@@ -49,6 +49,7 @@ from onetool.diagnostics import (
     log_span,
 )
 from onetool.discovery import Discovery
+from onetool.helpers import summary as helper_summary
 from onetool.listing import Listed
 from onetool.llm import Llm
 from onetool.names import split
@@ -637,6 +638,14 @@ class Gateway:
             text += "\n\nServers:\n" + "\n".join(lines)
         if disabled := [name for name, server in servers.items() if not server.enabled]:
             text += "\n\nDisabled: " + ", ".join(disabled)
+        if listed := helper_summary(self.config.path, set(servers)):
+            text += "\n\n" + listed
+        if llm := self.config.model.llm:
+            text += (
+                f"\n\nModel: ot.llm(prompt, data=None, schema=None) asks {llm.type} {llm.model}. "
+                "Read long docs, source or results with it inside execute and return only the "
+                "answer, never the raw text."
+            )
         sections = [
             f"## {name}\n{server.instructions}"
             for name, server in servers.items()

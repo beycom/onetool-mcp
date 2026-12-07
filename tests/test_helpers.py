@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_gateway import config_yaml, execute, local, stdio
+from fastmcp import Client
+from test_gateway import MODE, config_yaml, execute, local, plain_secrets, stdio
 
 WEB = '''"""Web helpers."""
 import re
@@ -122,3 +123,47 @@ async def test_a_run_without_a_load_reads_no_helper(tmp_path: Path) -> None:
             "100"
         )
         assert time.perf_counter() - start < 2
+
+
+async def test_the_instructions_name_each_helper_function(tmp_path: Path) -> None:
+    helpers = folder(tmp_path)
+    (helpers / "broken.py").write_text("def (:\n")  # Left out; the gateway still starts.
+    (helpers / "own.py").write_text("def _inner():\n    pass\n\n\ndef shown(x):\n    pass\n")
+    async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
+        text = client.instructions or ""
+    assert 'helpers.load("<file>") at the top of execute code' in text
+    assert "- web: plus(n, m=1): Add with alpha.add.\n- web: words(text)\n" in text
+    assert "- words: fail(): Fail inside a helper." in text and "- own: shown(x)" in text
+    assert "broken" not in text and "_inner" not in text and "ot.llm" not in text
+
+
+async def test_owner_instructions_get_helpers_bounded_and_the_model(tmp_path: Path) -> None:
+    helpers = folder(tmp_path)
+    many = [f'def task_{n:03}(item):\n    """Do task {n}."""\n' for n in range(100)]
+    (helpers / "many.py").write_text("\n".join(many))
+    plain_secrets(tmp_path, LLM_KEY="sk-owned-helper-key-0123")
+    llm = {"type": "anthropic", "model": "claude-haiku-5-5", "api_key": "${LLM_KEY}"}
+    data = {"servers": {}, "instructions": "Owner guidance.", "llm": llm}
+    async with local(tmp_path, data) as (client, _, _):
+        text = client.instructions or ""
+    assert text.startswith("Owner guidance.")
+    section = text[text.index("Helper functions") : text.index("\n\nModel:")]
+    assert len(section) <= 1550 and section.endswith(" more: helpers.list()")
+    assert "- many: task_000(item): Do task 0." in section
+    assert "ot.llm(prompt, data=None, schema=None) asks anthropic claude-haiku-5-5" in text
+    assert "sk-owned" not in text
+
+
+async def test_a_reload_lists_a_new_helper_to_the_next_session(tmp_path: Path) -> None:
+    from onetool.config import load_for_serve
+    from onetool.gateway import build_gateway
+
+    config = tmp_path / "onetool.yaml"
+    config.write_text(config_yaml({"servers": {}}))
+    with build_gateway(load_for_serve(config)) as gateway:
+        async with Client(gateway.server, mode=MODE) as client:
+            assert "Helper functions" not in (client.instructions or "")
+            folder(tmp_path)
+            await client.call_tool("onetool_reload", {})
+        async with Client(gateway.server, mode=MODE) as client:
+            assert "- web: plus(n, m=1)" in (client.instructions or "")
