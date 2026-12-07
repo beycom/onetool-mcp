@@ -38,6 +38,20 @@ def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
     assert not second.parent.exists()
 
 
+def test_a_receipt_trimmed_of_its_outline_does_not_mention_one(tmp_path: Path) -> None:
+    files = ResultFiles(logging.getLogger("test.results"), 1024, tmp_path)
+    records = [{"name": "x" * 40, "size": n} for n in range(200)]
+    trimmed = []
+    for cap in range(400, 1200, 20):
+        files.cap = cap
+        result = ToolResult(content=json.dumps(records), structured_content={"items": records})
+        receipt = asyncio.run(files.store_result(result)).structured_content
+        if "outline" not in receipt and "message" in receipt:
+            trimmed.append(receipt["message"])
+    files.close()
+    assert trimmed and not any("outline" in message for message in trimmed)
+
+
 def test_hard_limit_does_not_retain_or_invite_replay(tmp_path: Path) -> None:
     files = ResultFiles(logging.getLogger("test.results"), 1024, tmp_path)
     result = asyncio.run(files.store_result(ToolResult(content="x" * (16 * 1024 * 1024))))

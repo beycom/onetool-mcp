@@ -221,6 +221,9 @@ class SharedGateway:
             client = sent.get(CLIENT_HEADER.encode(), b"").decode("latin-1")
             caller = client if CLIENT_ID.fullmatch(client) else None
             attached = ATTACH_HEADER.encode() in sent and caller is not None
+            # The status client is self-declared through a header any caller can send, so a
+            # caller could skip presence accounting with it. Accepted: the shared gateway
+            # serves one user on this computer.
             if caller == STATUS_CLIENT:
                 await app(scope, receive, watch)
                 return

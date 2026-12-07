@@ -37,8 +37,8 @@ except ImportError:  # Windows: no lock, so no sweep; an orderly exit still clea
     fcntl = None  # type: ignore[assignment]
 
 # Every results action, callable inside Python as `await results.<action>(...)`. The MCP
-# tools split them by risk: READ_ACTIONS on onetool_read_results, MANAGE_ACTIONS on
-# onetool_manage_results; write and append are Python only.
+# tools split them by risk: MANAGE_ACTIONS on onetool_manage_results, PYTHON_ONLY_ACTIONS
+# nowhere, and every other action on onetool_read_results.
 ACTIONS = {
     "write": "Store a value and return a receipt with its handle",
     "read": "Lines of a stored result: offset, limit (default 100, at most 500) or tail",
@@ -55,8 +55,9 @@ ACTIONS = {
     "delete": "Remove one result",
     "purge": "Remove every result of this client",
 }
-READ_ACTIONS = ("read", "grep", "slice", "outline", "query", "list", "describe")
 MANAGE_ACTIONS = ("delete", "purge")
+PYTHON_ONLY_ACTIONS = ("write", "append")
+READ_ACTIONS = tuple(a for a in ACTIONS if a not in MANAGE_ACTIONS + PYTHON_ONLY_ACTIONS)
 
 
 def encoded(result: ToolResult) -> bytes:
@@ -308,15 +309,16 @@ class ResultFiles:
                 path, len(raw), kind, detected, source, result.is_error, time.time(), self.owner()
             ),
         )
+        plain = (
+            "Completed; do not repeat the call. Read it with onetool_read_results, "
+            "results.read(handle) or your file tools."
+        )
         receipt: dict[str, Any] = {
             "handle": handle,
             "path": str(path),
             "size": len(raw),
             "sha256": hashlib.sha256(raw).hexdigest(),
-            "message": (
-                "Completed; do not repeat the call. Read it with onetool_read_results, "
-                "results.read(handle) or your file tools."
-            ),
+            "message": plain,
         }
         # Structured data carries its outline, so a query needs no second round trip.
         structured = native if isinstance(native, dict | list) else result.structured_content
@@ -335,6 +337,7 @@ class ResultFiles:
             receipt["outline"] = receipt["outline"][: len(receipt["outline"]) // 2]
             if not receipt["outline"]:
                 del receipt["outline"]
+                receipt["message"] = plain
             bounded = self.receipt(receipt, "", result.is_error)
         for optional in ("sha256", "message"):
             if len(encoded(bounded)) <= self.cap:
