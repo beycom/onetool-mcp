@@ -17,7 +17,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `fast_start` | `true` | Answer tool lists and search from the [cache](../learn/operations.md#fast-start) |
 | `client_hints` | `true` | See [client hints](#client-hints) |
 | `accept_upstream_tool_names` | `false` | Run a Python call written with a tool's upstream name, or with its server's name twice, when it means exactly one tool, with a notice naming the right call; see [fix awkward names](../learn/servers.md#choose-which-tools-the-model-sees) |
-| `argument_detail` | `names` | `full` lists every argument in search hits and server listings, with its type, whether it is required or its default, and the first sentence of its description; a description you wrote wins. A search reply stays near 4,000 characters, so fewer hits fit: on the fixture servers the median reply is 871 bytes either way and the largest grows from 1,923 to 2,089. See [find a tool](../learn/python.md#find-a-tool) |
+| `argument_detail` | `names` | `full` lists every argument in search hits and server listings, with its type, whether it is required or its default, and the first sentence of its description; a description you wrote wins. A search reply stays near 4,000 characters, so fewer hits fit. See [find a tool](../learn/python.md#find-a-tool) |
 | `env` | `{}` | Shared string values for `${NAME}` references, also passed to every stdio server and every started HTTP server. Never masked. |
 | `instructions` | built in | Replace OneTool's instructions to the client; see [prompts](#prompts) |
 | `descriptions` | built in | Replace the descriptions of OneTool's own tools; see [prompts](#prompts) |
@@ -100,7 +100,7 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `session.enabled` | `true` | Keep Python sessions between `execute` calls |
 | `session.idle_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
-| `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), counting every client's, about 5 MiB each; the least recently used idle one is replaced |
+| `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), counting every client's; the least recently used idle one is replaced |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in any case; `ONETOOL_LOG_LEVEL` overrides it |
 | `logging.file` | none | A log file path relative to the folder of the config file that sets it, or starting `~/`; `false` turns off a file an included config set, and `none` is an ordinary file name |
 | `logging.format` | `text` | `text` or `json` |

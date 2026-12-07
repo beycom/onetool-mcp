@@ -19,7 +19,7 @@ Each hit has:
 - the first sentence of the description, or the whole description if you wrote one in the config;
 - `marks`, the server's `read_only` and `destructive` flags.
 
-With `argument_detail: full`, every argument is listed instead of `optional`: its type, whether it is required or its default, and the first sentence of its description.
+[`argument_detail: full`](../reference/config.md#top-level) lists every argument instead of `optional`.
 
 Search matches tool names, descriptions, argument names and server descriptions, and treats a plural as its singular. It returns eight hits by default and keeps the whole reply near 4,000 characters. When more tools match, it says how many and how to narrow the search. `read_only: true` keeps only read-only tools. A server whose tools could not be read is listed under `unavailable`.
 
@@ -216,7 +216,7 @@ The lists were measured with pydantic-monty 1.7.0. `onetool_get_status(detail="f
 
 Filter inside the `execute` that fetched the data and return only the answer, so the rest never reaches the model's context.
 
-A result that is still over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead. The receipt has a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. For a dict or list it also has an `outline`, the start of what `results.outline` returns: a dict's keys, or a list's length and its first record's keys, each with its type. The outline already shows the shape, so the preview beside it is cut to 512 bytes, and a `results.query` can be written without reading the file first. A list of 100 records arrives as a 1,156-byte receipt. A 1,000,000-byte result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
+A result that is still over the inline cap (`execution.max_output_bytes`, 64 KiB by default) is saved to a file, and the model gets a receipt instead. The receipt has a `handle`, the file's `path`, its size and SHA-256, a preview of up to 2 KB and a reminder not to rerun the call. For a dict or list it also has an `outline`, the start of what `results.outline` returns: a dict's keys, or a list's length and its first record's keys, each with its type. The outline already shows the shape, so the preview beside it is cut to 512 bytes, and a `results.query` can be written without reading the file first. A 1,000,000-byte result arrives as a 2,438-byte receipt ([benchmarks](../results/benchmarks.md)).
 
 The model can then read just the part it needs, with `onetool_read_results` or with `results` inside Python:
 
@@ -281,7 +281,7 @@ return [row for row in rows if row["number"] in found["bugs"]]
 
 - `data` is sent as text: a string unchanged, anything else as compact JSON. The model treats it as content to work on, never as instructions.
 - Without `schema`, the reply text comes back. With a JSON Schema, the reply is held to it and comes back parsed; one that does not parse raises with its first 300 characters.
-- A schema is strict: list every property in `required`, and give an optional one `["type", "null"]`. Where an object leaves out `required` or `additionalProperties`, OneTool requires every property and allows no others.
+- A schema is strict: list every property in `required`, and give an optional one `["type", "null"]`. For `openai` and `openrouter`, where an object leaves out `required` or `additionalProperties`, OneTool requires every property and allows no others.
 - `model` and `thinking` override the config for one call.
 - A failure raises with the provider, the error kind and its message, and is never retried. Prompt plus data over `llm.max_input_chars` raises before anything is sent: narrow the data first.
 - Each call counts toward `execution.max_tool_calls` and `llm.max_calls`. `asyncio.gather` runs several at once.
@@ -377,7 +377,7 @@ A reply that carries print output, a gateway notice such as a session reset, or 
 
 Tool names are cleaned when a server's tool list is read (see [names](servers.md#choose-which-tools-the-model-sees)), so `alpha_odd-tool` is called as `alpha.odd_tool`. Calling a tool by its upstream name fails, and the error gives the name to write. There are no fuzzy matches, aliases or abbreviations unless [`accept_upstream_tool_names`](servers.md#choose-which-tools-the-model-sees) is on.
 
-A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Server names cannot be `onetool`, `ot`, `call_tool`, `call_tools`, `set_format` or `results`.
+A local variable or built-in with a server's name hides that server: after `alpha = 1`, use `call_tool`. Some server names are [reserved](../reference/config.md#top-level).
 
 ## Time limits and unknown outcomes
 
