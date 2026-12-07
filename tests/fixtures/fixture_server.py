@@ -138,6 +138,11 @@ def build_server(events: Path | None = None, catalog_delay: float = 0) -> FastMC
         return ToolResult(content=[*caption_block, image])
 
     @server.tool
+    def upload(files: list, note: str = "") -> dict:
+        """Return the arguments it was sent, to show what reached the server."""
+        return {"files": files, "note": note}
+
+    @server.tool
     def fail() -> None:
         """Deliberately fail."""
         raise ToolError("fixture deliberate error")

@@ -269,6 +269,7 @@ return hit["call"]
 
 | Call | Returns |
 | --- | --- |
+| `await ot_util.image_ref(image, as_="base64")` | A marker for an image placeholder, store handle or saved name. Pass it to a tool anywhere in its arguments, and OneTool puts in the image's base64, or a `data:` URL with `as_="data_url"`, on the host as the call is sent. It holds no image data |
 | `await ot_util.llm(prompt, data, schema, model, thinking)` | A model's reply, with an [`llm` section](../reference/config.md#llm) only; see [ask a model](#ask-a-model) |
 | `await ot_util.read_image(image)` | A reference block for an image placeholder, store handle or saved name; return it to show the image. It holds no image data |
 | `await ot_util.write_image(image, name, overwrite=False)` | The absolute path of the image saved as `runtime/<config>/images/<name>` beside the config: png, jpeg, gif or webp, never in the project; see [images](#images-resources-and-prompts) |
@@ -414,5 +415,14 @@ There are two ways to see it:
 - Return `await ot_util.read_image(shot)` from `execute`. The image then reaches the client as a real MCP image, at any depth in the returned value, which works for clients that cannot read local files. An image over `ot_util.max_image_bytes`, or one that would take the reply past `execution.max_output_bytes`, is named in the reply instead.
 
 A result with text and images gives `{"content": [...]}`, with the text blocks as text in order. Image files follow the stored results' rules: `results.delete` and `results.purge` remove them, and old ones are evicted to make room. `ot_util.write_image(shot, "shots/home.png")` keeps one under a name in OneTool's own folder; see [ways out of the sandbox](#ways-out-of-the-sandbox).
+
+To send an image to another tool, such as a vision or upload tool, pass a marker in its arguments:
+
+```py
+shot = await browser.screenshot()
+return await vision.describe(image=await ot_util.image_ref(shot))
+```
+
+The marker becomes the image's data on the host, so the bytes never enter Python and never come back in the reply. Several markers can go in one call, at any depth. If the image is gone, the call fails before anything is sent and names the image. A marker in a returned value stays a marker.
 
 Proxy mode still shows an image on a [direct call](servers.md#code-mode-or-proxy-mode). Server resources and prompts are available through the normal MCP requests, not from Python.

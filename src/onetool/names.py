@@ -60,7 +60,9 @@ ONETOOL_FIELDS = {"listing", "code", "read_only", "destructive"}
 NAMESPACES = ("ot", "ot_util", "results", "helpers")
 # `ot_util.*`: escapes from the sandbox, mainly for helper files, each one allowed or
 # refused by the `ot_util` section's include_tools and exclude_tools.
-UTILS = ("llm", "read_image", "write_image")
+UTILS = ("image_ref", "llm", "read_image", "write_image")
+# What ot_util.image_ref turns an image into: its base64, or a data: URL.
+IMAGE_REF_FORMATS = ("base64", "data_url")
 
 
 def refused_by(name: str, include: list[str] | None, exclude: list[str] | None) -> str | None:

@@ -14,6 +14,7 @@ The ways out of the sandbox are the `ot_util` functions, which only you configur
 
 - `ot_util.llm` sends the prompt and data the code gives it to the model in your [`llm` section](../reference/config.md#llm), and exists only with that section.
 - `ot_util.read_image` reads only images OneTool stored or saved, never another path, and sends one to the client only when code returns it, within `ot_util.max_image_bytes` and `execution.max_output_bytes`.
+- `ot_util.image_ref` gives a marker that OneTool replaces with an image's data only in a tool's arguments, as the call is sent. It resolves only images OneTool stored or saved, so code can send one to a tool it already may call, but the bytes never pass through Python.
 - `ot_util.write_image` is the sandbox's only file write. It copies a stored image into `runtime/<config>/images/` beside the config, never the project: a relative name, no `..`, no symlink along the way or at the end, png, jpeg, gif or webp whose bytes match its type and extension, no replacing a file without `overwrite=True`, and at most `ot_util.max_images_bytes` in the folder.
 
 Each counts toward `execution.max_tool_calls`. The [`ot_util` section](../reference/config.md#sandbox-escapes) turns each function off or on with `include_tools` and `exclude_tools`; a refused call is turned down before the code runs. Logs and usage never hold image data, prompts, replies or image names.

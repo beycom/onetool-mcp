@@ -266,6 +266,7 @@ async def test_configured_ot_llm_is_described_and_records_hold_no_content(
             assert not [item for item in listed if "llm" in item["name"]]
             listed = (await client.call_tool("help", {"query": "ot_util"})).data["functions"]
             assert [item["name"] for item in listed] == [
+                "ot_util.image_ref",
                 "ot_util.llm",
                 "ot_util.read_image",
                 "ot_util.write_image",

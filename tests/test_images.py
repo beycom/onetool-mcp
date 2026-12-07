@@ -202,3 +202,45 @@ async def test_logs_and_usage_hold_no_image_data_or_names(tmp_path: Path) -> Non
     records = (tmp_path / "onetool.log").read_text()
     records += "".join(path.read_text() for path in tmp_path.rglob("usage/*.jsonl"))
     assert PNG_B64[:40] not in records and "secret-name-71" not in records
+
+
+async def test_image_ref_sends_image_data_only_in_tool_arguments(tmp_path: Path) -> None:
+    async with local(tmp_path, servers()) as (client, _, _):
+        await value(client, 'await ot_util.write_image(await alpha.image(), "saved.png")')
+        marker = await value(
+            client, 'return await ot_util.image_ref(await alpha.image(), as_="data_url")'
+        )
+        assert set(marker) == {"$onetool_image", "as"} and marker["as"] == "data_url"
+        # Several markers, at any depth, from a placeholder, a handle and a saved name.
+        sent = await value(
+            client,
+            "shot = await alpha.image()\n"
+            "return await alpha.upload(files=[\n"
+            '    {"raw": await ot_util.image_ref(shot)},\n'
+            '    {"url": await ot_util.image_ref(shot["handle"], "data_url")},\n'
+            '    await ot_util.image_ref("saved.png"),\n'
+            '], note="kept")',
+        )
+        assert sent == {
+            "files": [
+                {"raw": PNG_B64},
+                {"url": f"data:image/png;base64,{PNG_B64}"},
+                PNG_B64,
+            ],
+            "note": "kept",
+        }
+        gone = await refusal(
+            client,
+            "shot = await alpha.image()\n"
+            "marker = await ot_util.image_ref(shot)\n"
+            'await results.delete(shot["handle"])\n'
+            "return await alpha.upload(files=[marker])",
+        )
+        assert "nothing was sent" in gone and PNG_B64[:40] not in gone
+        refused = await execute(
+            client, 'return await ot_util.image_ref("saved.png", as_="hex")', raise_on_error=False
+        )
+        assert refused.is_error and 'as_ is "base64" or "data_url"' in refused.content[0].text
+        for image in ([1], "/etc/hosts"):
+            text = await refusal(client, f"return await ot_util.image_ref({image!r})")
+            assert "placeholder" in text or "an image name is relative" in text

@@ -25,11 +25,14 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp.types import ImageContent, TextContent
 
+from onetool.names import IMAGE_REF_FORMATS as REF_FORMATS
 from onetool.results import IMAGE_TYPES, ResultFiles, encoded, sniffed
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
 
+# A marker image_ref returns: replaced by the image's data in a tool's arguments, on the host.
+MARKER = "$onetool_image"
 # A read_image block: what code returns to show an image. It holds no image data.
 BLOCK_KEYS = {"type", "mimeType", "bytes"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -94,7 +97,9 @@ def source_of(gateway: Gateway, image: Any) -> tuple[Path, str, dict[str, Any]]:
         handle = "handle" in image
     else:
         reference = image
-        handle = image in results.entries or image in results.tombstones
+        handle = isinstance(image, str) and (
+            image in results.entries or image in results.tombstones
+        )
     if not isinstance(reference, str):
         raise ToolError(
             "read_image and write_image take an image placeholder, a store handle, or a "
@@ -161,6 +166,37 @@ async def write_image(gateway: Gateway, image: Any, name: str, overwrite: bool =
         return str(target)
 
     return await asyncio.to_thread(write)
+
+
+async def image_ref(gateway: Gateway, image: Any, as_: str = "base64") -> dict[str, str]:
+    """A marker for an image, replaced by its data where code passes it as a tool argument."""
+    if as_ not in REF_FORMATS:
+        raise ToolError('as_ is "base64" or "data_url"')
+    _, _, reference = source_of(gateway, image)
+    return {MARKER: reference.get("handle") or reference["name"], "as": as_}
+
+
+async def with_images(gateway: Gateway, arguments: dict[str, Any]) -> dict[str, Any]:
+    """A tool's arguments with each image_ref marker, at any depth, replaced by the image's
+    data. A marker whose image is gone fails the call before anything is sent."""
+
+    async def replaced(item: Any) -> Any:
+        if isinstance(item, dict):
+            if set(item) == {MARKER, "as"} and item["as"] in REF_FORMATS:
+                try:
+                    path, mime, _ = source_of(gateway, item[MARKER])
+                except ToolError as exc:
+                    raise ToolError(f"image {item[MARKER]}: {exc}; nothing was sent") from None
+                data = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode()
+                return f"data:{mime};base64,{data}" if item["as"] == "data_url" else data
+            return {key: await replaced(value) for key, value in item.items()}
+        if isinstance(item, list):
+            return [await replaced(value) for value in item]
+        return item
+
+    if MARKER not in json.dumps(arguments, default=str):
+        return arguments
+    return {key: await replaced(value) for key, value in arguments.items()}
 
 
 def blocks(value: Any) -> list[dict[str, Any]]:

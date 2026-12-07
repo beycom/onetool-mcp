@@ -585,6 +585,9 @@ class Execution:
                     "not dispatched. Split the work across executions, or raise "
                     "execution.max_tool_calls in the config."
                 )
+            # Each image_ref marker becomes the image's data here, on the host, so it never
+            # enters the sandbox; a marker whose image is gone stops the call unsent.
+            arguments = await images.with_images(gateway, arguments)
             self.count += 1
             self.state.dispatched += 1
             assert self.upstream is not None
@@ -858,7 +861,13 @@ def utils(gateway: Gateway) -> dict[str, Callable[..., Any]]:
         beside the config; returns its absolute path. png, jpeg, gif and webp only."""
         return await images.write_image(gateway, image, name, overwrite)
 
+    async def image_ref(image: Any, as_: str = "base64") -> dict[str, str]:
+        """A marker for an image that a tool argument turns into its data, as_ "base64" or
+        "data_url"; pass it to a tool anywhere in its arguments. It holds no image data."""
+        return await images.image_ref(gateway, image, as_)
+
     configured: dict[str, Callable[..., Any]] = {
+        "image_ref": image_ref,
         "read_image": read_image,
         "write_image": write_image,
     }

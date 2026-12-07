@@ -18,7 +18,7 @@ from fastmcp.tools import Tool
 from onetool.backend import failure_category
 from onetool.diagnostics import log_event
 from onetool.discovery import did_you_mean
-from onetool.names import NAMESPACES, split
+from onetool.names import IMAGE_REF_FORMATS, NAMESPACES, split
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -223,6 +223,23 @@ def positional_rule(order: list[str]) -> str:
 TOP_LEVEL = ("call_tool", "call_tools", "set_format")
 
 
+def bad_image_ref(node: ast.AST, bound: set[str]) -> bool:
+    """An ot_util.image_ref call whose as_, keyword or second argument, is a literal it
+    refuses."""
+    if not (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and (node.func.value.id, node.func.attr) == ("ot_util", "image_ref")
+        and "ot_util" not in bound
+    ):
+        return False
+    given = [kw.value for kw in node.keywords if kw.arg == "as_"] + node.args[1:2]
+    return any(
+        isinstance(arg, ast.Constant) and arg.value not in IMAGE_REF_FORMATS for arg in given
+    )
+
+
 def own_misuses(
     tree: ast.AST,
     servers: set[str],
@@ -242,6 +259,14 @@ def own_misuses(
         if not isinstance(node, ast.Attribute | ast.Call):
             continue
         location = {"line": node.lineno, "column": node.col_offset + 1, "misuse": True}
+        if bad_image_ref(node, bound):
+            found.append(
+                {
+                    **location,
+                    "message": 'ot_util.image_ref as_ is "base64" or "data_url"',
+                    "kind": "own_name",
+                }
+            )
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             owner, member = node.value.id, node.attr
             if owner in bound:
