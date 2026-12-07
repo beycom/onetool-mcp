@@ -281,8 +281,10 @@ OWN |= {"call_tool", "call_tools", "set_format"}
         ('set_formt("yaml")', "Unknown function set_formt; did you mean: set_format?"),
         ("call_tol('alpha_add', {})", "Unknown function call_tol; did you mean: call_tool?"),
         ("dir(alpha)", 'dir() is not available; ot.list_tools("alpha") lists its tools'),
-        ("alpha.add.__doc__", "alpha.add is a tool: call it, as await alpha.add(...), or read"),
-        ("f = alpha.add", 'ot.describe_tool("alpha.add")'),
+        ("alpha.add.__doc__", "alpha.add is a tool: call it, as await alpha.add(...)."),
+        ("f = alpha.add", 'ot.describe_tool("alpha.add") describes it'),
+        # The original slip is still refused; the message names the form that works from data.
+        ("return alpha.add", 'keep their names: await call_tool("alpha_add", {...})'),
     ],
 )
 def test_own_name_mistakes(code: str, message: str) -> None:

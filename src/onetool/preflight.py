@@ -257,8 +257,9 @@ def own_misuses(
                     {
                         **location,
                         "message": f"{owner}.{member} is a tool: call it, as "
-                        f"await {owner}.{member}(...), or read it with "
-                        f'ot.describe_tool("{owner}.{member}")',
+                        f"await {owner}.{member}(...). To choose tools from data, keep "
+                        f'their names: await call_tool("{owner}_{member}", {{...}}). '
+                        f'ot.describe_tool("{owner}.{member}") describes it',
                         "kind": "uncalled_tool",
                     }
                 )

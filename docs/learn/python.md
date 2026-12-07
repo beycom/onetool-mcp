@@ -55,7 +55,7 @@ return beta.add(a=total["value"], b=1)
 
 That returns `{"value": 6}`. A call inside a `def` or `lambda` can't be awaited there, so that code is refused before anything runs; write `async def` and `await`. In code that does use `await`, OneTool adds it only to a statement that is just a call, and to a `return` of one at the top level. To run calls at the same time, write `await asyncio.gather(...)` as in [Run calls together](#run-calls-together).
 
-Arguments go by keyword or, in the order `detail="signatures"` shows, by position: `await alpha.add(2, 3)` is the same call. `await call_tool("alpha_add", {"a": 2, "b": 3})` takes the full `server_tool` name. Use it when a tool's name is a Python keyword or starts with an underscore.
+Arguments go by keyword or, in the order `detail="signatures"` shows, by position: `await alpha.add(2, 3)` is the same call. `await call_tool("alpha_add", {"a": 2, "b": 3})` takes the full `server_tool` name. Use it when a tool's name is a Python keyword or starts with an underscore, or to choose tools from data: keep their names in a list or dict and pass each to `call_tool`. A tool itself is reached only by calling it, so `f = alpha.add` stops before anything runs.
 
 OneTool checks the code before anything runs. A misspelled tool or argument stops the whole submission, even when it is on the last line, and the error names the right spelling. The same check catches three common slips:
 
