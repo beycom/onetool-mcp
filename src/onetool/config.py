@@ -368,6 +368,7 @@ class UsageConfig(StrictModel):
     retention_days: Annotated[int, Field(ge=1, le=366)] = 7
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}  # Where llm.base_url may be plain http.
 LLM_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
@@ -397,9 +398,15 @@ class LlmConfig(StrictModel):
     @field_validator("base_url")
     @classmethod
     def http_url(cls, value: str | None) -> str | None:
-        if value is not None and not re.fullmatch(r"https?://[^\s/]+(/\S*)?", value):
+        """https, or http to this computer only: the API key goes with every request."""
+        if value is None:
+            return value
+        if not re.fullmatch(r"https?://[^\s/]+(/\S*)?", value):
+            raise ValueError("write an https:// address, such as https://api.openai.com/v1")
+        if value.startswith("http://") and urlsplit(value).hostname not in LOCAL_HOSTS:
             raise ValueError(
-                "write an http:// or https:// address, such as https://api.openai.com/v1"
+                "write an https:// address: the API key would cross the network in clear "
+                "text. http:// is for localhost, 127.0.0.1 or [::1] only"
             )
         return value
 

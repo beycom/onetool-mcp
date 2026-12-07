@@ -329,7 +329,8 @@ def test_a_configured_gateway_imports_any_llm_before_the_first_call(
         ({"type": "gemini"}, "'openai', 'anthropic' or 'openrouter'"),
         ({"thinking": "huge"}, "'none', 'minimal', 'low', 'medium', 'high', 'xhigh' or 'max'"),
         ({"max_calls": 0}, "max_calls"),
-        ({"base_url": "ftp://x"}, "http:// or https://"),
+        ({"base_url": "ftp://x"}, "write an https:// address"),
+        ({"base_url": "http://llm.internal:8080/v1"}, "http:// is for localhost"),
         ({"api_key": "${UNSET_LLM_KEY}"}, "variable is not set: UNSET_LLM_KEY"),
     ],
 )
@@ -342,6 +343,19 @@ def test_llm_config_is_validated(tmp_path: Path, entry: dict[str, Any], message:
     with pytest.raises(ConfigError) as raised:
         load_config(path, secrets_path=secrets)
     assert message in str(raised.value) and KEY not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "url", ["https://llm.internal/v1", "http://localhost:8080/v1", "http://[::1]:9/v1"]
+)
+def test_https_or_a_local_http_base_url_loads(tmp_path: Path, url: str) -> None:
+    path = tmp_path / "onetool.yaml"
+    section = {"type": "openai", "model": "m", "api_key": "${LLM_KEY}", "base_url": url}
+    path.write_text(yaml.safe_dump({"version": 4, "servers": {}, "llm": section}))
+    secrets = tmp_path / "secrets.yaml"
+    secrets.write_text(yaml.safe_dump({"LLM_KEY": KEY}))
+    loaded = load_config(path, secrets_path=secrets)
+    assert loaded.model.llm is not None and loaded.model.llm.base_url == url
 
 
 def test_a_valid_llm_section_loads_without_a_request(tmp_path: Path) -> None:

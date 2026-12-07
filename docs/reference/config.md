@@ -132,7 +132,7 @@ llm:
 | `model` | required | The model ID, sent as written, such as `claude-haiku-5-5`, `gpt-5-mini` or `openai/gpt-5-mini` |
 | `api_key` | required | A `${NAME}` reference to the secrets file; a literal key fails validation |
 | `thinking` | none | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Left out, nothing is sent and the model's default applies |
-| `base_url` | the provider's | Another `http://` or `https://` address for the same API, such as a proxy, or a local OpenAI-compatible server under `type: openai` |
+| `base_url` | the provider's | Another `https://` address for the same API, such as a proxy. `http://` only for `localhost`, `127.0.0.1` or `[::1]`, such as a local OpenAI-compatible server under `type: openai`, since the key goes with every request |
 | `timeout_seconds` | `60` | 1 to 600, for one call |
 | `max_input_chars` | `100000` | 1 to 2,000,000 characters of prompt plus data; a larger call is refused before anything is sent |
 | `max_output_tokens` | `4096` | 1 to 200,000; the reply limit, thinking included |
