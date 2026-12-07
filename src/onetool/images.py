@@ -1,9 +1,9 @@
 """Images in Python: stored as files, shown when code returns them, saved by name.
 
-Stand-in: FastMCP 4.2.6 CodeMode's `_unwrap_tool_result` turns every non-text block into its
-repr, base64 included. On the Python path OneTool takes image blocks out first, keeps their
-bytes in the result store and gives Python a placeholder. Delete `placeholders` when CodeMode
-projects non-text content itself.
+Stand-in for a FastMCP gap: CodeMode's `_unwrap_tool_result` turns every non-text block into
+its repr, base64 included. On the Python path OneTool takes image blocks out first, keeps their
+bytes in the result store and gives Python a placeholder. Upgrade check: delete `placeholders`
+when CodeMode projects non-text content itself.
 
 Python never holds image bytes. `ot_util.read_image` gives a reference block, and the bytes
 are read only when `execute` returns it, as a real MCP image. `ot_util.write_image` copies a

@@ -527,14 +527,6 @@ class CachedProxyProvider(ProxyProvider):
         super().__init__(backend.get_client, cache_ttl=math.inf)
         self.backend = backend
 
-    async def _list_tools(self) -> Sequence[Tool]:
-        # Stand-in for a FastMCP gap: resources/list also lists every tool, to build Prefab
-        # renderer resources, which would start the server. Upgrade check: delete it when
-        # a resources or prompts listing no longer lists tools.
-        if self.backend.gateway.prompt_or_resource.get():
-            return []
-        return await super()._list_tools()
-
     async def _list_prompts(self) -> Sequence[Prompt]:
         return await self.listing(
             "prompts",

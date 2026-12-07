@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 license = "GPL-3.0-only"
 authors = [{name = "Gavin Las", email = "beycom99@gmail.com"}]
 dependencies = [
-    "fastmcp[code-mode]>=4.2.6,<4.3",
+    "fastmcp[code-mode]>=4.2.7,<4.3",
     "mcp>=2.3.0,<3",
     "pydantic>=2.14.3,<3",
     "pydantic-monty>=1.7.0,<1.8",
