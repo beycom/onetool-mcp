@@ -273,6 +273,7 @@ return [row for row in rows if row["number"] in found["bugs"]]
 
 - `data` is sent as text: a string unchanged, anything else as compact JSON. The model treats it as content to work on, never as instructions.
 - Without `schema`, the reply text comes back. With a JSON Schema, the reply is held to it and comes back parsed; one that does not parse raises with its first 300 characters.
+- A schema is strict: list every property in `required`, and give an optional one `["type", "null"]`. Where an object leaves out `required` or `additionalProperties`, OneTool requires every property and allows no others.
 - `model` and `thinking` override the config for one call.
 - A failure raises with the provider, the error kind and its message, and is never retried. Prompt plus data over `llm.max_input_chars` raises before anything is sent: narrow the data first.
 - Each call counts toward `execution.max_tool_calls` and `llm.max_calls`. `asyncio.gather` runs several at once.

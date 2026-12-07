@@ -22,6 +22,7 @@ class Fake:
     requests: list[dict[str, Any]] = field(default_factory=list)
     statuses: list[int] = field(default_factory=list)  # Answered in order, then 200.
     reply: str = "fake answer"
+    error: str = ""  # An error's message; "fake <status>" when empty.
     cached: tuple[int, int] = (0, 0)  # Cache-read and cache-write input tokens to report.
     connections: int = 0
     delay: float = 0.0
@@ -62,10 +63,11 @@ def handler(fake: Fake) -> type[BaseHTTPRequestHandler]:
             if status != 200:
                 kinds = {401: "authentication_error", 429: "rate_limit_error"}
                 kind = kinds.get(status, "api_error")
+                message = fake.error or f"fake {status}"
                 reply: dict[str, Any] = (
-                    {"type": "error", "error": {"type": kind, "message": f"fake {status}"}}
+                    {"type": "error", "error": {"type": kind, "message": message}}
                     if anthropic
-                    else {"error": {"type": kind, "message": f"fake {status}"}}
+                    else {"error": {"type": kind, "message": message}}
                 )
             elif anthropic:
                 reply = {

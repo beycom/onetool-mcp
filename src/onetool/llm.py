@@ -132,9 +132,11 @@ class Llm:
         if thinking or config.thinking:
             arguments["reasoning_effort"] = thinking or config.thinking
         if schema is not None:
+            # any-llm closes Anthropic's objects itself; OpenAI's strict mode needs it done.
+            sent = schema if config.type == "anthropic" else strict(schema)
             arguments["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "answer", "strict": True, "schema": schema},
+                "json_schema": {"name": "answer", "strict": True, "schema": sent},
             }
         start = time.monotonic()
         outcome, kind, tokens = "error", None, (0, 0, 0, 0)
@@ -196,16 +198,22 @@ class Llm:
                 del seen[next(iter(seen))]
         return [block, {"type": "text", "text": f"Instructions:\n{prompt}"}]
 
-    @staticmethod
-    def failure(config: LlmConfig, exc: Exception) -> str:
-        """A provider error: its provider, kind and message, never the key or the data."""
+    def failure(self, config: LlmConfig, exc: Exception) -> str:
+        """A provider error: its provider, kind and message, never the key or the data. An
+        auth error's message is OpenAI's, which shows part of the key, so it is not shown."""
         from any_llm import AuthenticationError
 
-        message = " ".join(str(exc).split())[:SHOWN]
-        head = f"ot.llm {config.type} {type(exc).__name__}"
         if isinstance(exc, AuthenticationError):
-            return f"{head}: {message}. Check the llm api_key secret."
-        return f"{head}: {message}"
+            return (
+                f"ot.llm {config.type}: the provider refused the API key (401); "
+                "check the llm api_key secret"
+            )
+        message = str(exc)
+        key = self.client_for[1] if self.client_for else ""
+        for part in (key, key[-8:]) if len(key) >= 8 else ():
+            message = message.replace(part, "***")
+        message = " ".join(message.split())[:SHOWN]
+        return f"ot.llm {config.type} {type(exc).__name__}: {message}"
 
 
 def digest(text: str) -> str:
@@ -222,3 +230,21 @@ def counts(usage: Any) -> tuple[int, int, int, int]:
         getattr(details, "cached_tokens", 0) or 0,
         getattr(details, "cache_write_tokens", 0) or 0,
     )
+
+
+def strict(schema: Any) -> Any:
+    """The schema as OpenAI's strict mode takes it: each object closed to other properties,
+    and every property required unless the schema names which. A copy; the caller's stays."""
+    if isinstance(schema, list):
+        return [strict(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    nested = ("items", "anyOf")
+    node = {key: strict(value) if key in nested else value for key, value in schema.items()}
+    if isinstance(node.get("properties"), dict):
+        node["properties"] = {name: strict(value) for name, value in node["properties"].items()}
+        node.setdefault("required", list(node["properties"]))
+    kind = node.get("type")
+    if kind == "object" or (isinstance(kind, list) and "object" in kind):
+        node.setdefault("additionalProperties", False)
+    return node

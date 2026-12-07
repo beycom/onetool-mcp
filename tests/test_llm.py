@@ -120,12 +120,17 @@ async def test_failures_are_named_and_never_retried(tmp_path: Path) -> None:
     with fake_llm() as fake:
         data = config(fake, timeout_seconds=1, max_input_chars=50)
         async with local(tmp_path, data) as (client, _, _):
-            fake.statuses = [401]
+            # OpenAI's 401 shows part of the key: none of the provider's text is passed on.
+            fake.statuses, fake.error = [401], f"Incorrect API key provided: sk-own***{KEY[-4:]}"
             text = await failure(client, 'return ot.llm("a")')
-            assert "openai AuthenticationError" in text and "llm api_key secret" in text
-            fake.statuses = [500]
+            assert "ot.llm openai: the provider refused the API key (401)" in text
+            assert "llm api_key secret" in text and KEY[-4:] not in text and "sk-own" not in text
+            # Any other error loses the key and its last 8 characters.
+            fake.statuses, fake.error = [500], f"echo {KEY} and ...{KEY[-8:]}"
             text = await failure(client, 'return ot.llm("a")')
-            assert "openai ProviderError" in text and "fake 500" in text
+            assert "openai ProviderError" in text and "echo *** and ...***" in text
+            assert KEY[-8:] not in text
+            fake.error = ""
             assert len(fake.requests) == 2  # One request each: no retry.
             fake.delay = 3
             start = time.monotonic()
@@ -218,6 +223,39 @@ async def test_configured_ot_llm_is_described_and_records_hold_no_content(
         "cache_read_tokens": 0,
         "cache_write_tokens": 0,
     }
+
+
+LOOSE = {
+    "type": "object",
+    "properties": {
+        "a": {"type": "integer"},
+        "rows": {
+            "type": "array",
+            "items": {"type": "object", "properties": {"b": {"type": ["string", "null"]}}},
+        },
+        "pick": {"anyOf": [{"type": "object", "properties": {"c": {"type": "integer"}}}]},
+        "some": {"type": "object", "properties": {"d": {}, "e": {}}, "required": ["d"]},
+    },
+}
+
+
+@pytest.mark.parametrize("kind", ["openai", "openrouter"])
+async def test_a_loose_schema_is_made_strict_for_openai_apis(tmp_path: Path, kind: str) -> None:
+    plain_secrets(tmp_path, LLM_KEY=KEY)
+    with fake_llm() as fake:
+        fake.reply = '{"a": 1}'
+        async with local(tmp_path, config(fake, kind)) as (client, _, _):
+            await answer(client, f"s = {LOOSE!r}\nr = ot.llm('a', schema=s)\nreturn s")
+    sent = fake.requests[0]["body"]["response_format"]["json_schema"]["schema"]
+    assert sent["additionalProperties"] is False
+    assert sent["required"] == ["a", "rows", "pick", "some"]
+    row = sent["properties"]["rows"]["items"]
+    assert row["additionalProperties"] is False and row["required"] == ["b"]
+    pick = sent["properties"]["pick"]["anyOf"][0]
+    assert pick["additionalProperties"] is False and pick["required"] == ["c"]
+    # A required list the schema gives is left alone; the provider names what it lacks.
+    assert sent["properties"]["some"]["required"] == ["d"]
+    assert "additionalProperties" not in sent["properties"]["a"]
 
 
 def cached(request: dict[str, Any]) -> bool:
