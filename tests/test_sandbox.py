@@ -86,7 +86,7 @@ async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -
         result = await execute(client, marker + "x = alpha.add(a=1, b=2)\nreturn 1")
         notice, value = (item.text for item in result.content)
         assert value == "1" and not result.is_error
-        assert "Not awaited: alpha.add" in notice and "outcome is unknown" in notice
+        assert "Unfinished: alpha.add" in notice and "outcome is unknown" in notice
         # A call inside a returned list or dict is no result.
         code = marker + "return [alpha.add(a=1, b=2), {'k': alpha.add(a=3, b=4)}]"
         returned = await execute(client, code, raise_on_error=False)
@@ -100,10 +100,19 @@ async def test_a_call_without_await_is_reported_never_repeated(tmp_path: Path) -
         # One that reached the server is cancelled with the run, not left running.
         code = "x = alpha.delay(seconds=30)\nawait alpha.add(a=1, b=1)\nreturn 1"
         slow = await execute(client, code)
-        assert "Not awaited: alpha.delay" in slow.content[0].text
+        assert "Unfinished: alpha.delay" in slow.content[0].text
         await eventually(
             lambda: asyncio.sleep(0, runs("delay-start") == 1 == runs("delay-cancelled"))
         )
+
+        # A failed gather leaves its other calls running: awaited, yet unfinished.
+        code = "import asyncio\nreturn await asyncio.gather(alpha.delay(seconds=2), alpha.fail())"
+        failed = await execute(client, code, raise_on_error=False)
+        text = "\n".join(item.text for item in failed.content)
+        assert failed.is_error and "fixture deliberate error" in text, text
+        assert "Unfinished: alpha.delay" in text and "outcome is unknown" in text
+        assert "Not awaited" not in text
+        await eventually(lambda: asyncio.sleep(0, runs("delay-cancelled") == 2))
 
 
 async def test_calls_run_without_await(tmp_path: Path) -> None:
@@ -119,7 +128,7 @@ async def test_calls_run_without_await(tmp_path: Path) -> None:
 
         async def value(code: str) -> Any:
             result = await execute(client, code)
-            assert not result.is_error and "Not awaited" not in str(result.content), code
+            assert not result.is_error and "Unfinished" not in str(result.content), code
             return json.loads(result.content[-1].text)
 
         # Rule 1: no await anywhere, so every call is awaited in order, each run once.

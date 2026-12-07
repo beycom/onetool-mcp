@@ -369,8 +369,10 @@ def held(value: Any) -> tuple[bool, set[str]]:
 
 
 def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
-    """Report host calls the code started without `await`. Each may have run, so its outcome
-    is unknown; nothing awaits or repeats it. A returned value that holds one is no result.
+    """Report host calls still running when the code ended: started without `await`, or left
+    by an awaited `asyncio.gather` when another of its calls failed. Each may have run, so
+    its outcome is unknown; nothing awaits or repeats it. A returned value that holds one
+    was not awaited, and is no result.
 
     Stand-in until Monty reports unawaited futures itself (pydantic/monty#172, #821).
     """
@@ -400,11 +402,19 @@ def unawaited(result: Any, calls: list[str], state: Presentation) -> Any:
             is_error=True,
         )
     if calls:
+        one = len(calls) == 1
         state.capture(
             "notice",
-            f"[Not awaited: {named}. The code ended before it finished, so it was stopped; it "
-            "may have run, and its outcome is unknown. Check before running it again with "
-            "`await`.]\n",
+            f"[Unfinished: {named}. The code ended before "
+            + (
+                "this call finished, so OneTool stopped it; it may have run, and its outcome "
+                "is unknown. Check before running it again. If it was called without `await`, "
+                "add `await`.]\n"
+                if one
+                else "these calls finished, so OneTool stopped them; each may have run, and "
+                "its outcome is unknown. Check before running one again. If one was called "
+                "without `await`, add `await`.]\n"
+            ),
         )
     if isinstance(result, list) and not result:
         return ToolResult(content="[]")
@@ -508,8 +518,9 @@ class Execution:
 
         Monty starts a host call as its own task whether or not the code awaits it, and
         returns while one the code never awaited still runs (pydantic/monty#821), except in
-        code that imports asyncio, where it waits for that call to finish. Every
-        awaited call has finished by now, so the ones still running were never awaited.
+        code that imports asyncio, where it waits for that call to finish. An awaited
+        `asyncio.gather` whose call failed also leaves its other calls running. Either way,
+        each still running is reported as unfinished, with an unknown outcome.
         """
         self.finished = True
         self.unawaited = list(self.pending.values())

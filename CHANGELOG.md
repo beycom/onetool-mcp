@@ -58,7 +58,7 @@ OneTool is a small MCP gateway. One YAML file names the MCP servers you already 
 - Usage counts per UTC day, with suggestions for which tools to list or unlist.
 - A client's `logging/setLevel` sets the level of OneTool's own log; a shared gateway ignores it, so one client cannot change the log for everyone.
 - One readable log line per event, to stderr and optionally a rotating file, never with code, arguments, results or secret values. Several processes can share one config folder.
-- A call whose outcome is unknown is reported as unknown and never replayed.
+- A call whose outcome is unknown is reported as unknown and never replayed. A call still running when the code ends, whether started without `await` or left by a failed `asyncio.gather`, is stopped and named as unfinished with an unknown outcome.
 - `just benchmark` measures listing size, tokens, start-up, call overhead and memory, on the fixtures or your own config.
 
 ### Packaging
