@@ -4,9 +4,11 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -145,8 +147,25 @@ def gone(pid: int) -> bool:
     return False
 
 
-async def execute(client: Client[Any], code: str, **kwargs: Any) -> Any:
-    return await client.call_tool("execute", {"code": code}, **kwargs)
+# The session each test client keeps, as an agent keeps the name its first result gave.
+KEPT: weakref.WeakKeyDictionary[Client[Any], str | None] = weakref.WeakKeyDictionary()
+
+
+async def execute(client: Client[Any], code: str, *, reset: bool = False, **kwargs: Any) -> Any:
+    """Run code as an agent that keeps its session: the client's first call opens one, and
+    later calls pass its issued name. With sessions off there is no name to keep."""
+    if client not in KEPT:
+        opened = await client.call_tool("execute", {"code": "pass"})
+        text = "".join(getattr(item, "text", "") for item in opened.content)
+        issued = re.search(r'pass session="([^"]+)"', text)
+        KEPT[client] = issued[1] if issued else None
+    session = KEPT[client]
+    arguments: dict[str, Any] = {"code": code}
+    if session is not None:
+        arguments["session"] = session
+    if reset:
+        arguments["reset"] = True
+    return await client.call_tool("execute", arguments, **kwargs)
 
 
 async def eventually(check: Any, seconds: float = 5) -> Any:
@@ -352,7 +371,8 @@ async def test_each_server_is_listed_once_and_kept(tmp_path: Path) -> None:
                 ),
                 mt.CallToolResult,
             )
-            assert result.structured_content == {"values": expected}
+            # Each call names no session, so each runs in a new one and says so first.
+            assert json.loads(result.content[-1].text) == {"values": expected}
             observed = [json.loads(line)["event"] for line in events.read_text().splitlines()]
             assert observed.count("list-tools") == lists
 

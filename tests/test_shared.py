@@ -166,12 +166,10 @@ async def test_two_attach_clients_share_one_gateway(tmp_path: Path) -> None:
             tools = {tool.name: tool for tool in await first.list_tools()}
             assert "session" in tools["execute"].input_schema["properties"]
             for client in (first, second):
-                result = await client.call_tool(
-                    "execute", {"code": "return await alpha.add(a=1, b=2)"}
-                )
+                result = await execute(client, "return await alpha.add(a=1, b=2)")
                 assert result.structured_content == {"value": 3}
 
-            stored = await first.call_tool("execute", {"code": 'return await results.write("x")'})
+            stored = await execute(first, 'return await results.write("x")')
             handle = stored.structured_content["handle"]
             mine = await first.call_tool("onetool_read_results", {"action": "list"})
             theirs = await second.call_tool("onetool_read_results", {"action": "list"})
@@ -283,13 +281,16 @@ async def test_a_killed_gateway_leaves_a_stale_file_the_next_start_replaces(
 
 
 async def sessions(first: Client[Any], second: Client[Any]) -> None:
-    """Each client has its own Python session; a named session is shared by name."""
+    """Clients keeping their own sessions never see each other's names; a session is
+    shared only by passing its name."""
 
-    async def run(client: Client[Any], code: str, **arguments: Any) -> Any:
-        result = await client.call_tool(
-            "execute", {"code": code, **arguments}, raise_on_error=False
-        )
-        return result.structured_content, result.content[0].text if result.content else ""
+    async def run(client: Client[Any], code: str, session: str | None = None) -> Any:
+        if session is None:
+            result = await execute(client, code, raise_on_error=False)
+        else:
+            arguments = {"code": code, "session": session}
+            result = await client.call_tool("execute", arguments, raise_on_error=False)
+        return result.structured_content, "".join(item.text for item in result.content)
 
     await run(first, "x = 1")
     assert (await run(first, "return x"))[1] == "1"
@@ -354,7 +355,7 @@ async def test_a_gateway_that_cannot_start_leaves_the_session_private(tmp_path: 
         async with Client(
             attach(config, tmp_path / "project", "attach.log"), timeout=20, mode=MODE
         ) as client:
-            result = await client.call_tool("execute", {"code": "return await alpha.add(a=2, b=2)"})
+            result = await execute(client, "return await alpha.add(a=2, b=2)")
             assert result.structured_content == {"value": 4}
     log = (tmp_path / "attach.log").read_text()
     assert log.count("gateway_private") == 1 and "error_category=start" in log
@@ -478,8 +479,8 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
         Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as first,
         Client(attach(config, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as second,
     ):
-        one = json.loads((await first.call_tool("execute", {"code": code})).content[0].text)
-        two = json.loads((await second.call_tool("execute", {"code": code})).content[0].text)
+        one = json.loads((await first.call_tool("execute", {"code": code})).content[-1].text)
+        two = json.loads((await second.call_tool("execute", {"code": code})).content[-1].text)
         gateway, project, client = ([a["pid"], b["pid"]] for a, b in zip(one, two, strict=True))
         assert gateway[0] == gateway[1]
         assert project[0] != project[1] and client[0] != client[1]
@@ -497,7 +498,7 @@ async def test_share_scopes_split_servers_by_project_and_client(tmp_path: Path) 
             status = (
                 await first.call_tool("onetool_get_status", {"detail": "full"})
             ).structured_content
-            return bool(status["sandbox"]["session"]["active"])
+            return status["sandbox"]["session"]["live"] > 0
 
         assert await instances("c") == 2 and await instances("g") == 1
         # A control acts on every instance of its server; restart reconnects only the
@@ -653,8 +654,8 @@ async def test_one_started_server_serves_each_client_its_own_session(tmp_path: P
             Client(attach(config, tmp_path / "one", "one.log"), timeout=20, mode=MODE) as first,
             Client(attach(config, tmp_path / "two", "two.log"), timeout=20, mode=MODE) as second,
         ):
-            one = json.loads((await first.call_tool("execute", {"code": code})).content[0].text)
-            two = json.loads((await second.call_tool("execute", {"code": code})).content[0].text)
+            one = json.loads((await first.call_tool("execute", {"code": code})).content[-1].text)
+            two = json.loads((await second.call_tool("execute", {"code": code})).content[-1].text)
             assert one["pid"] == two["pid"] and [one["count"], two["count"]] == [1, 2]
             assert len(pids(events, "handshake")) == 2
             process.kill()
@@ -705,7 +706,7 @@ async def test_the_project_folder_reference_is_each_clients_folder(tmp_path: Pat
         )
         async with Client(direct, timeout=20, mode=MODE) as url_client:
             failed = await url_client.call_tool("execute", {"code": code}, raise_on_error=False)
-            assert failed.is_error and "project folder" in failed.content[0].text
+            assert failed.is_error and "project folder" in failed.content[-1].text
             status = (
                 await first.call_tool("onetool_get_status", {"detail": "full"})
             ).structured_content
@@ -1483,7 +1484,7 @@ async def test_session_less_runs_are_throwaway_and_run_side_by_side(tmp_path: Pa
         assert code == 0 and out.strip() == "2", "a named session keeps its names"
         status = "return (await ot.get_status('full'))['sandbox']['session']"
         code, out, _ = await cli(config, "execute", "-c", status)
-        assert code == 0 and json.loads(out)["active"] is False, "no client session was made"
+        assert code == 0 and json.loads(out)["live"] == 1, "only the named session is live"
     finally:
         stop_gateway(tmp_path)
 

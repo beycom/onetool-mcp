@@ -480,12 +480,13 @@ def request(
                     f"the shared gateway did not answer within {timeout:g} seconds"
                 ) from None
         else:
-            # The private gateway's project folder is the one it starts in; its one session
-            # goes with the process, so it is a throwaway already.
+            # The private gateway's project folder is the one it starts in.
             os.chdir(project)
             from onetool.gateway import call_once
 
-            result = asyncio.run(call_once(config, tool, arguments, lookup_only=lookup))
+            result = asyncio.run(
+                call_once(config, tool, arguments, lookup_only=lookup, throwaway=throwaway)
+            )
     except KeyboardInterrupt:
         print("Interrupted; the call's outcome is unknown", file=sys.stderr)
         return 130

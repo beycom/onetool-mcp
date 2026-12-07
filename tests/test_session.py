@@ -1,9 +1,10 @@
-"""One runtime Monty pool and one persistent Python session, through a real MCP client."""
+"""One runtime Monty pool and persistent Python sessions by name, through a real MCP client."""
 
 import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -48,7 +49,7 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
         kept = await execute(client, 'return {"v": x + 1}')
         assert kept.data == {"v": 42} and "reset" not in str(kept.content)
 
-        reset = await client.call_tool("execute", {"code": "return 1", "reset": True})
+        reset = await execute(client, "return 1", reset=True)
         assert "reset was requested" in str(reset.content)
         missing = await execute(client, "return x", raise_on_error=False)
         assert missing.is_error and "NameError" in str(missing.content)
@@ -82,8 +83,7 @@ async def test_names_persist_and_every_discard_is_reported(tmp_path: Path) -> No
         status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["sandbox"][
             "session"
         ]
-        assert status["enabled"] and status["active"] and status["age_seconds"] >= 0
-        assert set(status) == {"enabled", "active", "age_seconds", "idle_seconds"}
+        assert status == {"enabled": True, "live": 1, "running": 0, "max_sessions": 16}
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert "reset" in tools["execute"].input_schema["properties"]
 
@@ -220,7 +220,7 @@ def test_python_session_discard_rules() -> None:
                 limits = {"max_feed_duration_secs": 0.5, "max_memory": 100_000_000}
                 return await hold(pool.checkout(limits=limits, script_name="submitted.py"))
 
-            session = PythonSession(logging.getLogger("test.session"), opener)
+            session = PythonSession(logging.getLogger("test.session"), opener, "t")
             printed: list[str] = []
 
             def capture(stream: str, text: str) -> None:
@@ -232,6 +232,8 @@ def test_python_session_discard_rules() -> None:
                 )
 
             await feed("x = 1")
+            assert printed == ["[Python session t created.]\n"]
+            printed.clear()
             with pytest.raises(MontyRuntimeError):
                 await feed("raise ValueError('kept')")
             assert await feed("x") == 1 and session.active and not printed
@@ -241,7 +243,7 @@ def test_python_session_discard_rules() -> None:
             with pytest.raises(MontyRuntimeError):
                 await feed("x")  # The names went with the session.
             assert printed == [
-                "[Python session reset: an execution hit a time or memory limit. "
+                "[Python session t reset: an execution hit a time or memory limit. "
                 "Earlier names are gone.]\n"
             ]
             task = asyncio.create_task(feed("y = 2\nwhile True:\n    pass"))
@@ -262,14 +264,9 @@ def test_python_session_discard_rules() -> None:
             with pytest.raises(MontyRuntimeError):
                 await feed("z", idle=0.01)  # Idle past the limit: a fresh session.
             assert "idle for more than 0.01 seconds" in printed[-1]
-            assert session.status(True)["active"] is True
+            assert session.active
             await session.discard(None)
-            assert session.status(True) == {
-                "enabled": True,
-                "active": False,
-                "age_seconds": None,
-                "idle_seconds": None,
-            }
+            assert not session.active and session.started is None and session.used is None
 
     asyncio.run(scenario())
 
@@ -303,7 +300,8 @@ async def test_named_sessions_share_names_by_name_and_report_once(tmp_path: Path
         status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data["sandbox"][
             "session"
         ]
-        assert status["active"] and status["named"]["w1"]["active"]
+        # Counts only: a session's name is the only way in, so status never shows one.
+        assert status == {"enabled": True, "live": 2, "running": 0, "max_sessions": 16}
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert "session" in tools["execute"].input_schema["properties"]
 
@@ -360,7 +358,99 @@ async def test_replaced_named_sessions_are_forgotten_past_a_cap(
                 await named(client, "v = 1", f"s{index}")
             noted = [name for name, s in gateway.sandbox.sessions.items() if s.notice]
             # Each new session forgets all but the newest NOTICES first; s5 then replaced s4.
-            assert noted == [("name", "s2"), ("name", "s3"), ("name", "s4")]
+            assert noted == ["s2", "s3", "s4"]
             # The newest replaced session still reports why.
             replaced = await named(client, "return 1", "s4")
             assert "[Python session s4 reset: it was replaced" in str(replaced.content)
+
+
+ISSUED = re.compile(
+    r'^\[Python session (s-[0-9a-f]{6}) created; pass session="\1" to keep these names\.\]\n$'
+)
+
+
+async def unnamed(client: Any, code: str, **kwargs: Any) -> tuple[str, Any]:
+    """A call that names no session: the issued name from its first line, and the result."""
+    result = await client.call_tool("execute", {"code": code}, **kwargs)
+    issued = ISSUED.match(result.content[0].text)
+    assert issued, result.content
+    return issued[1], result
+
+
+async def test_callers_that_name_no_session_never_share_names(tmp_path: Path) -> None:
+    data = {"servers": {"alpha": stdio()}, "execution": {"timeout_seconds": 2}}
+    async with connected(tmp_path, data) as (client, _, _):
+        # Two callers on one connection, as an agent and its subagent are.
+        parent, first = await unnamed(client, "x = 'parent'\nreturn 1")
+        assert len(first.content[0].text.encode()) == 80  # One short line, once.
+        child, _ = await unnamed(client, "x = 'child'\nreturn 2")
+        assert parent != child
+        assert (await named(client, "return x", parent)).content[-1].text == "parent"
+        assert (await named(client, "return x", child)).content[-1].text == "child"
+        _, fresh = await unnamed(client, "return x", raise_on_error=False)
+        assert fresh.is_error and "NameError" in str(fresh.content)
+
+        # The issued name is the way in: passing it again reaches the same names.
+        again = await named(client, "return x", parent)
+        assert again.content[-1].text == "parent" and "created" not in str(again.content)
+
+        # A reset without a session has nothing to reset: the call runs in a new session.
+        reset = await client.call_tool("execute", {"code": "return 3", "reset": True})
+        assert ISSUED.match(reset.content[0].text) and "reset" not in str(reset.content)
+
+        # A reset, limit or timeout in one session leaves the others' names.
+        await named(client, "return 1", child, raise_on_error=False)
+        await client.call_tool("execute", {"code": "return 4", "session": child, "reset": True})
+        assert (await named(client, "return x", parent)).content[-1].text == "parent"
+        await named(client, "while True:\n    pass", child, raise_on_error=False)
+        assert (await named(client, "return x", parent)).content[-1].text == "parent"
+
+        # An unknown or expired name gets a new session that says so, never another's.
+        unknown = await named(client, "return x", "s-000000", raise_on_error=False)
+        assert unknown.content[0].text == "[Python session s-000000 created.]\n"
+        assert unknown.is_error and "NameError" in str(unknown.content)
+
+
+def test_a_session_whose_first_call_is_still_checked_is_kept(tmp_path: Path) -> None:
+    """Each new session forgets sessions holding no worker; one an execute call is still
+    checking holds none yet, and is kept."""
+    from onetool.config import load_for_serve
+    from onetool.gateway import build_gateway
+
+    config = tmp_path / "onetool.yaml"
+    config.write_text(yaml.safe_dump({"version": 4, "servers": {}}))
+    with build_gateway(load_for_serve(config)) as gateway:
+        sandbox = gateway.sandbox
+        first = sandbox.issue()
+        with sandbox.using(first):
+            sandbox.issue()  # A parallel caller's new session.
+            assert sandbox.sessions[first].issued
+        sandbox.issue()
+        assert first not in sandbox.sessions, "forgotten once no call holds it"
+
+
+async def test_a_slow_session_never_delays_another(tmp_path: Path) -> None:
+    events = tmp_path / "events.jsonl"
+    async with connected(tmp_path, {"servers": {"alpha": stdio(events)}}) as (client, _, _):
+        slow_name, _ = await unnamed(client, "await alpha.delay(seconds=0)")
+
+        def started() -> int:
+            lines = events.read_text().splitlines()
+            return sum(json.loads(line)["event"] == "delay-start" for line in lines)
+
+        slow = asyncio.create_task(named(client, "await alpha.delay(seconds=5)", slow_name))
+        await eventually(lambda: asyncio.sleep(0, started() == 2))
+        _, quick = await unnamed(client, "return 2")
+        assert quick.content[-1].text == "2" and not slow.done()
+        await slow
+
+
+async def test_single_use_sessions_are_replaced_before_a_kept_one(tmp_path: Path) -> None:
+    data = {"servers": {}, "session": {"max_sessions": 3}}
+    async with connected(tmp_path, data) as (client, _, _):
+        kept, _ = await unnamed(client, "v = 'kept'")
+        await named(client, "v = v + '!'", kept)  # Used again: no longer single-use.
+        # Twenty single calls leave `kept` the least recently used, yet it stays.
+        for index in range(20):
+            await unnamed(client, f"return {index}")
+        assert (await named(client, "return v", kept)).content[-1].text == "kept!"

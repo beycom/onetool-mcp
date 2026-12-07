@@ -63,7 +63,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
   | no `returns` | The tool declares nothing: a dict if it sends structured content, otherwise its text as a `str`; `ot.parse(text)` reads JSON or JSON lines |
 
   A `call_tools` batch takes `(name, arguments)` pairs and returns one item per call with `status` and, when it is `"ok"`, the tool's return under `value`.
-- **Names persist between calls.** Variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again; `helpers.list()` shows saved helper files and `helpers.load("name")` loads one:
+- **Names persist in your session.** Your first `execute` result starts with `[Python session s-7f3a91 created; pass session="s-7f3a91" to keep these names.]`. Pass that `"session"` on every later call, and variables and functions from one `execute` are still there in the next, so keep fetched data and work on it further instead of fetching again. The session is yours alone: a subagent gets its own. `helpers.list()` shows saved helper files and `helpers.load("name")` loads one:
 
   ```python
   totals = {"calls": 0}
@@ -75,8 +75,7 @@ If you already know the call, skip the search. If a name or argument is wrong, n
   return totals
   ```
 
-  A limit, timeout or reload clears them, and the next result starts with a line saying so. Pass `"reset": true` to start clean.
-- **A subagent works in a named session.** Pass `"session": "worker-orders"` to `execute` to use a session apart from your parent's; the parent passes the same name to read what the subagent left there. The first call says the session was created, so a misspelt name shows at once.
+  A limit, timeout or reload clears them, and the next result starts with a line saying so. Pass `"reset": true` with your `"session"` to start clean.
 - **It is a Python subset.** No subclassing of built-ins (`class MyError(Exception)`), `super()`, `@property`/`@staticmethod`/`@classmethod`, `yield` or `del`; no files, environment variables or third-party packages; and many standard modules are missing. [reference.md](reference.md#python-subset) lists what is available, with what to write instead. Read it before writing anything beyond plain functions, loops and dicts.
 - **Look things up without leaving Python.** `await ot.search("words")`, `await ot.describe_tool("alpha.add")`, `await ot.list_tools("alpha")` (a server's tools, or a pattern such as `"alpha.get_*"`) and `await ot.list_servers()` return what the client tools return; `help("ot")` and `help("results")` describe OneTool's own functions. `search(...)` on its own is not defined here. With an `llm` section in the config, `await ot.llm(prompt, data=rows, schema=schema)` asks a model to extract, classify or rank data you already fetched: exact facts come from tools, and several questions about the same data go in one call.
 - **Names are cleaned.** Hyphens become underscores and capitals snake case, so `context7_resolve-library-id` is `context7.resolve_library_id(...)`; the config may rename a tool, for example `confluence-search-comments` to `conf.search_comments(...)`. A tool's upstream name fails with the name to write in the error, unless the config sets `accept_upstream_tool_names: true`: then a call whose name means exactly one tool runs, and the reply starts with a notice naming the call to write.

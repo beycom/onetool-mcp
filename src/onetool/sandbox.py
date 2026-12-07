@@ -15,11 +15,12 @@ import inspect
 import json
 import keyword
 import re
+import secrets
 import sys
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Coroutine
-from contextlib import AsyncExitStack
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from contextlib import AsyncExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,7 +80,8 @@ EXECUTE_DESCRIPTION = (
     "each tool's exact call line and what it returns; `ot.search`, `ot.help`, `ot.list_tools` and "
     "`ot.describe_tool` do the same inside this code. `return` selects the answer, so loop, "
     "join and filter here and return only what is needed; `print` is for diagnostics. "
-    "Names persist between calls unless `reset` is true. To look at unfamiliar data first, "
+    "Names persist in a session: pass the `session` name the first result gives. "
+    "To look at unfamiliar data first, "
     "cap every piece you return, as in `text[:300]`: one row can be tens of kilobytes. "
     "This is Monty, a Python subset: no "
     "files, environment, network, subprocesses or third-party packages, and no `io` (csv reads "
@@ -990,10 +992,13 @@ class OneToolSandbox:
         self.resolve: ContextVar[Resolver | None] = ContextVar("namespace_resolver", default=None)
         self.pool: AsyncMonty | None = None
         self.pool_close: Callable[[], Awaitable[None]] | None = None
-        # Each client's own session is keyed ("client", its ID), None over stdio; a named
-        # session ("name", name), reached by every client. A session is live while it holds
-        # a pool worker; at most session.max_sessions are.
-        self.sessions: dict[tuple[str, str | None], PythonSession] = {}
+        # Sessions by name, the caller's or one the gateway issued; any caller passing the
+        # name reaches it, and nothing else does. A session is live while it holds a pool
+        # worker; at most session.max_sessions are.
+        self.sessions: dict[str, PythonSession] = {}
+        # Names an execute call is using; a session can hold no worker yet while its first
+        # call is still being checked, and is never forgotten then.
+        self.in_use: Counter[str] = Counter()
         self.selected: ContextVar[str | None] = ContextVar("session_name", default=None)
         # A call that asked for a session of its own: run fresh, keep nothing, replace no
         # session at session.max_sessions.
@@ -1028,22 +1033,46 @@ class OneToolSandbox:
             self.pool = pool
         return self.pool
 
-    def session(self, name: str | None) -> PythonSession:
-        """The calling client's own session, or the named one, created on first use."""
-        key = ("name", name) if name is not None else ("client", self.gateway.identity.caller_id())
-        found = self.sessions.get(key)
+    def issue(self) -> str:
+        """A new session under an unguessable name, for a call that named none."""
+        name = "s-" + secrets.token_hex(3)
+        while name in self.sessions:
+            name = "s-" + secrets.token_hex(3)
+        self.session(name, issued=True)
+        return name
+
+    @contextmanager
+    def using(self, name: str | None) -> Iterator[None]:
+        """Hold `name` for one execute call, so a newer session cannot forget it."""
+        if name is not None:
+            self.in_use[name] += 1
+        try:
+            yield
+        finally:
+            if name is not None:
+                self.in_use[name] -= 1
+                if not self.in_use[name]:
+                    del self.in_use[name]
+
+    def session(self, name: str, *, issued: bool = False) -> PythonSession:
+        """The named session, created on first use."""
+        found = self.sessions.get(name)
         if found is None:
             # Forget sessions that hold no worker and have nothing left to report, and the
             # oldest that still hold only a notice, past NOTICES: a name may never come back.
             spent = [
-                key for key, old in self.sessions.items() if not (old.active or old.lock.locked())
+                key
+                for key, old in self.sessions.items()
+                if not (old.active or old.lock.locked() or key in self.in_use)
             ]
             noted = [key for key in spent if self.sessions[key].notice]
             for old_key in [key for key in spent if not self.sessions[key].notice] + noted[
                 : max(0, len(noted) - NOTICES)
             ]:
                 del self.sessions[old_key]
-            found = self.sessions[key] = PythonSession(self.gateway.logger, self.open_session, name)
+            found = self.sessions[name] = PythonSession(
+                self.gateway.logger, self.open_session, name, issued=issued
+            )
         return found
 
     async def expire(self, idle: float) -> None:
@@ -1060,8 +1089,9 @@ class OneToolSandbox:
     async def open_session(
         self, session: PythonSession
     ) -> tuple[AsyncMontySession, Callable[[], Awaitable[None]]]:
-        """A worker for `session`. At session.max_sessions live sessions, the least recently
-        used idle one is discarded first; when every one is running, nothing runs."""
+        """A worker for `session`. At session.max_sessions live sessions, an idle one is
+        discarded first: an issued session used once, oldest first, as its caller may never
+        come back, else the least recently used. When every one is running, nothing runs."""
         limit = self.gateway.config.model.session.max_sessions
         async with self.opening:
             live = [s for s in self.sessions.values() if s.active and s is not session]
@@ -1073,7 +1103,7 @@ class OneToolSandbox:
                         f"{limit}); nothing ran. Try again when one finishes, or raise "
                         "session.max_sessions."
                     )
-                oldest = min(idle, key=lambda s: s.used or 0)
+                oldest = min(idle, key=lambda s: (not (s.issued and s.runs <= 1), s.used or 0))
                 await oldest.discard(f"it was replaced; session.max_sessions is {limit}")
             pool = await self.open()
             return await hold(
@@ -1081,17 +1111,15 @@ class OneToolSandbox:
             )
 
     def session_status(self) -> dict[str, Any]:
-        """The caller's session, and each named session by name."""
-        enabled = self.gateway.config.model.session.enabled
-        found = self.session(None).status(enabled)
-        named = {
-            name: session.status(enabled)
-            for (kind, name), session in self.sessions.items()
-            if kind == "name" and name is not None
+        """How many sessions are live and running, never their names: a name is the only
+        way into a session."""
+        model = self.gateway.config.model.session
+        return {
+            "enabled": model.enabled,
+            "live": sum(session.active for session in self.sessions.values()),
+            "running": sum(session.lock.locked() for session in self.sessions.values()),
+            "max_sessions": model.max_sessions,
         }
-        if named:
-            found["named"] = named
-        return found
 
     async def close(self) -> None:
         for session in list(self.sessions.values()):
@@ -1143,7 +1171,8 @@ class OneToolSandbox:
         current = Execution(gateway, state)
         persistent = gateway.config.model.session.enabled and not self.throwaway.get()
         # Names the session's earlier executions bound shadow a server, as in Python.
-        held = self.session(self.selected.get()) if persistent else None
+        selected = self.selected.get()
+        held = self.session(selected if selected else self.issue()) if persistent else None
         earlier = held.names if held else set()
         # Helper files the code loads run first, in the same session; read and checked now.
         loaded: dict[str, list[HelperFile]] = {}

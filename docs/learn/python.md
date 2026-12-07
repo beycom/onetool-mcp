@@ -115,7 +115,13 @@ Every call in one execution counts against `execution.max_tool_calls` (100 by de
 
 ## Keep state between calls
 
-Names you define in one `execute` are still there in the next, so the model can fetch once and keep working:
+An `execute` that names no session runs in a new one, and its result starts with the session's name:
+
+```text
+[Python session s-7f3a91 created; pass session="s-7f3a91" to keep these names.]
+```
+
+Pass that name as `"session"` in later calls, and the names defined earlier are still there, so the model can fetch once and keep working. With `"session": "s-7f3a91"` on both calls:
 
 ```python
 totals = {"seen": 0}
@@ -127,7 +133,7 @@ totals["seen"] += 1
 return totals
 ```
 
-The second call returns `{"seen": 1}`. Concurrent executions queue on the one session and share its names.
+The second call returns `{"seen": 1}`. Concurrent executions in one session queue on it and share its names.
 
 A function defined with `async def` is kept too, and a later call may leave out `await`:
 
@@ -150,7 +156,7 @@ The session is cleared by any of these, and the next result starts with a line s
 - `session.idle_seconds` of idle time (30 minutes by default);
 - `onetool_reload`.
 
-Restarting one server keeps the session. Pass `"reset": true` to `execute` to start clean, or set `session.enabled: false` for a fresh namespace every time.
+Restarting one server keeps the session. Pass `"reset": true` with `"session"` to clear it, or set `session.enabled: false` for a fresh namespace every time.
 
 ### Helper files
 
@@ -173,23 +179,19 @@ The pattern is a literal string, outside any function. A pattern matching nothin
 
 ### Named sessions
 
-Pass `"session": "<name>"` to `execute` to run in a named session instead of your own. Any caller that passes the same name reaches the same names, so a subagent can leave its work in a session and its parent can read it:
+A session is reached only by its name. Callers that name no session each get their own, even on one connection, as an agent and the subagents it starts are. They never see each other's names and never wait for each other. A caller that forgets its name loses its own names, never anyone else's.
+
+You can also choose a name. Any caller that passes the same name reaches the same session, which is created on first use:
 
 ```json
-{"tool": "execute", "arguments": {"code": "total = await alpha.add(a=2, b=3)", "session": "worker-orders"}}
+{"tool": "execute", "arguments": {"code": "total = await alpha.add(a=2, b=3)", "session": "orders"}}
 ```
 
-```json
-{"tool": "execute", "arguments": {"code": "return total", "session": "worker-orders"}}
-```
+A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. A name no session has, unknown or expired, gets a new session whose first result starts with `[Python session orders created.]`, so a misspelt name shows at once.
 
-On a [shared gateway](operations.md#one-gateway-for-every-client), each client has its own session, but a named session is shared by every client. Two agents can hand work over the same way.
+Each session has its own lock, so a long execution in one never delays another. `"reset": true` clears the session the call names; without `"session"` there is nothing to clear, and the call runs in a new session. Limits, timeouts and idle time clear only the session they hit. A reload clears every session.
 
-A name is 1 to 32 letters, digits, `_` or `-`; `default` is reserved. The first execution in a new named session starts with `[Python session worker-orders created.]`, so a misspelt name shows at once.
-
-Each session has its own lock, so a long execution in one never delays another. `"reset": true` clears only the session the call runs in, and limits, timeouts and idle time clear only the session they hit. A reload clears every session.
-
-At most `session.max_sessions` sessions (16 by default) are live at once, each holding its own Python worker. A new session then replaces the least recently used idle one, whose next result says it was replaced. When every session is running, the call fails with an error naming the cap, and nothing runs. A session idle for `session.idle_seconds` frees its worker without waiting for its next call.
+At most `session.max_sessions` sessions (16 by default) are live at once, each holding its own Python worker. A new session then replaces an idle one: first a session OneTool named that was used only once, oldest first, then the least recently used. The replaced session's next result says so. When every session is running, the call fails with an error naming the cap, and nothing runs. A session idle for `session.idle_seconds` frees its worker without waiting for its next call. Status shows how many sessions are live, never their names.
 
 ## The Python subset
 

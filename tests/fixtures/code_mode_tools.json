@@ -109,7 +109,7 @@
             }
           ],
           "default": null,
-          "description": "Run in this named session instead of your own; any caller passing the name reaches the same names. Created on first use"
+          "description": "Keep your names: pass the session name your first result gave. Without it, a call runs in a new session"
         }
       },
       "required": [

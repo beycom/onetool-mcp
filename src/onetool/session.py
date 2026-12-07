@@ -31,14 +31,14 @@ REQUESTED = "reset was requested"
 
 
 def session_name(value: object) -> str | None:
-    """The session an execute call names, or None for the caller's own; a bad name is the
+    """The session an execute call names, or None for a new one; a bad name is the
     caller's error, before anything runs."""
     if value is None:
         return None
     if not isinstance(value, str) or not re.fullmatch(SESSION_NAME, value) or value == "default":
         raise ToolError(
             "session must be 1 to 32 letters, digits, '_' or '-', and not 'default'; "
-            "omit it to use your own session"
+            "omit it for a new session"
         )
     return value
 
@@ -92,15 +92,19 @@ class PythonSession:
     """A persistent Monty session, opened on first use. Executions queue on its lock and
     share its names; a discard drops them, and the next execution is told why, once.
 
-    `name` is None for the caller's own session; a named session is reached by any caller
-    that passes its name, and its first execution is told it was created.
+    Any caller that passes its name reaches it, and its first execution is told it was
+    created. An `issued` name was the gateway's, for a call that named no session: its
+    notice says to pass the name back.
     """
 
-    def __init__(self, logger: logging.Logger, opener: Opener, name: str | None = None):
+    def __init__(self, logger: logging.Logger, opener: Opener, name: str, *, issued: bool = False):
         self.logger = logger
         self.opener = opener
         self.name = name
-        self.created = name is not None
+        self.issued = issued
+        self.created = True
+        # Executions fed, so an issued session used once is the first replaced.
+        self.runs = 0
         self.handle: AsyncMontySession | None = None
         self.close: Callable[[], Awaitable[None]] | None = None
         self.started: float | None = None
@@ -152,15 +156,6 @@ class PythonSession:
         self.used = time.monotonic()
         return handle
 
-    def status(self, enabled: bool) -> dict[str, Any]:
-        now = time.monotonic()
-        return {
-            "enabled": enabled,
-            "active": self.active,
-            "age_seconds": now - self.started if self.started else None,
-            "idle_seconds": now - self.used if self.used else None,
-        }
-
     async def feed(
         self,
         idle: float,
@@ -175,10 +170,12 @@ class PythonSession:
         # Concurrent executions queue on the one session and share its names.
         async with self.lock:
             handle = await self.ensure_session(idle)
-            label = f"Python session {self.name}" if self.name else "Python session"
+            self.runs += 1
+            label = f"Python session {self.name}"
             # Notices are a stream of their own: the reset the caller asked for is "requested".
             if self.created:
-                capture("notice", f"[{label} created.]\n")
+                keep = f'; pass session="{self.name}" to keep these names' if self.issued else ""
+                capture("notice", f"[{label} created{keep}.]\n")
                 self.created = False
             elif self.notice:
                 kind = "requested" if self.notice == REQUESTED else "notice"

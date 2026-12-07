@@ -100,7 +100,7 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `session.enabled` | `true` | Keep Python sessions between `execute` calls |
 | `session.idle_seconds` | `1800` | Up to 86,400; clear the session after this much idle time |
 | `session.max_host_calls` | `100000` | 1 to 100,000 tool and helper calls in a session's life |
-| `session.max_sessions` | `16` | 1 to 256 live [named and own sessions](../learn/python.md#named-sessions), counting every client's; the least recently used idle one is replaced |
+| `session.max_sessions` | `16` | 1 to 256 live [sessions](../learn/python.md#named-sessions), counting every client's; an idle one is replaced, a single-use one OneTool named first |
 | `logging.level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in any case; `ONETOOL_LOG_LEVEL` overrides it |
 | `logging.file` | none | A log file path relative to the folder of the config file that sets it, or starting `~/`; `false` turns off a file an included config set, and `none` is an ordinary file name |
 | `logging.format` | `text` | `text` or `json` |

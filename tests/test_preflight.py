@@ -89,7 +89,7 @@ async def test_native_syntax_failure_has_no_upstream_activity(tmp_path: Path) ->
             ),
             mt.CallToolResult,
         )
-        assert result.is_error and result.content[0].text == (
+        assert result.is_error and result.content[-1].text == (
             'Traceback (most recent call last):\n  File "<python-input-0>", line 1\n'
             "    x =\n       ~\nSyntaxError: Expected an expression"
         )
@@ -174,7 +174,7 @@ async def test_a_name_bound_earlier_in_the_session_shadows_a_server(tmp_path: Pa
     async with connected(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         await execute(client, 'alpha = {"x": 1}\nreturn 1')
         assert (await execute(client, 'return alpha.get("x")')).content[0].text == "1"
-        await client.call_tool("execute", {"code": "return 1", "reset": True})
+        await execute(client, "return 1", reset=True)
         reset = await execute(client, 'return alpha.get("x")', raise_on_error=False)
     assert reset.is_error and "Unknown tool alpha.get" in reset.content[0].text
 

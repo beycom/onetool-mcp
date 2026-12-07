@@ -43,11 +43,9 @@ async def test_client_hints_switch_off(tmp_path: Path) -> None:
 async def test_successful_calls_are_logged_at_info(tmp_path: Path) -> None:
     log = tmp_path / "gateway.log"
     data = {"servers": {"alpha": stdio()}, "logging": {"file": str(log), "format": "json"}}
+    code = 'a = await alpha.add(a=1, b=2)\nreturn await alpha.echo(value="seeded-argument-value")'
     async with local(tmp_path, data) as (client, _, _):
-        await execute(
-            client,
-            'a = await alpha.add(a=1, b=2)\nreturn await alpha.echo(value="seeded-argument-value")',
-        )
+        await client.call_tool("execute", {"code": code})
     records = [json.loads(line) for line in log.read_text().splitlines()]
     tools = [r for r in records if r["event"] == "tool_completed"]
     executions = [r for r in records if r["event"] == "execution_completed"]

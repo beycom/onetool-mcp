@@ -183,7 +183,7 @@ For an HTTP server an instance is an MCP session, not a process. Most servers ho
 - The gateway keeps the config it started with. When the config, a file it includes or the secrets file changes, the next `serve`, `execute`, `search` or `info` replaces a gateway with no client connected. With clients connected it keeps running, and status and each new client warn: call `onetool_reload`, or stop it with `onetool stop`.
 - Servers run in the shared gateway's working folder, the config's folder when a client started it. `inherit_env` passes values from the gateway's environment, not the client's. Put per-project values in the config or the secrets file.
 - Each client lists and purges only its own stored results. The limits (256 MiB and 4,096 results) are the gateway's. A new result makes room by dropping the client's own oldest results first, then the oldest of any client, so a client that has gone frees its share in time. A handle still reads from any client, so an agent can hand a result to another.
-- Each client has its own Python session, and never waits for another client's. A [named session](python.md#named-sessions) is shared: any client passing its name reaches it. `session.max_sessions` counts every client's sessions and every named one together.
+- Python sessions are reached by name only, so clients never share names unless one passes another's [session name](python.md#named-sessions), and never wait for each other. `session.max_sessions` counts every client's sessions together.
 - Log and usage lines carry the client's ID and its project folder's name.
 
 ## What is connected and what is running

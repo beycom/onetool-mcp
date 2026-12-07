@@ -147,8 +147,8 @@ class ClientHints(Transform):
                 session: Annotated[
                     str | None,
                     Field(
-                        description="Run in this named session instead of your own; any "
-                        "caller passing the name reaches the same names. Created on first use",
+                        description="Keep your names: pass the session name your first "
+                        "result gave. Without it, a call runs in a new session",
                         pattern=SESSION_NAME,
                     ),
                 ] = None,
@@ -311,22 +311,27 @@ class GatewayCalls(Middleware):
         gateway = self.gateway
         arguments = context.message.arguments or {}
         name = session_name(arguments.get("session"))
-        if arguments.get("reset") is True:
+        # FastMCP keeps the request's _meta on the request context, not on the message.
+        ctx = context.fastmcp_context
+        meta = ctx.request_context.meta if ctx is not None and ctx.request_context else None
+        throwaway = bool((meta or {}).get(THROWAWAY)) and name is None
+        if name is not None and arguments.get("reset") is True:
             await gateway.sandbox.session(name).reset(REQUESTED)
+        if name is None and not throwaway and gateway.config.model.session.enabled:
+            # A call that names no session gets a new one under an issued name, so callers
+            # on one connection, such as an agent and its subagents, never share names.
+            name = gateway.sandbox.issue()
         deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
         deadline_token = gateway.deadline.set(deadline)
         scope_token = gateway.catalog_scope.set(None)
         presentation = Presentation(gateway.config.model.execution.max_output_bytes)
         presentation_token = gateway.sandbox.presentation.set(presentation)
         session_token = gateway.sandbox.selected.set(name)
-        # FastMCP keeps the request's _meta on the request context, not on the message.
-        ctx = context.fastmcp_context
-        meta = ctx.request_context.meta if ctx is not None and ctx.request_context else None
-        throwaway = bool((meta or {}).get(THROWAWAY))
-        throwaway_token = gateway.sandbox.throwaway.set(throwaway and name is None)
+        throwaway_token = gateway.sandbox.throwaway.set(throwaway)
         try:
-            async with gateway.operations.track_execution(), asyncio.timeout_at(deadline):
-                result = await call_next(context)
+            with gateway.sandbox.using(name):
+                async with gateway.operations.track_execution(), asyncio.timeout_at(deadline):
+                    result = await call_next(context)
         except TimeoutError:
             gateway.note_failure(TimeoutError())
             log_event(
@@ -910,7 +915,12 @@ def serve_attached(config: LoadedConfig) -> None:
 
 
 async def call_once(
-    config: LoadedConfig, tool: str, arguments: dict[str, Any], *, lookup_only: bool = False
+    config: LoadedConfig,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    lookup_only: bool = False,
+    throwaway: bool = False,
 ) -> mt.CallToolResult:
     """One tool call to a private gateway in this process, for `onetool execute` when no
     shared gateway runs; it pays the full start-up. A lookup (`search`, `info`) starts
@@ -919,5 +929,6 @@ async def call_once(
     with build_gateway(config, logging.WARNING, lookup_only=lookup_only) as gateway:
         log_event(gateway.logger, "gateway_private", transport="memory")
         async with Client(gateway.server, client_info=CLI_CLIENT) as client:
-            result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments)
+            meta = {THROWAWAY: True} if throwaway else None
+            result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments, meta=meta)
             return result
