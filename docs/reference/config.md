@@ -4,7 +4,7 @@ Every key, default and limit, in one place. For walkthroughs, see [Quickstart](.
 
 ## The file
 
-The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate keys, tags, anchors and aliases fail validation, and types are strict, so `true` is not a timeout. An invalid key or value names what to write instead. `onetool check-config` validates a config without starting a server.
+The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate keys, tags, anchors, aliases and merge keys (`<<`) fail validation, so each server states its settings in full, and types are strict, so `true` is not a timeout. An invalid key or value names what to write instead. `onetool check-config` validates a config without starting a server.
 
 ## Top level
 

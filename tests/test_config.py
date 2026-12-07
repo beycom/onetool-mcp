@@ -728,3 +728,28 @@ def test_a_missing_or_folder_config_says_what_to_do(tmp_path: Path) -> None:
     missing = tmp_path / "nope.yaml"
     assert check(missing) == f"No config at {missing}; create it with onetool init\n"
     assert check(tmp_path) == f"Invalid config: {tmp_path}: a folder, not a file\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "message"),
+    [
+        # Inline merges need no anchor; long keys are what PyYAML 6.0.4 merges wrongly.
+        ("    <<: {command: uv}\n    args: [run]\n", 4, "merge keys (<<) are not supported"),
+        (
+            "    <<: [{startup_timeout_seconds: 5}, {startup_timeout_seconds: 9}]\n"
+            "    command: uv\n",
+            4,
+            "merge keys (<<) are not supported",
+        ),
+        ("    command: &d uv\n  beta:\n    <<: {command: *d}\n", 4, "anchors and aliases"),
+    ],
+)
+def test_merge_keys_are_refused_with_their_line(
+    tmp_path: Path, text: str, line: int, message: str
+) -> None:
+    """Config never reaches PyYAML's merge (yaml/pyyaml#1013), so its version cannot
+    change a loaded value."""
+    path = tmp_path / "onetool.yaml"
+    path.write_text("version: 4\nservers:\n  alpha:\n" + text)
+    with pytest.raises(ConfigError, match=rf"onetool.yaml:{line} .*{re.escape(message)}"):
+        load_config(path)

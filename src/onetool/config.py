@@ -546,6 +546,14 @@ class UniqueLoader(yaml.SafeLoader):
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:
         keys: set[Any] = set()
         for key_node, _ in node.value:
+            # A merge key never reaches SafeConstructor's merge, whose results depend on
+            # string interning in PyYAML 6.0.4 (yaml/pyyaml#1013): the anchors it would
+            # need are refused too.
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise YamlProblem(
+                    key_node.start_mark.line + 1,
+                    "YAML merge keys (<<) are not supported; write each key in full",
+                )
             key = self.construct_object(key_node, deep=deep)
             try:
                 if key in keys:
