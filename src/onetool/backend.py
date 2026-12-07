@@ -1225,9 +1225,10 @@ class BackendCalls(Middleware):
             raise ToolError(f"{backend.name}: catalog unavailable ({type(exc).__name__})") from None
 
     async def bounded(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
-        """A prompt or resource request within the server's timeout. One that fails and
-        leaves no open connection marks the server failed, as a failed catalog read does;
-        a background read to cache the listings never does."""
+        """A prompt or resource request within the server's timeout. One that times out, or
+        fails and leaves no open connection, marks the server failed, as a failed catalog
+        read does; a background read to cache the listings never does. The upstream client's
+        own request timeout is the same length, so either timer may fire first."""
         backend = self.backend
         try:
             async with asyncio.timeout(self.timeout()):
@@ -1235,7 +1236,7 @@ class BackendCalls(Middleware):
         except Exception as exc:
             if backend.gateway.caching.get():
                 raise
-            if isinstance(exc, TimeoutError) or not backend.connected:
+            if interruption(exc) == "timeout" or not backend.connected:
                 backend.failure(exc)
                 log_event(
                     backend.gateway.logger,

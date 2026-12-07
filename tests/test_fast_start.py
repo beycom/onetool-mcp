@@ -9,8 +9,18 @@ from typing import Any
 import pytest
 import yaml
 from mcp.shared.exceptions import MCPError
-from test_gateway import MODE, connected, eventually, execute, plain_secrets, runtime_of, stdio
+from test_gateway import (
+    MODE,
+    connected,
+    eventually,
+    execute,
+    local,
+    plain_secrets,
+    runtime_of,
+    stdio,
+)
 
+from onetool.backend import BackendCalls
 from onetool.cache import FORMAT
 
 SECRET = "cache-secret-value-0123"
@@ -143,6 +153,20 @@ async def test_a_format_1_cache_is_read_again(tmp_path: Path) -> None:
     await run(tmp_path, data)
     assert started(events) == count + 1
     assert json.loads(cache_file(tmp_path).read_text())["format"] == FORMAT
+
+
+async def test_the_upstream_clients_own_timeout_marks_the_server_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Both timers are the server's timeout_seconds; make the upstream client's fire first.
+    timeout = BackendCalls.timeout
+    monkeypatch.setattr(BackendCalls, "timeout", lambda self: timeout(self) + 1)
+    alpha = stdio(env={"ONETOOL_FIXTURE_SLOW_PROMPT": "1"}, timeout_seconds=1)
+    data = {"servers": {"alpha": alpha}, "logging": LOG, "fast_start": False}
+    async with local(tmp_path, data) as (client, _, _):
+        with pytest.raises(MCPError, match="prompts/get' timed out"):
+            await asyncio.wait_for(client.get_prompt("alpha_slow"), 10)
+        assert await state(client) == "error"
 
 
 async def test_a_prompt_request_is_bounded_by_the_server_timeout(tmp_path: Path) -> None:
