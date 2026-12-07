@@ -431,6 +431,8 @@ class Execution:
         self.unawaited: list[str] = []
         self.finished = False
         self.count = 0
+        self.llm_count = 0
+        self.llm_seen: dict[str, float] = {}  # The Python session's, when it has one.
         self.upstream: Callable[..., Any] | None = None
         self.call = self.guarded(self.call_tool)
 
@@ -604,6 +606,28 @@ class Execution:
         """The tools preflight checks calls against: an accepted upstream name is checked as
         the tool it means, arguments included."""
         return {**self.tools, **{alias: self.tools[tool] for alias, tool in self.aliases.items()}}
+
+    def counted(self) -> Callable[..., Any]:
+        """ot.llm: each call counts toward execution.max_tool_calls and llm.max_calls."""
+
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            config = self.gateway.config.model.llm
+            if self.count >= self.limit:
+                raise CallBudgetExceeded(
+                    f"Tool call limit of {self.limit} reached; this ot.llm call was not sent. "
+                    "Split the work across executions, or raise execution.max_tool_calls."
+                )
+            if config is not None and self.llm_count >= config.max_calls:
+                raise ToolError(
+                    f"llm.max_calls ({config.max_calls}) reached; this ot.llm call was not "
+                    "sent. Put more in one call, or raise llm.max_calls."
+                )
+            self.count += 1
+            self.llm_count += 1
+            self.state.dispatched += 1
+            return await self.gateway.llm.complete_in(self.llm_seen, *args, **kwargs)
+
+        return invoke
 
     def positional(self, name: str) -> Callable[..., Any]:
         """A dot call: positional arguments follow the call line, required then optional."""
@@ -790,7 +814,9 @@ def lookups(gateway: Gateway) -> dict[str, Callable[..., Any]]:
         unchanged. Never raises, and is not a tool call."""
         return parse(value)
 
+    llm = {"llm": gateway.llm.complete} if gateway.config.model.llm is not None else {}
     return {
+        **llm,
         "parse": parse_value,
         "search": discovery.search,
         "help": discovery.help,
@@ -1109,6 +1135,8 @@ class OneToolSandbox:
         # Names the session's earlier executions bound shadow a server, as in Python.
         held = self.session(self.selected.get()) if persistent else None
         earlier = held.names if held else set()
+        if held:
+            current.llm_seen = held.llm_seen
         # Helper files the code loads run first, in the same session; read and checked now.
         loaded: dict[str, list[HelperFile]] = {}
         if isinstance(tree, ast.Module):
@@ -1148,7 +1176,10 @@ class OneToolSandbox:
             **namespaces,
             "results": {action: current.result_action(action) for action in ACTIONS},
             "ot": {
-                name: current.guarded(current.lookup(function), f"ot.{name}")
+                name: current.guarded(
+                    current.lookup(current.counted() if name == "llm" else function),
+                    f"ot.{name}",
+                )
                 for name, function in lookups(gateway).items()
             },
             "helpers": {

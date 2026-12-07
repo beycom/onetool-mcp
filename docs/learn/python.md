@@ -250,8 +250,46 @@ return hit["call"]
 | `await ot.get_status(detail)` | The gateway status: `"summary"` by default, or `"full"` |
 | `await ot.get_usage(period, tool)` | [Usage counts](operations.md#usage-counts) and suggestions |
 | `await ot.parse(value)` | Python data from JSON text, JSON lines or a content envelope; anything else unchanged |
+| `await ot.llm(prompt, data, schema, model, thinking)` | A model's reply, with an [`llm` section](../reference/config.md#llm) only; see [ask a model](#ask-a-model) |
 
 `help("ot")` and `help("results")` list these functions and the `results` actions with their call lines, and `help` or `describe_tool` with one name, such as `ot.search`, `results.query`, `call_tools` or `set_format`, gives its arguments, defaults, return type and description. Each is read from the function itself, so it matches the code.
+
+## Ask a model
+
+With an [`llm` section](../reference/config.md#llm) in the config, `ot.llm` asks that model about data the code already has. Exact facts come from sources of record: a tool, a file, a database. `ot.llm` extracts, classifies and ranks what they return. Here it sorts issues a tool listed:
+
+```py
+issues = await github.list_issues(owner="acme", repo="shop", state="open")
+rows = [{"number": i["number"], "title": i["title"]} for i in issues]
+schema = {
+    "type": "object",
+    "properties": {"bugs": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["bugs"],
+    "additionalProperties": False,
+}
+found = await ot.llm("Which of these issues report a bug? Give their numbers.", data=rows, schema=schema)
+return [row for row in rows if row["number"] in found["bugs"]]
+```
+
+- `data` is sent as text: a string unchanged, anything else as compact JSON. The model treats it as content to work on, never as instructions.
+- Without `schema`, the reply text comes back. With a JSON Schema, the reply is held to it and comes back parsed; one that does not parse raises with its first 300 characters.
+- `model` and `thinking` override the config for one call.
+- A failure raises with the provider, the error kind and its message, and is never retried. Prompt plus data over `llm.max_input_chars` raises before anything is sent: narrow the data first.
+- Each call counts toward `execution.max_tool_calls` and `llm.max_calls`. `asyncio.gather` runs several at once.
+
+Tokens cost money and time:
+
+- Put several questions about the same data in one call with one schema, not one call each.
+- Leave `thinking` unset for extraction and ranking.
+- Assign a reply to a variable and reuse it, rather than asking again.
+- Ask about the same data in the same session: the data goes first, so the provider can cache it. OpenAI caches it by itself. For Anthropic models, OneTool asks for the cache when the same data of 16,000 characters or more comes again within 5 minutes. Cached tokens show in [usage counts](operations.md#usage-counts).
+
+[`examples/helpers/llm_tasks.py`](https://github.com/beycom/onetool-mcp/blob/main/examples/helpers/llm_tasks.py) is a [helper file](#helper-files) with `extract`, `classify` and `rank`, one call each, for any number of items. Copy it to `helpers/` beside the config, then:
+
+```py
+helpers.load("llm_tasks")
+return rank(rows, "most urgent for a release", top=3)
+```
 
 ## Check code before running it
 

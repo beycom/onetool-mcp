@@ -17,6 +17,7 @@ from fastmcp.tools import Tool
 from onetool.backend import failure_category
 from onetool.diagnostics import log_event
 from onetool.discovery import did_you_mean
+from onetool.llm import NOT_CONFIGURED
 from onetool.names import split
 
 if TYPE_CHECKING:
@@ -227,7 +228,9 @@ def own_misuses(
             owner, member = node.value.id, node.attr
             if owner in bound:
                 continue
-            if owner in NAMESPACES and f"{owner}.{member}" not in own:
+            if owner == "ot" and member == "llm" and "ot.llm" not in own:
+                found.append({**location, "message": NOT_CONFIGURED, "kind": "own_name"})
+            elif owner in NAMESPACES and f"{owner}.{member}" not in own:
                 names = [name for name in own if name.startswith(owner + ".")]
                 close = difflib.get_close_matches(f"{owner}.{member}", names, n=3)
                 found.append(

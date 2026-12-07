@@ -24,7 +24,7 @@ from onetool.shared import STALE_CONFIG, config_hash
 
 # The status summary: what is connected and what is running. `full` adds sandbox limits,
 # runtime versions, config settings and usage.
-SUMMARY = ("role", "gateway", "state", "warnings", "last_failure", "servers")
+SUMMARY = ("role", "gateway", "state", "warnings", "last_failure", "servers", "llm")
 SERVER_SUMMARY = ("share", "state", "instances", "last_on_close", "last_error")
 
 if TYPE_CHECKING:
@@ -191,6 +191,7 @@ class Status:
             f'onetool_manage_servers(action="enable", name="{name}") retries it'
             for name in troubled
         )
+        llm = self.gateway.config.model.llm
         data: dict[str, Any] = {
             "state": "degraded" if troubled else "ok",
             "warnings": warnings,
@@ -242,6 +243,14 @@ class Status:
                 else None,
             },
         }
+        if llm is not None:
+            # The model ot.llm asks; never its key.
+            data["llm"] = {
+                "type": llm.type,
+                "model": llm.model,
+                **({"thinking": llm.thinking} if llm.thinking else {}),
+                **({"base_url_host": urlsplit(llm.base_url).hostname} if llm.base_url else {}),
+            }
         # What is connected and what runs comes first; limits and settings follow.
         running: dict[str, Any] = {"role": "private" if self.gateway.shared is None else "shared"}
         if self.gateway.shared is not None:

@@ -368,6 +368,42 @@ class UsageConfig(StrictModel):
     retention_days: Annotated[int, Field(ge=1, le=366)] = 7
 
 
+LLM_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+
+
+class LlmConfig(StrictModel):
+    """One model connection for ot.llm: a provider, a model and an API key from secrets."""
+
+    type: Literal["openai", "anthropic", "openrouter"]
+    model: Annotated[str, Field(min_length=1)]
+    api_key: str
+    thinking: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = None
+    base_url: str | None = None
+    timeout_seconds: Annotated[float, Field(ge=1, le=600)] = 60
+    max_input_chars: Annotated[int, Field(ge=1, le=2_000_000)] = 100_000
+    max_output_tokens: Annotated[int, Field(ge=1, le=200_000)] = 4096
+    max_calls: Annotated[int, Field(ge=1, le=100)] = 10
+
+    @field_validator("api_key")
+    @classmethod
+    def secret_reference(cls, value: str) -> str:
+        if not LLM_REFERENCE.fullmatch(value):
+            raise ValueError(
+                "write a ${NAME} reference to the secrets file, such as ${ANTHROPIC_API_KEY}, "
+                "and set it with `onetool secrets set NAME`; a literal key is not accepted"
+            )
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def http_url(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"https?://[^\s/]+(/\S*)?", value):
+            raise ValueError(
+                "write an http:// or https:// address, such as https://api.openai.com/v1"
+            )
+        return value
+
+
 class LoggingConfig(StrictModel):
     level: Annotated[
         Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
@@ -436,6 +472,7 @@ class GatewayConfig(StrictModel):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     shared: SharedConfig = Field(default_factory=SharedConfig)
+    llm: LlmConfig | None = None
 
     @field_validator("version")
     @classmethod
@@ -878,6 +915,14 @@ def load_config(
                 f"{secrets_path} {own}: OneTool sets {own} for each server instance; "
                 "remove it from the secrets file"
             )
+    if model.llm is not None:
+        # The key must be set now, and its value is masked in every log line and error.
+        try:
+            variables.expand_text(model.llm.api_key)
+        except ConfigError as exc:
+            raise ConfigError(
+                f"{composed.location(('llm', 'api_key'))} llm.api_key: {exc}"
+            ) from None
     resolved: dict[str, StdioServer | HttpServer] = {}
     templates: dict[str, StdioServer | HttpServer] = {}
     errors: dict[str, str] = {}

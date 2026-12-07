@@ -22,6 +22,7 @@ LAYERS = {
     "catalog": 6,
     "listing": 6,
     "discovery": 6,
+    "llm": 6,
     "protection": 6,
     "session": 7,
     "preflight": 7,

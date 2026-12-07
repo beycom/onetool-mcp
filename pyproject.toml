@@ -19,6 +19,7 @@ dependencies = [
     "regex>=2026.11.18,<2027",
     "uvicorn>=0.55,<1",
     "packaging>=26.4,<27",
+    "any-llm-sdk>=1.57,<1.58",
 ]
 
 [project.scripts]

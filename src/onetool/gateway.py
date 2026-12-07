@@ -7,6 +7,7 @@ an upgrade; dev-guides/project/architecture.md lists them.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import logging
 import os
@@ -18,7 +19,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequen
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
@@ -50,6 +50,7 @@ from onetool.diagnostics import (
 )
 from onetool.discovery import Discovery
 from onetool.listing import Listed
+from onetool.llm import Llm
 from onetool.names import split
 from onetool.operations import SERVER_ACTIONS, Operations
 from onetool.preflight import Preflight
@@ -467,6 +468,10 @@ class Gateway:
         self.reports = Status(self)
 
         self.discovery = Discovery(self)
+        self.llm = Llm(self)
+        # OneTool's own Python functions, by whether ot.llm is configured: a reload can add
+        # or remove it.
+        self.described: dict[bool, dict[str, dict[str, Any]]] = {}
 
         self.preflight = Preflight(self)
         execution = config.model.execution
@@ -654,12 +659,20 @@ class Gateway:
         )
         self.results.sweep()
         await self.sandbox.open()
+        # any_llm imported in the background now, so the first ot.llm call rarely waits.
+        warm = (
+            asyncio.create_task(asyncio.to_thread(importlib.import_module, "any_llm"))
+            if self.config.model.llm is not None
+            else None
+        )
         expiry = asyncio.create_task(self.expire_instances()) if self.shared else None
         try:
             yield
         finally:
             if expiry is not None:
                 expiry.cancel()
+            if warm is not None:
+                await asyncio.gather(warm, return_exceptions=True)
             self.operations.accepting = False
             try:
                 # Room for an instance's `on_close` command after its connection closes.
@@ -727,10 +740,13 @@ class Gateway:
         """
         return await self.operations.reload()
 
-    @cached_property
+    @property
     def own_functions(self) -> dict[str, dict[str, Any]]:
         """OneTool's own Python functions, described from the code; help and describe_tool."""
-        return own_functions(self)
+        configured = self.config.model.llm is not None
+        if configured not in self.described:
+            self.described[configured] = own_functions(self)
+        return self.described[configured]
 
     async def read_results(
         self,

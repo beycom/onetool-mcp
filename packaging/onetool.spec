@@ -16,8 +16,15 @@ analysis = Analysis(
     [str(ROOT / "packaging/entry.py")],
     pathex=[str(ROOT / "src")],
     binaries=[(str(worker), ".")],
-    # pydantic_monty imports its binary resolver dynamically; status reads these versions.
-    hiddenimports=collect_submodules("pydantic_monty") + collect_submodules("onetool"),
+    # pydantic_monty imports its binary resolver dynamically, and any_llm each provider;
+    # only the providers an `llm` type names. Status reads these versions.
+    hiddenimports=collect_submodules("pydantic_monty")
+    + collect_submodules("onetool")
+    + [
+        module
+        for provider in ("openai", "anthropic", "openrouter")
+        for module in collect_submodules(f"any_llm.providers.{provider}")
+    ],
     datas=[
         *copy_metadata("onetool-mcp"),
         *copy_metadata("fastmcp"),

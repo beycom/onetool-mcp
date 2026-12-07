@@ -62,6 +62,7 @@ def test_yaml_examples_and_links(tmp_path: Path) -> None:
         "GITHUB_WORK_TOKEN",
         "GITHUB_HOME_TOKEN",
         "BRAVE_API_KEY",
+        "ANTHROPIC_API_KEY",
     ]
     values = {"FIXTURE_TOKEN": "owned-doc-secret", "GITHUB_TOKEN": "owned-doc-value"}
     secrets = tmp_path / "doc-secrets.yaml"

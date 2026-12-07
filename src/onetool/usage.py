@@ -45,14 +45,29 @@ def utc_day(seconds: float) -> date:
     return datetime.fromtimestamp(seconds, UTC).date()
 
 
+# An ot.llm record's token counts; the cache counts are part of the input count.
+TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
 @dataclass
 class Tally:
     """Counts from some records: per tool, and stumbles by kind. Holds no records."""
 
     tools: dict[str, dict[str, Any]] = field(default_factory=dict)
     stumbles: dict[str, int] = field(default_factory=dict)
+    llm: dict[str, dict[str, Any]] = field(default_factory=dict)  # ot.llm calls, by model
 
     def add(self, record: dict[str, Any]) -> None:
+        if record.get("type") == "llm":
+            entry = self.llm.setdefault(
+                str(record.get("model")),
+                dict.fromkeys(("calls", "failures", *TOKENS), 0),
+            )
+            entry["calls"] += 1
+            entry["failures"] += record.get("outcome") != "success"
+            for token in TOKENS:
+                entry[token] += int(record.get(token) or 0)
+            return
         if record.get("type") == "stumble":
             kind = str(record.get("kind"))
             self.stumbles[kind] = self.stumbles.get(kind, 0) + 1
@@ -81,6 +96,10 @@ class Tally:
             kinds[record.get("kind")] = kinds.get(record.get("kind"), 0) + 1
 
     def merge(self, other: Tally) -> None:
+        for model, counted in other.llm.items():
+            totals = self.llm.setdefault(model, dict.fromkeys(counted, 0))
+            for key, count in counted.items():
+                totals[key] += count
         for kind, count in other.stumbles.items():
             self.stumbles[kind] = self.stumbles.get(kind, 0) + count
         for name, theirs in other.tools.items():
@@ -214,6 +233,32 @@ class Usage:
             }
         )
 
+    def llm(
+        self,
+        model: str,
+        outcome: str,
+        kind: str | None,
+        duration: float,
+        input_tokens: int,
+        output_tokens: int,
+        cache_read_tokens: int,
+        cache_write_tokens: int,
+    ) -> None:
+        """One ot.llm call: its model, outcome and tokens; never the prompt, data or reply."""
+        self.write(
+            {
+                "type": "llm",
+                "model": model,
+                "outcome": outcome,
+                "kind": kind,
+                "duration": round(duration, 3),
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cache_read_tokens": cache_read_tokens,
+                "cache_write_tokens": cache_write_tokens,
+            }
+        )
+
     def stumble(self, kind: str, tool: str | None = None) -> None:
         if tool is not None and not RECORDED_NAME.fullmatch(tool):
             tool = OTHER_NAME
@@ -294,6 +339,7 @@ class Usage:
             "calls": sum(entry["calls"] for entry in shown.values()),
             "tools": shown,
             "stumbles": counts.stumbles,
+            "llm": counts.llm,
             "suggestions": self.suggest(every.report(), span),
         }
 
