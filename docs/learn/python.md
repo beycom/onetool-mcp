@@ -229,6 +229,14 @@ Inside Python, `results` has every action: `read`, `grep`, `slice`, `outline`, `
 
 The files live under `runtime/<config>/results/` beside the config, where `<config>` is the config file's name without its extension. Each gateway process has one owner-only folder there, so your agent's own file tools can read the files too.
 
+A file holds the whole MCP result as JSON, not the bare value: `content`, `structured_content`, `meta` and `is_error`. For a value returned from Python, `content[0].text` is the value: JSON text for a dict or list, the text itself for a string. With `jq`, where `$file` is the receipt's `path`:
+
+```sh
+jq '.content[0].text | fromjson' "$file"                                    # a dict or list
+jq '.content[0].text | fromjson | .[] | select(.draft == false) | .number' "$file"  # filtered
+jq -r '.content[0].text' "$file"                                            # text
+```
+
 A process keeps at most 4,096 results and 256 MiB, and never keeps a single result over 16 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. A removed handle says whether it was evicted or deleted. Its file goes with it, so never rerun the call to get it back. Handles last until the process exits, and an orderly exit deletes the folder.
 
 ## Look things up from Python

@@ -380,6 +380,19 @@ async def test_large_output_lives_beside_the_config_until_exit(tmp_path: Path) -
     assert list(results.iterdir()) == [], "an orderly exit removes the folder and its lock"
 
 
+async def test_a_stored_file_reads_with_shell_tools_the_documented_way(tmp_path: Path) -> None:
+    """python.md: the file is the MCP result; `.content[0].text | fromjson` is the value, as
+    jq would read it, and `.content[0].text` a text value."""
+    rows = [{"number": n, "draft": n % 2 == 0, "title": "t" * 100} for n in range(800)]
+    async with local(tmp_path, {"servers": {}}) as (client, _, _):
+        listed = await execute(client, f"return {rows!r}")
+        text = await execute(client, "return 'line\\n' * 20000")
+        receipts = [json.loads(result.content[-1].text) for result in (listed, text)]
+        files = [json.loads(Path(receipt["path"]).read_text()) for receipt in receipts]
+    assert json.loads(files[0]["content"][0]["text"]) == rows
+    assert files[1]["content"][0]["text"] == "line\n" * 20000
+
+
 def test_a_sweep_keeps_a_live_process_folder(tmp_path: Path) -> None:
     live = ResultFiles(logging.getLogger("test.results"), 16, tmp_path)
     asyncio.run(live.store_result(ToolResult(content="x" * 64)))
