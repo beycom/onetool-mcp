@@ -134,10 +134,10 @@ async def test_the_instructions_name_each_helper_function(tmp_path: Path) -> Non
     assert 'helpers.load("<file>") at the top of execute code' in text
     assert "- web: plus(n, m=1): Add with alpha.add.\n- web: words(text)\n" in text
     assert "- words: fail(): Fail inside a helper." in text and "- own: shown(x)" in text
-    assert "broken" not in text and "_inner" not in text and "ot.llm" not in text
+    assert "broken" not in text and "_inner" not in text
 
 
-async def test_owner_instructions_get_helpers_bounded_and_the_model(tmp_path: Path) -> None:
+async def test_owner_instructions_get_the_helpers_bounded(tmp_path: Path) -> None:
     helpers = folder(tmp_path)
     many = [f'def task_{n:03}(item):\n    """Do task {n}."""\n' for n in range(100)]
     (helpers / "many.py").write_text("\n".join(many))
@@ -147,11 +147,11 @@ async def test_owner_instructions_get_helpers_bounded_and_the_model(tmp_path: Pa
     async with local(tmp_path, data) as (client, _, _):
         text = client.instructions or ""
     assert text.startswith("Owner guidance.")
-    section = text[text.index("Helper functions") : text.index("\n\nModel:")]
+    section = text[text.index("Helper functions") :]
     assert len(section) <= 1550 and section.endswith(" more: helpers.list()")
     assert "- many: task_000(item): Do task 0." in section
-    assert "ot.llm(prompt, data=None, schema=None) asks anthropic claude-haiku-5-5" in text
-    assert "sk-owned" not in text
+    # A configured model adds no line: only the helpers' functions are named.
+    assert "ot.llm" not in text and "sk-owned" not in text
 
 
 async def test_a_reload_lists_a_new_helper_to_the_next_session(tmp_path: Path) -> None:

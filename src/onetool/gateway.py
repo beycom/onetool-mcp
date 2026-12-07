@@ -640,12 +640,6 @@ class Gateway:
             text += "\n\nDisabled: " + ", ".join(disabled)
         if listed := helper_summary(self.config.path, set(servers)):
             text += "\n\n" + listed
-        if llm := self.config.model.llm:
-            text += (
-                f"\n\nModel: ot.llm(prompt, data=None, schema=None) asks {llm.type} {llm.model}. "
-                "Read long docs, source or results with it inside execute and return only the "
-                "answer, never the raw text."
-            )
         sections = [
             f"## {name}\n{server.instructions}"
             for name, server in servers.items()
