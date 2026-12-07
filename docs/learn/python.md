@@ -291,7 +291,6 @@ Tokens cost money and time:
 - Put several questions about the same data in one call with one schema, not one call each.
 - Leave `thinking` unset for extraction and ranking.
 - Assign a reply to a variable and reuse it, rather than asking again.
-- Ask about the same data in the same session: the data goes first, so the provider can cache it. OpenAI caches it by itself. For Anthropic models, OneTool asks for the cache when the same data of 16,000 characters or more comes again within 5 minutes. Cached tokens show in [usage counts](operations.md#usage-counts).
 
 [`examples/helpers/llm_tasks.py`](https://github.com/beycom/onetool-mcp/blob/main/examples/helpers/llm_tasks.py) is a [helper file](#helper-files) with `extract`, `classify` and `rank`, one call each, for any number of items. Copy it to `helpers/` beside the config, then:
 

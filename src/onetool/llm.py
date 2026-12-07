@@ -8,7 +8,6 @@ gateway without an `llm` section pays nothing for it.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import time
@@ -35,13 +34,6 @@ SHOWN = 300  # Characters of a provider message or an unparsed reply in an error
 BACKSTOP_SECONDS = 5
 
 NOT_CONFIGURED = "ot.llm needs an llm section in the config: type, model and api_key"
-
-# Anthropic caches a prompt prefix only on request. OneTool asks for it on the data block when
-# the same large data comes again in one Python session soon after: a first sight is not
-# cached, as a cache write costs more than the read it may never get.
-CACHE_MIN_CHARS = 16_000
-CACHE_SECONDS = 300  # Anthropic's ephemeral cache lifetime.
-CACHE_KEPT = 16  # Data hashes a session remembers.
 
 
 class Llm:
@@ -87,19 +79,6 @@ class Llm:
     ) -> Any:
         """Ask the configured model: the reply text, or with a JSON Schema the parsed value.
         Data is untrusted content, never instructions; nothing is retried."""
-        return await self.complete_in({}, prompt, data, schema, model, thinking)
-
-    async def complete_in(
-        self,
-        seen: dict[str, float],
-        prompt: str,
-        data: Any = None,
-        schema: dict[str, Any] | None = None,
-        model: str | None = None,
-        thinking: str | None = None,
-    ) -> Any:
-        """`complete` in a Python session: `seen` holds the session's recent data hashes, when
-        each was last sent, so repeated large data is cached at the provider."""
         config = self.config
         if config is None:
             raise ToolError(NOT_CONFIGURED)
@@ -122,13 +101,11 @@ class Llm:
             "model": used,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": self.content(config, used, seen, text, prompt)},
+                {"role": "user", "content": content(text, prompt)},
             ],
             "max_tokens": config.max_output_tokens,
             "timeout": config.timeout_seconds + BACKSTOP_SECONDS,
         }
-        if text and config.type == "openai":
-            arguments["prompt_cache_key"] = digest(text)
         if thinking or config.thinking:
             arguments["reasoning_effort"] = thinking or config.thinking
         if schema is not None:
@@ -176,28 +153,6 @@ class Llm:
                 f"ot.llm reply does not parse as JSON for the schema: {text[:SHOWN]!r}"
             ) from None
 
-    @staticmethod
-    def content(
-        config: LlmConfig, model: str, seen: dict[str, float], text: str, prompt: str
-    ) -> str | list[dict[str, Any]]:
-        """The user message: the data first and the instructions last, as two blocks, so a
-        provider's prefix cache can hold the data while the instructions change."""
-        if not text:
-            return prompt
-        block: dict[str, Any] = {"type": "text", "text": f"Data:\n{text}"}
-        anthropic = config.type == "anthropic" or (
-            config.type == "openrouter" and model.startswith("anthropic/")
-        )
-        if anthropic and len(text) >= CACHE_MIN_CHARS:
-            key, now = digest(text), time.monotonic()
-            if now - seen.get(key, -CACHE_SECONDS) < CACHE_SECONDS:
-                block["cache_control"] = {"type": "ephemeral"}
-            seen.pop(key, None)
-            seen[key] = now
-            while len(seen) > CACHE_KEPT:
-                del seen[next(iter(seen))]
-        return [block, {"type": "text", "text": f"Instructions:\n{prompt}"}]
-
     def failure(self, config: LlmConfig, exc: Exception) -> str:
         """A provider error: its provider, kind and message, never the key or the data. An
         auth error's message is OpenAI's, which shows part of the key, so it is not shown."""
@@ -216,9 +171,14 @@ class Llm:
         return f"ot.llm {config.type} {type(exc).__name__}: {message}"
 
 
-def digest(text: str) -> str:
-    """A short hash of the data: its cache key, never the data."""
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+def content(text: str, prompt: str) -> str | list[dict[str, Any]]:
+    """The user message: the data first and the instructions last, as two blocks."""
+    if not text:
+        return prompt
+    return [
+        {"type": "text", "text": f"Data:\n{text}"},
+        {"type": "text", "text": f"Instructions:\n{prompt}"},
+    ]
 
 
 def counts(usage: Any) -> tuple[int, int, int, int]:

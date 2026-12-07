@@ -442,7 +442,6 @@ class Execution:
         self.finished = False
         self.count = 0
         self.llm_count = 0
-        self.llm_seen: dict[str, float] = {}  # The Python session's, when it has one.
         self.upstream: Callable[..., Any] | None = None
         self.call = self.guarded(self.call_tool)
 
@@ -636,7 +635,7 @@ class Execution:
             self.count += 1
             self.llm_count += 1
             self.state.dispatched += 1
-            return await self.gateway.llm.complete_in(self.llm_seen, *args, **kwargs)
+            return await self.gateway.llm.complete(*args, **kwargs)
 
         return invoke
 
@@ -1146,8 +1145,6 @@ class OneToolSandbox:
         # Names the session's earlier executions bound shadow a server, as in Python.
         held = self.session(self.selected.get()) if persistent else None
         earlier = held.names if held else set()
-        if held:
-            current.llm_seen = held.llm_seen
         # Helper files the code loads run first, in the same session; read and checked now.
         loaded: dict[str, list[HelperFile]] = {}
         if isinstance(tree, ast.Module):

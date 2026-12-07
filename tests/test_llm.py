@@ -15,7 +15,7 @@ from llm_fake import THOUGHT, Fake, fake_llm
 from test_gateway import execute, local, plain_secrets
 
 from onetool.config import ConfigError, load_config
-from onetool.llm import CACHE_KEPT, CACHE_SECONDS, SYSTEM_PROMPT, Llm, digest
+from onetool.llm import SYSTEM_PROMPT
 
 KEY = "sk-owned-llm-key-0123456789"
 SCHEMA = {
@@ -92,17 +92,13 @@ async def test_each_provider_request_and_reply(tmp_path: Path, kind: str) -> Non
         sent = structured["body"]["response_format"]
         assert sent["type"] == "json_schema" and sent["json_schema"]["schema"] == SCHEMA
         user = body["messages"][1]["content"]
-    # Data first, compact, then the instructions: a provider's prefix cache can hold the data.
+    # Data first, compact, then the instructions.
     assert user == [
         {"type": "text", "text": 'Data:\n{"rows":[1,2]}'},
         {"type": "text", "text": "Instructions:\nSummarize"},
     ]
     assert body["model"] == llm(fake, kind)["model"]
-    # A cache key only where OpenAI reads it: a short hash of the data, never the data.
-    if kind == "openai":
-        assert len(body["prompt_cache_key"]) == 16 and "rows" not in body["prompt_cache_key"]
-    else:
-        assert "prompt_cache_key" not in body
+    assert "prompt_cache_key" not in body and "cache_control" not in json.dumps(body)
 
 
 async def test_thinking_unset_sends_nothing_and_a_call_overrides(tmp_path: Path) -> None:
@@ -259,62 +255,15 @@ async def test_a_loose_schema_is_made_strict_for_openai_apis(tmp_path: Path, kin
     assert "additionalProperties" not in sent["properties"]["a"]
 
 
-def cached(request: dict[str, Any]) -> bool:
-    """Whether a request asked the provider to cache its data block."""
-    user = request["body"]["messages"][-1]["content"]
-    return isinstance(user, list) and "cache_control" in user[0]
-
-
-@pytest.mark.parametrize(
-    ("kind", "model", "caches"),
-    [
-        ("anthropic", "claude-sonnet-5-5", True),
-        ("openrouter", "anthropic/claude-sonnet-5-5", True),
-        ("openrouter", "openai/x", False),
-        ("openai", "gpt-5-mini", False),
-    ],
-)
-async def test_repeated_large_data_is_cached_for_anthropic_models(
-    tmp_path: Path, kind: str, model: str, caches: bool
-) -> None:
+async def test_cached_tokens_the_provider_reports_reach_usage(tmp_path: Path) -> None:
     plain_secrets(tmp_path, LLM_KEY=KEY)
-    big, small = "x" * 16_000, "y" * 15_999
     with fake_llm() as fake:
         fake.cached = (5, 3)
-        async with local(tmp_path, config(fake, kind, model=model)) as (client, _, _):
-            for data in (big, big, big, small, small):
-                await answer(client, f'return ot.llm("a", data={data!r})')
-            # Another session has not seen the data; a reset forgets it.
-            again = f'return ot.llm("a", data={big!r})'
-            other = await client.call_tool("execute", {"code": again, "session": "other"})
-            assert not other.is_error
-            await client.call_tool("execute", {"code": "x = 1", "reset": True})
-            await answer(client, f'return ot.llm("a", data={big!r})')
+        async with local(tmp_path, config(fake, "anthropic")) as (client, _, _):
+            await answer(client, 'return ot.llm("a", data="b")')
             usage = json.loads((await execute(client, "return ot.get_usage()")).content[-1].text)
-    marked = [cached(request) for request in fake.requests]
-    assert marked == ([False, True, True, False, False, False, False] if caches else [False] * 7)
-    if kind == "anthropic":
-        assert fake.requests[1]["body"]["messages"][0]["content"][1] == {
-            "type": "text",
-            "text": "Instructions:\na",
-        }
-    tokens = usage["llm"][model]
-    assert tokens["cache_read_tokens"] == 5 * 7
-    assert tokens["cache_write_tokens"] == (3 * 7 if kind == "anthropic" else 0)
-
-
-def test_the_cache_mark_needs_a_recent_sight_and_keeps_few() -> None:
-    from onetool.config import LlmConfig
-
-    settings = LlmConfig(type="anthropic", model="m", api_key="${K}")
-    text = "z" * 16_000
-    seen = {digest(text): time.monotonic() - CACHE_SECONDS - 1}
-    first = Llm.content(settings, "m", seen, text, "a")
-    assert isinstance(first, list) and "cache_control" not in first[0]
-    assert "cache_control" in Llm.content(settings, "m", seen, text, "a")[0]
-    for n in range(40):
-        Llm.content(settings, "m", seen, f"{n}" * 16_000, "a")
-    assert len(seen) == CACHE_KEPT
+    tokens = usage["llm"]["claude-sonnet-5-5"]
+    assert tokens["cache_read_tokens"] == 5 and tokens["cache_write_tokens"] == 3
 
 
 def open_files() -> int:

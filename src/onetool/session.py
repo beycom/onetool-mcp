@@ -112,8 +112,6 @@ class PythonSession:
         # The names among them last bound by `async def`, so a call may leave out `await`.
         self.functions: set[str] = set()
         self.feeds = Feeds()
-        # ot.llm data hashes and when each was last sent, for the provider's prompt cache.
-        self.llm_seen: dict[str, float] = {}
 
     @property
     def active(self) -> bool:
@@ -132,7 +130,6 @@ class PythonSession:
         self.names = set()
         self.functions = set()
         self.feeds = Feeds()
-        self.llm_seen = {}
         if close is not None:
             # Record why first: a cancellation can arrive as the close finishes.
             if reason:
