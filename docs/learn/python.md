@@ -292,13 +292,6 @@ Tokens cost money and time:
 - Leave `thinking` unset for extraction and ranking.
 - Assign a reply to a variable and reuse it, rather than asking again.
 
-[`examples/helpers/llm_tasks.py`](https://github.com/beycom/onetool-mcp/blob/main/examples/helpers/llm_tasks.py) is a [helper file](#helper-files) with `extract`, `classify` and `rank`, one call each, for any number of items. Copy it to `helpers/` beside the config, then:
-
-```py
-helpers.load("llm_tasks")
-return rank(rows, "most urgent for a release", top=3)
-```
-
 ### Recipe: sources first, one model call
 
 The cheap way to answer a question over many items has four steps:

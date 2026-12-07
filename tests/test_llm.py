@@ -356,30 +356,25 @@ def test_a_valid_llm_section_loads_without_a_request(tmp_path: Path) -> None:
     assert KEY in loaded.secret_values
 
 
-async def test_the_example_helper_file_extracts_classifies_and_ranks(tmp_path: Path) -> None:
+TAGS = '''async def tag(items, labels):
+    """One label per item, in one ot.llm call."""
+    schema = {"type": "object", "properties": {"labels": {"type": "array"}}}
+    return (await ot.llm("Label each item: " + ", ".join(labels), data=items, schema=schema))[
+        "labels"
+    ]
+'''
+
+
+async def test_a_helper_file_calls_ot_llm(tmp_path: Path) -> None:
     plain_secrets(tmp_path, LLM_KEY=KEY)
     (tmp_path / "helpers").mkdir()
-    example = Path(__file__).parent.parent / "examples/helpers/llm_tasks.py"
-    (tmp_path / "helpers/llm_tasks.py").write_text(example.read_text())
+    (tmp_path / "helpers/tags.py").write_text(TAGS)
     with fake_llm() as fake:
+        fake.reply = '{"labels": ["bug", "docs"]}'
         async with local(tmp_path, config(fake)) as (client, _, _):
-            await answer(client, 'helpers.load("llm_tasks")\nreturn 1')
-            fake.reply = '{"name": "Ada", "city": null}'
-            found = await answer(client, 'return extract("Ada wrote it", ["name", "city"])')
-            assert found == {"name": "Ada", "city": None}
-            fake.reply = '{"labels": ["bug", "docs"]}'
-            labels = await answer(client, 'return classify(["crash", "typo"], ["bug", "docs"])')
-            assert labels == ["bug", "docs"]
-            fake.reply = '{"order": [2, 0, 9]}'
-            assert await answer(client, 'return rank(["a", "b", "c"], "best", top=2)') == [
-                "c",
-                "a",
-            ]
-    # One request each, with its schema; the numbered items are compact JSON.
-    assert len(fake.requests) == 3
-    assert all("response_format" in request["body"] for request in fake.requests)
-    ranked = fake.requests[2]["body"]["messages"][1]["content"][0]["text"]
-    assert ranked.startswith('Data:\n[{"index":0,"item":"a"}')
+            code = 'helpers.load("tags")\nreturn tag(["crash", "typo"], ["bug", "docs"])'
+            assert await answer(client, code) == ["bug", "docs"]
+    assert len(fake.requests) == 1 and "response_format" in fake.requests[0]["body"]
 
 
 async def test_the_recipe_in_the_docs_runs(tmp_path: Path) -> None:
