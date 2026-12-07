@@ -128,6 +128,8 @@ async def test_the_instructions_name_each_helper_function(tmp_path: Path) -> Non
     async with local(tmp_path, {"servers": {"alpha": stdio()}}) as (client, _, _):
         text = client.instructions or ""
     assert 'helpers.load("<file>") at the top of execute code' in text
+    # Helpers are awaited like tools: "without await" holds only in code that awaits nothing.
+    assert "await each call, like a tool" in text and "without await" not in text
     assert "- web: plus(n, m=1): Add with alpha.add.\n- web: words(text)\n" in text
     assert "- words: fail(): Fail inside a helper." in text and "- own: shown(x)" in text
     assert "broken" not in text and "_inner" not in text

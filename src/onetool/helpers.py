@@ -194,8 +194,8 @@ def summary(config: Path, servers: set[str]) -> str:
     if not lines:
         return ""
     head = (
-        'Helper functions: write helpers.load("<file>") at the top of execute code, then call '
-        "them without await."
+        'Helper functions: write helpers.load("<file>") at the top of execute code, then await '
+        "each call, like a tool: x = await name(...)."
     )
     shown: list[str] = []
     size = len(head)
