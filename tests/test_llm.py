@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -430,3 +431,38 @@ async def test_the_example_helper_file_extracts_classifies_and_ranks(tmp_path: P
     assert all("response_format" in request["body"] for request in fake.requests)
     ranked = fake.requests[2]["body"]["messages"][1]["content"][0]["text"]
     assert ranked.startswith('Data:\n[{"index":0,"item":"a"}')
+
+
+async def test_the_recipe_in_the_docs_runs(tmp_path: Path) -> None:
+    """The `py` recipe in python.md, against a GitHub stand-in and the fake model."""
+    page = (Path(__file__).parent.parent / "docs/learn/python.md").read_text()
+    section = page.split("### Recipe: sources first, one model call")[1]
+    code = re.search(r"```py\n(.*?)```", section, re.S)
+    assert code is not None
+    plain_secrets(tmp_path, LLM_KEY=KEY)
+    stub = Path(__file__).parent / "fixtures/github_issues.py"
+    github = {"command": sys.executable, "args": [str(stub)]}
+    with fake_llm() as fake:
+        labels = ["bug", "feature", "bug", "question", "bug", "feature"]
+        fake.reply = json.dumps({"labels": labels, "urgent": [4, 0, 2, 1]})
+        data = {**config(fake), "servers": {"github": github}}
+        async with local(tmp_path, data) as (client, _, _):
+            found = await answer(client, code[1])
+    assert found["counts"] == {
+        "astral-sh/uv": {"bug": 1, "feature": 1, "question": 0},
+        "pydantic/pydantic": {"bug": 1, "feature": 0, "question": 1},
+        "encode/httpx": {"bug": 1, "feature": 1, "question": 0},
+    }
+    assert found["urgent"][0] == {
+        "repo": "encode/httpx",
+        "number": 1,
+        "title": "httpx issue 1",
+        "url": "https://github.com/encode/httpx/issues/1",
+    }
+    # Positions 4, 0 and 2; the fourth is cut by the return's [:3].
+    assert [issue["repo"] for issue in found["urgent"]] == [
+        "encode/httpx",
+        "astral-sh/uv",
+        "pydantic/pydantic",
+    ]
+    assert len(fake.requests) == 1  # One model call for every issue.

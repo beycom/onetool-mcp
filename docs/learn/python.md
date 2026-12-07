@@ -259,8 +259,8 @@ return hit["call"]
 With an [`llm` section](../reference/config.md#llm) in the config, `ot.llm` asks that model about data the code already has. Exact facts come from sources of record: a tool, a file, a database. `ot.llm` extracts, classifies and ranks what they return. Here it sorts issues a tool listed:
 
 ```py
-issues = await github.list_issues(owner="acme", repo="shop", state="open")
-rows = [{"number": i["number"], "title": i["title"]} for i in issues]
+page = await github.list_issues(owner="acme", repo="shop", state="OPEN", fields=["number", "title"])
+rows = [{"number": i["number"], "title": i["title"]} for i in page["issues"] or []]
 schema = {
     "type": "object",
     "properties": {"bugs": {"type": "array", "items": {"type": "integer"}}},
@@ -291,6 +291,65 @@ Tokens cost money and time:
 helpers.load("llm_tasks")
 return rank(rows, "most urgent for a release", top=3)
 ```
+
+### Recipe: sources first, one model call
+
+The cheap way to answer a question over many items has four steps:
+
+1. Take exact facts from sources of record, never from the model.
+2. Fetch every source at once with `asyncio.gather`.
+3. Read all of it in one `ot.llm` call with a `schema`, every item in the same batch.
+4. Return only the compact answer, and let the client's model write the prose.
+
+Here three repositories' open issues are fetched together, one call labels every issue, and the answer holds counts per repository and the three most urgent bugs:
+
+```py
+import asyncio
+
+repos = [("astral-sh", "uv"), ("pydantic", "pydantic"), ("encode", "httpx")]
+pages = await asyncio.gather(*[
+    github.list_issues(owner=owner, repo=repo, state="OPEN", fields=["number", "title"], perPage=50)
+    for owner, repo in repos
+])
+issues = [
+    {"repo": f"{owner}/{repo}", "number": issue["number"], "title": issue["title"]}
+    for (owner, repo), page in zip(repos, pages)
+    for issue in page["issues"] or []
+]
+kinds = ["bug", "feature", "question"]
+schema = {
+    "type": "object",
+    "properties": {
+        "labels": {"type": "array", "items": {"type": "string", "enum": kinds}},
+        "urgent": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["labels", "urgent"],
+    "additionalProperties": False,
+}
+read = await ot.llm(
+    "Label each issue bug, feature or question, in order. Then give the positions of "
+    "the three most urgent bugs, most urgent first.",
+    data=[{"position": n, "title": issue["title"]} for n, issue in enumerate(issues)],
+    schema=schema,
+)
+counts = {}
+for issue, label in zip(issues, read["labels"]):
+    counts.setdefault(issue["repo"], dict.fromkeys(kinds, 0))[label] += 1
+urgent = [issues[n] for n in read["urgent"][:3] if 0 <= n < len(issues)]
+return {
+    "counts": counts,
+    "urgent": [
+        {**issue, "url": f"https://github.com/{issue['repo']}/issues/{issue['number']}"}
+        for issue in urgent
+    ],
+}
+```
+
+The numbers, titles and links come from GitHub; only the labels and the order come from the model.
+
+In a real run on 2026-12-07, the same pattern found the newest release of five libraries. A helper took versions from GitHub releases and made one `ot.llm` call for all five. It was compared with Claude Sonnet using web search, one prompt per library. Both got every version right. With OneTool, Sonnet's cost was $0.073 against $0.726, from 3.3 KB of tool results against 872 KB, and one tool call against 38.
+
+OneTool's tools add about 3,000 to 4,500 tokens to each request. The first request after a config change writes the client's prompt cache, and later requests read it.
 
 ## Check code before running it
 
