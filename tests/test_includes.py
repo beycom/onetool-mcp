@@ -218,3 +218,16 @@ def test_home_of_another_user_is_refused(tmp_path: Path, update: dict, field: st
     )
     assert result.returncode == 2
     assert f"{field}: ~user paths are not supported" in result.stderr
+
+
+def test_a_file_included_along_two_paths_is_one_source(tmp_path: Path) -> None:
+    shared = write(tmp_path / "shared.yaml", {"env": {"A": "shared"}})
+    left = write(tmp_path / "left.yaml", {"include": ["shared.yaml"], "env": {"L": "left"}})
+    right = write(tmp_path / "right.yaml", {"include": ["shared.yaml"], "env": {"R": "right"}})
+    root = write(
+        tmp_path / "root.yaml",
+        {"version": 4, "include": ["left.yaml", "right.yaml"], "servers": {}},
+    )
+    loaded = load_config(root)
+    assert loaded.model.env == {"A": "shared", "L": "left", "R": "right"}
+    assert loaded.sources == (shared, left, right, root)

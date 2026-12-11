@@ -26,7 +26,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `ot_util` | all allowed | Which `ot_util` functions code may call; see [ot_util](#sandbox-escapes) |
 | `execution`, `session`, `logging`, `usage`, `shared` | | See below |
 
-Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `ot_util`, `call_tool`, `call_tools`, `set_format`, `results` and `helpers` are reserved. A server named like a Python builtin, such as `open` or `type`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
+Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `ot_util`, `call_tool`, `call_tools`, `set_format`, `results` and `helpers` are reserved, and so is any name starting with `onetool_`. A server named like a Python builtin or keyword, such as `open`, `type` or `import`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
 ## Servers
 
@@ -48,7 +48,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 | `exclude_tools` | none | Tools to hide, after `include_tools` |
 | `tools` | `{}` | Changes per tool or pattern; see [tool entries](#tool-entries) |
 | `include_tags`, `exclude_tags` | none | Filter tools by the server's tags |
-| `share` | `gateway`; `client` when the server's `args`, `env`, `cwd` or `on_close` use `${ONETOOL_CLIENT}`, else `project` when they use `${ONETOOL_PROJECT}` | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). With `shared.enabled: false` it has no effect at run time, but it is still validated: `${ONETOOL_CLIENT}` needs `client`, and `${ONETOOL_PROJECT}` refuses `gateway` |
+| `share` | `gateway`; `client` when the server's `args`, `env` or `cwd` use `${ONETOOL_CLIENT}`, else `project` when they or `on_close` use `${ONETOOL_PROJECT}` | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). With `shared.enabled: false` it has no effect at run time, but it is still validated: `${ONETOOL_CLIENT}` needs `client`, and `${ONETOOL_PROJECT}` refuses `gateway` |
 
 **Stdio only:**
 
@@ -112,7 +112,7 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `shared.instance_idle_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
 | `shared.gateway_idle_seconds` | `600` | Up to 86,400; a shared gateway exits this long after its last request closes |
 
-Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format` need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
+Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format`, and to `shared` on a shared gateway, need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
 
 ## llm
 
@@ -131,7 +131,7 @@ llm:
 | --- | --- | --- |
 | `type` | required | `openai`, `anthropic` or `openrouter` |
 | `model` | required | The model ID, sent as written, such as `claude-haiku-5-5`, `gpt-5-mini` or `openai/gpt-5-mini` |
-| `api_key` | required | A `${NAME}` reference to the secrets file; a literal key fails validation |
+| `api_key` | required | A `${NAME}` reference to the secrets file; a literal key, or a name set in the config's `env`, fails validation |
 | `thinking` | none | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Left out, nothing is sent and the model's default applies |
 | `base_url` | the provider's | Another `https://` address for the same API, such as a proxy. `http://` only for `localhost`, `127.0.0.1` or `[::1]`, such as a local OpenAI-compatible server under `type: openai`, since the key goes with every request |
 | `timeout_seconds` | `60` | 1 to 600, for one call |
@@ -185,7 +185,7 @@ OneTool fills three names itself, for each server instance:
 
 | Name | Value | Works in |
 | --- | --- | --- |
-| `${ONETOOL_PROJECT}` | The folder the client works in | A stdio server's arguments, `env` values and the start of its `cwd` |
+| `${ONETOOL_PROJECT}` | The folder the client works in | A stdio server's arguments, `on_close` arguments, `env` values and the start of its `cwd` |
 | `${ONETOOL_CLIENT}` | The client's ID | A stdio server's `env`, `args` and `cwd` |
 | `${ONETOOL_PORT}` | A free loopback port | The `url` and `args` of an HTTP server OneTool starts |
 

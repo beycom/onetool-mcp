@@ -621,6 +621,7 @@ def test_warnings_for_a_missing_command_and_a_builtin_server_name(tmp_path: Path
         "alpha": {"command": "definitely-not-a-command", "description": "d"},
         "beta": {"command": str(tmp_path / "missing" / "server"), "description": "d"},
         "open": stdio(description="d"),
+        "import": stdio(description="d"),
         "gamma": stdio(description="d"),
     }
     model = load_config(write(tmp_path, {"version": 4, "servers": servers})).model
@@ -629,6 +630,7 @@ def test_warnings_for_a_missing_command_and_a_builtin_server_name(tmp_path: Path
     assert any(w.startswith("servers.beta.command:") for w in found)
     assert any(w.startswith("servers.open: named like a Python builtin") for w in found)
     assert 'call_tool("open_<tool>"' in "\n".join(found)
+    assert any(w.startswith("servers.import: named like a Python keyword") for w in found)
     assert not any(w.startswith("servers.gamma") for w in found)
 
 
@@ -681,6 +683,10 @@ PYDANTIC_CODES = re.compile(
             "([a-z][a-z0-9_]*), such as my_server",
         ),
         ("servers: {ot: {command: x}}", "servers.ot: reserved; the reserved names are onetool, ot"),
+        (
+            "servers: {onetool_db: {command: x}}",
+            "servers.onetool_db: reserved; names starting with onetool_ are OneTool's own tools",
+        ),
         ("servers: {a: {command: x, include_tools: [*_x]}}", "YAML anchors and aliases"),
     ],
 )

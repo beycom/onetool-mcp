@@ -332,6 +332,9 @@ RESERVED_NAMES = (
 def server_name(name: str) -> str:
     if name in RESERVED_NAMES:
         raise ValueError("reserved; the reserved names are " + ", ".join(RESERVED_NAMES))
+    if name.startswith("onetool_"):
+        # Its tools would be named onetool_<...>, and those names are OneTool's own tools.
+        raise ValueError("reserved; names starting with onetool_ are OneTool's own tools")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         example = re.sub(r"[^a-z0-9_]", "_", name.lower()).lstrip("0123456789_") or "my_server"
         raise ValueError(
@@ -955,12 +958,18 @@ def load_config(
             )
     if model.llm is not None:
         # The key must be set now, and its value is masked in every log line and error.
+        where = f"{composed.location(('llm', 'api_key'))} llm.api_key"
         try:
             variables.expand_text(model.llm.api_key)
         except ConfigError as exc:
+            raise ConfigError(f"{where}: {exc}") from None
+        name = model.llm.api_key[2:-1]
+        if name not in variables.values:
+            # A value from the config's own env is never masked, so the key may not live there.
             raise ConfigError(
-                f"{composed.location(('llm', 'api_key'))} llm.api_key: {exc}"
-            ) from None
+                f"{where}: {name} is set in the config's env, not in the secrets file; "
+                f"set it with `onetool secrets set {name}` and remove it from env"
+            )
     resolved: dict[str, StdioServer | HttpServer] = {}
     templates: dict[str, StdioServer | HttpServer] = {}
     errors: dict[str, str] = {}
@@ -1088,9 +1097,10 @@ def warnings(model: GatewayConfig) -> list[str]:
     for name, server in model.servers.items():
         if server.enabled and not server.description:
             found.append(f"servers.{name}: no description; the model sees only the name")
-        if hasattr(builtins, name):
+        if hasattr(builtins, name) or keyword.iskeyword(name):
+            kind = "keyword" if keyword.iskeyword(name) else "builtin"
             found.append(
-                f"servers.{name}: named like a Python builtin, so its tools are called with "
+                f"servers.{name}: named like a Python {kind}, so its tools are called with "
                 f'call_tool("{name}_<tool>", {{...}}), not {name}.<tool>()'
             )
         if server.command is not None and not runnable(server.command):

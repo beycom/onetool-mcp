@@ -102,7 +102,8 @@ def compose(path: Path) -> Composition:
             document, incoming = visit(target, (*stack, canonical))
             apply_overlay(document, incoming)
         apply_overlay(data, {})
-        sources.append(current)
+        if current not in sources:  # A file included along two paths is one source.
+            sources.append(current)
         origins[()] = current
         return merged, origins
 

@@ -259,12 +259,19 @@ def serve(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
-        from onetool.diagnostics import Redactor
-
-        reason = Redactor(config.secret_values)(str(exc))[:500]
-        print(f"gateway failed: {type(exc).__name__}: {reason}", file=sys.stderr)
+        print(f"gateway failed: {type(exc).__name__}: {reason(config, exc)}", file=sys.stderr)
         return 1
     return 0
+
+
+def reason(config: LoadedConfig, exc: Exception) -> str:
+    """An exception's text for stderr, with every secret masked: the values known when the
+    config loaded, and those decrypted since."""
+    from onetool.diagnostics import Redactor
+
+    decrypted = config.variables.masks if config.variables else ()
+    masks = {*config.secret_values, *decrypted}
+    return Redactor(tuple(masks))(str(exc))[:500]
 
 
 # A status call reads state and connects no server, so it answers at once or not at all.
@@ -504,10 +511,7 @@ def request(
         print(exc.error.message, file=sys.stderr)
         return 1
     except Exception as exc:
-        from onetool.diagnostics import Redactor
-
-        reason = Redactor(config.secret_values)(str(exc))[:500]
-        print(f"call failed: {type(exc).__name__}: {reason}", file=sys.stderr)
+        print(f"call failed: {type(exc).__name__}: {reason(config, exc)}", file=sys.stderr)
         return 1
     return result
 

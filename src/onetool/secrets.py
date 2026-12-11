@@ -262,7 +262,19 @@ class SecretManager:
         pyrage = _age()
 
         file_id, values = self._read()
-        current = identity(file_id, optional=True)
+        if action == "unset":
+            # Removing a value needs no decryption, so it works without the keyring.
+            if name not in values:
+                raise ConfigError("unset: that name is not in the secrets file")
+            del values[name]
+            self._write(file_id, values)
+            return {"name": name, "removed": True}
+        try:
+            current = identity(file_id, optional=True)
+        except SecretUnavailable:
+            if action != "audit":  # An audit reads names and storage forms only.
+                raise
+            current = None
         if action == "init":
             if current is None:
                 if file_id is not None:
@@ -289,13 +301,6 @@ class SecretManager:
             if short:
                 report["too_short_to_redact"] = short
             return report
-        if action == "unset":
-            # Removing a value needs no decryption, so it works without the identity.
-            if name not in values:
-                raise ConfigError("unset: that name is not in the secrets file")
-            del values[name]
-            self._write(file_id, values)
-            return {"name": name, "removed": True}
         if action not in {"set", "encrypt", "rotate"}:
             raise ConfigError("Unknown secrets command")
         if current is None or file_id is None:
@@ -307,6 +312,8 @@ class SecretManager:
                 or value is None
             ):
                 raise ConfigError("set needs a variable name and a prompted value")
+            if not value:
+                raise ConfigError("set: the value is empty; nothing was stored")
             values[name] = encrypt(value, current)
             self._write(file_id, values)
             report = {"name": name, "storage": "encrypted"}

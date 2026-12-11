@@ -182,6 +182,29 @@ def test_set_refuses_without_an_identity(tmp_path: Path, monkeypatch: pytest.Mon
     assert manager.run("set", "SHORT", "abc")["warning"].startswith("Values shorter than 8")
     manager.path.write_text(manager.path.read_text() + "PIN: '1234'\n")
     assert manager.run("audit")["too_short_to_redact"] == ["PIN"]
+    with pytest.raises(ConfigError, match="the value is empty"):
+        manager.run("set", "EMPTY", "")
+    assert "EMPTY" not in manager.run("audit")["keys"]
+
+
+def test_unset_and_audit_work_without_a_keyring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    memory_keyring(monkeypatch)
+    manager = SecretManager(tmp_path / "secrets.yaml")
+    manager.run("init")
+    manager.run("set", "LEAKED", "a-value-to-remove-now")
+    manager.run("set", "KEPT", "a-value-that-stays-put")
+
+    def locked() -> None:
+        raise RuntimeError("the keychain is locked")
+
+    monkeypatch.setattr(keyring, "get_keyring", locked)
+    with pytest.raises(SecretUnavailable):
+        manager.run("set", "OTHER", "needs-the-identity-to-encrypt")
+    assert manager.run("audit")["identity_present"] is False
+    assert manager.run("unset", "LEAKED") == {"name": "LEAKED", "removed": True}
+    assert set(manager.run("audit")["keys"]) == {"KEPT"}
 
 
 async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path) -> None:

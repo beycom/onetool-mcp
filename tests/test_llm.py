@@ -402,12 +402,15 @@ def test_a_configured_gateway_imports_any_llm_before_the_first_call(tmp_path: Pa
         ({"base_url": "ftp://x"}, "write an https:// address"),
         ({"base_url": "http://llm.internal:8080/v1"}, "http:// is for localhost"),
         ({"api_key": "${UNSET_LLM_KEY}"}, "variable is not set: UNSET_LLM_KEY"),
+        # A key in the config's own env would never be masked.
+        ({"api_key": "${ENV_KEY}"}, "ENV_KEY is set in the config's env, not in the secrets file"),
     ],
 )
 def test_llm_config_is_validated(tmp_path: Path, entry: dict[str, Any], message: str) -> None:
     section = {"type": "openai", "model": "m", "api_key": "${LLM_KEY}", **entry}
     path = tmp_path / "onetool.yaml"
-    path.write_text(yaml.safe_dump({"version": 4, "servers": {}, "llm": section}))
+    document = {"version": 4, "servers": {}, "llm": section, "env": {"ENV_KEY": "sk-in-env-1234"}}
+    path.write_text(yaml.safe_dump(document))
     secrets = tmp_path / "secrets.yaml"
     secrets.write_text(yaml.safe_dump({"LLM_KEY": KEY}))
     with pytest.raises(ConfigError) as raised:
