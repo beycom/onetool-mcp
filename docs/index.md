@@ -9,7 +9,7 @@ hide:
 <div class="hero">
 <div class="hero__logo" role="img" aria-label="OneTool logo"></div>
 <p class="hero__title">OneTool</p>
-<p class="hero__tagline">One MCP server in front of all your others.<br>Your agent sees eight small tools instead of hundreds, and does multi-step work in a single Python call.</p>
+<p class="hero__tagline">One MCP server in front of all your others.<br>Your agent sees a few small tools instead of hundreds, and does multi-step work in a single Python call.</p>
 <div class="hero__buttons">
 <a href="learn/quickstart/" class="btn btn--primary">Start the quickstart</a>
 <a href="https://github.com/beycom/onetool-mcp" class="btn btn--secondary">View on GitHub</a>
@@ -53,7 +53,7 @@ Loops, joins and filters happen next to the data, and only the answer reaches th
 
 ### :material-chart-line: 45 times fewer tokens
 
-OneTool lists its own eight tools, about 7 KB, however many servers sit behind it. Their tools stay out of the context until the model searches for one.
+OneTool lists only its own tools, [nine of them in under 9 KB](results/benchmarks.md#what-the-client-loads), however many servers sit behind it. Their tools stay out of the context until the model searches for one.
 
 [:octicons-arrow-right-24: Benchmarks](results/benchmarks.md)
 

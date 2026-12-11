@@ -1,6 +1,6 @@
 # Command line
 
-`onetool` has nine commands: one serves an MCP client, three call OneTool from a shell, and five set it up and manage it. Every one of them runs locally; only `serve` and the three calls connect to servers, and only when a tool needs one.
+`onetool` has ten commands: one serves an MCP client, three call OneTool from a shell, and six set it up and manage it. Every one of them runs locally; only `serve` and the three calls connect to servers, and only when a tool needs one.
 
 | Command | Does |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 | Option | Commands | Default |
 | --- | --- | --- |
-| `--config PATH` | Every command | `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml` in the current folder |
+| `--config PATH` | Every command except `help` | `$ONETOOL_CONFIG`, else `.onetool/onetool.yaml` in the current folder |
 | `--secrets PATH` | `check-config`, `serve`, `status`, `execute`, `search`, `info` | `secrets.yaml` beside the config, when it exists |
 | `--secrets PATH` | `secrets` commands | `secrets.yaml` beside the config |
 | `--shared` | `serve` | Off. Run the shared gateway, serving every client over HTTP on `127.0.0.1`; one per config. Plain `serve` starts it when sharing is on. |
@@ -77,7 +77,7 @@ Ctrl-C cancels the execution on the gateway. Its outcome is then unknown, and no
 | Exit | Meaning |
 | --- | --- |
 | 0 | Normal exit |
-| 1 | A runtime failure, such as a log file that cannot be opened or a second `--shared` gateway for one config; the gateway prints `gateway failed:` with a redacted message. For `init`: the config exists and `--force` was not given. For `run`, `search` and `help`: the tool or the Python failed, with the error on stderr; an unexpected error prints `call failed:` with its type. |
+| 1 | A runtime failure, such as a log file that cannot be opened or a second `--shared` gateway for one config; the gateway prints `gateway failed:` with a redacted message. For `init`: the config exists and `--force` was not given. For `execute`, `search` and `info`: the tool or the Python failed, with the error on stderr; an unexpected error prints `call failed:` with its type. |
 | 2 | Bad arguments or config; `check-config` also exits 2 when a variable is unset |
 | 3 | `stop`: the gateway did not exit in time. `execute`, `search`, `info` or `status`: the running shared gateway could not be reached, refused the request, or gave no answer within `execution.timeout_seconds` plus 30 seconds (10 seconds for `status`). A call that may have started has an unknown outcome. |
 | 130 | `execute`, `search` or `info` was interrupted; the call's outcome is unknown |
