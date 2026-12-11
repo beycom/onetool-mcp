@@ -28,6 +28,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
+from urllib.parse import quote, unquote
 
 from onetool import __version__
 from onetool.diagnostics import log_event
@@ -550,9 +551,15 @@ def headers(
     sent = {
         "Authorization": f"Bearer {info['token']}",
         CLIENT_HEADER: client_id,
-        PROJECT_HEADER: project,
+        # A header is ASCII and a folder name need not be: percent-encoded, read by `project_of`.
+        PROJECT_HEADER: quote(project),
     }
     return {**sent, ATTACH_HEADER: "1"} if attach else sent
+
+
+def project_of(received: dict[str, str]) -> str | None:
+    """The project folder a request's headers name, as `headers` sent it; None for none."""
+    return unquote(received.get(PROJECT_HEADER, "")) or None
 
 
 class Unreachable(Exception):

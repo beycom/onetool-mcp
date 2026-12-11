@@ -200,7 +200,17 @@ class Operations:
 
     async def restart_all(self) -> dict[str, Any]:
         names = [n for n, backend in self.gateway.backends.items() if backend.enabled]
-        return {name: await self.restart(name) for name in names}
+        found: dict[str, Any] = {}
+        for name in names:
+            # One refusal, such as a server removed from the file, must not hide the servers
+            # already restarted, or stop the rest.
+            try:
+                found[name] = await self.restart(name)
+            except ToolError as exc:
+                found[name] = {"error": str(exc)}
+        if found and all("error" in report for report in found.values()):
+            raise ToolError(next(iter(found.values()))["error"])  # Nothing was restarted.
+        return found
 
     async def refresh_one(self, name: str) -> dict[str, Any]:
         return {"server": name, **await self.refresh(name)}

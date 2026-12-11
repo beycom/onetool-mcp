@@ -78,6 +78,7 @@ from onetool.shared import (
     cli_client,
     config_hash,
     ensure,
+    project_of,
     quiet_stderr,
     stale,
 )
@@ -576,7 +577,7 @@ class Gateway:
             return None
         headers = get_http_headers(include={CLIENT_HEADER, PROJECT_HEADER})
         client_id = headers.get(CLIENT_HEADER, "url")
-        project = headers.get(PROJECT_HEADER) or None
+        project = project_of(headers)
         if not CLIENT_ID.fullmatch(client_id):
             raise MCPError(mt.INVALID_PARAMS, "invalid client ID")
         if project is not None and not (os.path.isabs(project) and os.path.isdir(project)):

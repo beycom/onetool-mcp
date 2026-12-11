@@ -529,6 +529,26 @@ async def test_a_pending_sign_in_does_not_hold_up_a_reload(tmp_path: Path) -> No
         assert (await asyncio.wait_for(enabling, 5)).structured_content["state"] != "ready"
 
 
+async def test_restarting_every_server_reports_one_removed_from_the_file(tmp_path: Path) -> None:
+    async with local(tmp_path, {"servers": {"alpha": stdio(), "beta": stdio()}}) as (
+        client,
+        config,
+        _,
+    ):
+        data = yaml.safe_load(config.read_text())
+        del data["servers"]["beta"]
+        config.write_text(yaml.safe_dump(data))
+        done = (await client.call_tool("onetool_manage_servers", {"action": "restart"})).data
+        assert done["servers"]["alpha"]["state"] == "ready"
+        assert "absent from disk config" in done["servers"]["beta"]["error"]
+        # When nothing could be restarted, the call fails as one refusal.
+        config.write_text("version: 3\nservers: {}\n")
+        failure = await client.call_tool(
+            "onetool_manage_servers", {"action": "restart"}, raise_on_error=False
+        )
+        assert failure.is_error
+
+
 async def test_a_server_that_never_started_closes_quietly(tmp_path: Path) -> None:
     """Disable, restart and shutdown close a failed connection without raising (F40)."""
     servers = {

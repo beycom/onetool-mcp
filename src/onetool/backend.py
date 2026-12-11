@@ -418,6 +418,9 @@ class StartedServer:
     def __init__(self, backend: Backend):
         self.backend = backend
         self.process: asyncio.subprocess.Process | None = None
+        # Whether the process has answered on its port: a call cancelled while it starts
+        # leaves it running but not yet listening, and the next call waits for the port too.
+        self.listening = False
         self.lock = asyncio.Lock()
         self.chosen: int | None = None
         # With no cwd, the process runs in runtime/<config>/started/<server>/, so the files
@@ -439,35 +442,37 @@ class StartedServer:
         host, port = url.hostname or "localhost", url.port or 80
         async with self.lock:
             logger, name = self.backend.gateway.logger, self.backend.name
-            if self.process is not None:
-                # The guard exits with its server, so a running guard means a running server.
-                if self.process.returncode is None:
-                    return
+            if self.process is not None and self.process.returncode is not None:
                 log_event(logger, "server_process_exited", level=logging.WARNING, server=name)
                 await self.stop()
-            # OneTool talks only to a process it started, never to whatever holds the port.
-            if await answers(host, port):
-                raise ToolError(
-                    f"{name}: port {port} already answers, before OneTool started the server; "
-                    "stop what listens there or change the port"
+            if self.process is None:
+                # OneTool talks only to a process it started, never to whatever holds the port.
+                if await answers(host, port):
+                    raise ToolError(
+                        f"{name}: port {port} already answers, before OneTool started the "
+                        "server; stop what listens there or change the port"
+                    )
+                env = child_env(config)
+                cwd = config.cwd
+                if cwd is None:
+                    self.folder = self.backend.loaded_config.runtime / "started" / name
+                    self.folder.mkdir(parents=True, exist_ok=True)
+                    cwd = str(self.folder)
+                self.process = await asyncio.create_subprocess_exec(
+                    "/bin/sh",
+                    *("-c", GUARD, "guard", config.command, *config.args),
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    cwd=cwd,
+                    env={**get_default_environment(), **env},
+                    start_new_session=True,  # Its own group, so a stuck stop can end it all
                 )
-            env = child_env(config)
-            cwd = config.cwd
-            if cwd is None:
-                self.folder = self.backend.loaded_config.runtime / "started" / name
-                self.folder.mkdir(parents=True, exist_ok=True)
-                cwd = str(self.folder)
-            self.process = process = await asyncio.create_subprocess_exec(
-                "/bin/sh",
-                *("-c", GUARD, "guard", config.command, *config.args),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-                cwd=cwd,
-                env={**get_default_environment(), **env},
-                start_new_session=True,  # Its own group, so a stuck stop can end it all
-            )
-            log_event(logger, "server_process_started", server=name)
+                log_event(logger, "server_process_started", server=name)
+            elif self.listening:
+                # The guard exits with its server, so a running guard means a running server.
+                return
+            process = self.process
             deadline = time.monotonic() + config.timeout_seconds
             while not await answers(host, port):
                 if process.returncode is not None or time.monotonic() > deadline:
@@ -482,10 +487,12 @@ class StartedServer:
                         f"{name}: the started server did not listen at {host} port {port}{hint}"
                     )
                 await asyncio.sleep(0.1)
+            self.listening = True
 
     async def stop(self) -> None:
         """Close the guard's stdin, so it stops the server; end the group if it hangs."""
         process, self.process = self.process, None
+        self.listening = False
         if process is None:
             return
         assert process.stdin is not None

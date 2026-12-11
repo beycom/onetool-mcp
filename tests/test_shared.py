@@ -640,6 +640,36 @@ async def test_a_started_server_that_never_listens_names_the_address(tmp_path: P
             await execute(client, "return await remote.counter()")
 
 
+async def test_a_call_cancelled_while_a_started_server_starts_leaves_the_next_call_working(
+    tmp_path: Path,
+) -> None:
+    """The next call waits for the port too: a running process is not yet a listening one."""
+    port, events, spawned = free_port(), tmp_path / "remote.jsonl", tmp_path / "spawned"
+    slow = tmp_path / "slow.py"
+    slow.write_text(
+        "import runpy, sys, time\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[1]).touch()\n"
+        "time.sleep(1)\n"
+        "sys.argv = sys.argv[2:]\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    server = started(port, events)
+    server["args"] = [str(slow), str(spawned), *server["args"]]
+    async with connected(tmp_path, {"servers": {"remote": server}}) as (client, _, _):
+        first = asyncio.create_task(execute(client, "return await remote.counter()"))
+
+        async def starting() -> bool:
+            return spawned.exists()
+
+        await eventually(starting)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        again = (await execute(client, "return await remote.counter()")).data
+        assert again["pid"] == pids(events)[0] and len(pids(events)) == 1
+
+
 async def test_one_started_server_serves_each_client_its_own_session(tmp_path: Path) -> None:
     """`share: client` on a started HTTP server: one process, one MCP session per client,
     and a gateway killed with SIGKILL leaves no server behind."""
@@ -750,6 +780,11 @@ async def test_cli_calls_the_shared_gateway(tmp_path: Path) -> None:
         assert (code, json.loads(out), err) == (0, {"a": 1}, "note\n")
         code, out, _ = await cli(config, "execute", stdin="return await alpha.add(a=1, b=2)")
         assert (code, json.loads(out)) == (0, {"value": 3})
+        # A project folder whose name is not ASCII reaches the gateway intact.
+        accented = tmp_path / "projé"
+        accented.mkdir()
+        code, out, err = await cli(config, "execute", "--project", str(accented), "-c", "return 2")
+        assert (code, out, err) == (0, "2\n", "")
 
         # A named session keeps names across calls; without one, each call starts fresh.
         assert (await cli(config, "execute", "--session", "s1", "-c", "x = 41"))[0] == 0
