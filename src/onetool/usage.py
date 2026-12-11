@@ -30,6 +30,9 @@ PERIODS = ("day", "week", "all")
 # value never reaches the file. Any other is counted under OTHER_NAME.
 RECORDED_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 OTHER_NAME = "(other name)"
+# The same rule for the model ot_util.llm(model=...) names, in the forms providers write,
+# such as vendor/model:free.
+RECORDED_MODEL = re.compile(r"[A-Za-z0-9_.:/@-]{1,128}")
 # Suggest listing a code-mode tool once Python has called it this often.
 PROXY_AFTER_CALLS = 5
 # Suggest unlisting a never-called listed tool once the retained files hold this many calls.
@@ -245,6 +248,8 @@ class Usage:
         cache_write_tokens: int,
     ) -> None:
         """One ot_util.llm call: its model, outcome and tokens; never the prompt, data or reply."""
+        if not RECORDED_MODEL.fullmatch(model):
+            model = OTHER_NAME
         self.write(
             {
                 "type": "llm",

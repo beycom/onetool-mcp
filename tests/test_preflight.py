@@ -253,6 +253,12 @@ def test_defaults_and_decorators_run_where_the_def_stands() -> None:
     assert source.count("(await alpha.add(") == 5
 
 
+def test_prepare_keeps_a_line_of_spaces_inside_a_string() -> None:
+    assert prepare('x = """a\n   \nb"""\nreturn x') == 'x = """a\n   \nb"""\nreturn x'
+    assert prepare('    x = """a\n      \n    b"""\n    return x') == 'x = """a\n  \nb"""\nreturn x'
+    assert prepare("\tif x:\n\t\treturn 1\n\n\treturn 2") == "if x:\n\treturn 1\n\nreturn 2"
+
+
 def test_prepare_splits_only_on_python_line_ends() -> None:
     code = 'x = "a\u2028b\x0cc\x85d"\r\nreturn len(x)'
     assert prepare(code) == 'x = "a\u2028b\x0cc\x85d"\nreturn len(x)'

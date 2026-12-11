@@ -6,8 +6,8 @@ import ast
 import builtins
 import difflib
 import logging
+import os
 import re
-import textwrap
 import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -665,7 +665,11 @@ def prepare(code: str) -> str:
             lines[first] = lines[first].replace("`", "", 1)
             index = lines[last].rindex("`")
             lines[last] = lines[last][:index] + lines[last][index + 1 :]
-    source = textwrap.dedent("\n".join(lines))
+    # Not textwrap.dedent, which also empties every line of only spaces: one may sit inside
+    # a string.
+    indents = [line[: len(line) - len(line.lstrip(" \t"))] for line in lines if line.strip()]
+    margin = os.path.commonprefix(indents)
+    source = "\n".join(line.removeprefix(margin) for line in lines)
     if not source.strip():
         raise ToolError("Code is empty")
     return source

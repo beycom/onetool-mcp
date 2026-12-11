@@ -109,7 +109,10 @@ def source_of(gateway: Gateway, image: Any) -> tuple[Path, str, dict[str, Any]]:
         entry = results.image(reference)  # An evicted or deleted handle says which.
         return entry.path, entry.format, {"handle": reference}
     path = named(gateway, reference)
-    mime = sniffed(path.read_bytes()[:16]) if path.is_file() else None
+    mime = None
+    if path.is_file():
+        with path.open("rb") as stream:  # The first bytes name the format; not the whole file.
+            mime = sniffed(stream.read(16))
     if mime is None:
         raise ToolError(f"no image named {reference} in the images folder")
     return path, mime, {"name": reference}

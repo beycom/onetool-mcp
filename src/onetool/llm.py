@@ -86,6 +86,8 @@ class Llm:
             raise ToolError("ot_util.llm needs a prompt: what to do with the data")
         if schema is not None and not isinstance(schema, dict):
             raise ToolError("schema is a JSON Schema as a dict")
+        if model is not None and not isinstance(model, str):
+            raise ToolError("model is a model name as a string")
         if data is None or isinstance(data, str):
             text = data or ""
         else:

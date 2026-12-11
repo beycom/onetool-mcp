@@ -720,7 +720,11 @@ class ResultFiles:
             raise ToolError("grep needs a pattern of at most 1 KiB")
         if type(context) is not int or not 0 <= context <= 50:
             raise ToolError("context must be 0 through 50")
-        if isinstance(timeout_seconds, bool) or not 0 < timeout_seconds <= 1:
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, int | float)
+            or not 0 < timeout_seconds <= 1
+        ):
             raise ToolError("grep timeout must be greater than zero and at most 1 second")
         _, _, text = self._snapshot(handle)
         try:

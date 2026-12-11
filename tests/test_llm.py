@@ -336,9 +336,15 @@ async def test_cached_tokens_the_provider_reports_reach_usage(tmp_path: Path) ->
         fake.cached = (5, 3)
         async with local(tmp_path, config(fake, "anthropic")) as (client, _, _):
             await answer(client, 'return ot_util.llm("a", data="b")')
+            # The model is the code's own text: only a name-like one is recorded.
+            await answer(client, 'return ot_util.llm("a", model="vendor/model:free")')
+            await answer(client, 'return ot_util.llm("a", model="a pasted value, not a name")')
             usage = json.loads((await execute(client, "return ot.get_usage()")).content[-1].text)
     tokens = usage["llm"]["claude-sonnet-5-5"]
     assert tokens["cache_read_tokens"] == 5 and tokens["cache_write_tokens"] == 3
+    assert set(usage["llm"]) == {"claude-sonnet-5-5", "vendor/model:free", "(other name)"}
+    written = "".join(path.read_text() for path in tmp_path.rglob("usage/*.jsonl"))
+    assert "pasted value" not in written
 
 
 def open_files() -> int:
