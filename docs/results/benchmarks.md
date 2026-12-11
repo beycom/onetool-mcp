@@ -38,7 +38,7 @@ Each set-up was run with every server in code mode, and compared with every tool
 
 The tool counts include OneTool's own eight tools. Token counts are the input tokens of a one-line `claude -p` request on Haiku, with OneTool connected, minus the same request with no MCP servers. They include OneTool's instructions, which list each server on one line, so they grow a little with the number of servers. Tool search was turned off (`ENABLE_TOOL_SEARCH=false`) so that every tool loads up front. Claude Code can instead defer tools behind its own tool search, which lowers the direct-listing cost; not every client can.
 
-The table is from the run above. Since then OneTool's listing has grown with its tools' descriptions. On 2026-12-05 the fixtures measured 3,570 tokens (7,933 bytes) before the built-in guidance was made to work without the `ot` skill, and 3,618 tokens (8,090 bytes) after: 48 tokens more, for capping peeks at unfamiliar data and the missing `io` module in `execute`'s description. On 2026-12-07, with the [`__ot` rule](../learn/ot-prefix.md) in `execute`'s description, they measured 3,814 tokens (8,835 bytes). Later that day, with Python receiving a wrapped result as its value and the sentence warning about the wrapper removed, they measured 3,794 tokens (8,761 bytes). The rule's two sentences are 319 of those bytes; the rest of the growth since 2026-12-05 came from other changes in between, which were not measured on their own.
+The table is from the run above. Since then OneTool's listing has grown with its tools' descriptions. On 2026-12-05 the fixtures measured 3,570 tokens (7,933 bytes) before the built-in guidance was made to work without the `ot` skill, and 3,618 tokens (8,090 bytes) after: 48 tokens more, for capping peeks at unfamiliar data and the missing `io` module in `execute`'s description. On 2026-12-07, with the [`__ot` rule](../learn/ot-prefix.md) in `execute`'s description, they measured 3,814 tokens (8,835 bytes). Later that day, with Python receiving a wrapped result as its value and the sentence warning about the wrapper removed, they measured 3,794 tokens (8,761 bytes). The rule's two sentences are 319 of those bytes; the rest of the growth since 2026-12-05 came from other changes in between, which were not measured on their own. On 2026-12-12 the fixtures listed nine OneTool tools in 8,667 bytes; tokens were not measured again.
 
 ## Start-up and search
 
@@ -53,15 +53,15 @@ In code mode the client's tool list never waits for a server, so a start costs a
 
 | Measured | Result |
 | --- | --- |
-| One fixture call through `execute` | 4.1 ms |
-| The same call listed and called directly | 3.1 ms |
-| Ten chained fixture calls in one `execute` | 23.3 ms |
+| One fixture call through `execute` | 3.5 ms |
+| The same call listed and called directly | 2.5 ms |
+| Ten chained fixture calls in one `execute` | 19.6 ms |
 | A 1,000,000-byte result | A 2,438-byte receipt |
 | `help` overview, real set-up | 2,140 bytes |
 | `onetool_get_status`, real set-up | 5,847 bytes |
 | One `search` reply, real set-up | 2,774 bytes |
 
-Python adds about a millisecond to a call. The saving comes from turns: ten chained calls cost the model one tool call and one answer, instead of ten round trips, each carrying a result back into its context.
+Python adds about a millisecond to a call. The three call times were measured again on 2026-12-12, as medians of 25 calls after 30 warm-up calls that are thrown away: the first calls on a new gateway run up to twice as slow, and the earlier figures (4.1 ms, 3.1 ms and 23.3 ms) included them. The saving comes from turns: ten chained calls cost the model one tool call and one answer, instead of ten round trips, each carrying a result back into its context.
 
 ## Memory
 

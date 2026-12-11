@@ -45,6 +45,9 @@ FIXTURE = ROOT / "tests/fixtures/fixture_server.py"
 PATH = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
 ENV = {**os.environ, "PATH": PATH, "ONETOOL_LOG_LEVEL": "WARNING"}
 KINDS = ("code", "full")
+# Calls made and thrown away before timing any: the first ones run up to twice as slow while
+# the server connects and the interpreter warms up, which is start-up, not the cost of a call.
+WARM_UP = 30
 
 
 def variant(source: dict[str, Any], base: Path, kind: str) -> dict[str, Any]:
@@ -67,6 +70,9 @@ def variant(source: dict[str, Any], base: Path, kind: str) -> dict[str, Any]:
         if kind == "full":
             server["mode"], server["listing"] = "proxy", "full"
     config["mode"] = "code" if kind == "code" else "proxy"
+    # One private gateway per start: the process measured is the one that does the work. On a
+    # shared gateway the child would be the attach process, and the gateway would outlive the run.
+    config["shared"] = {**(config.get("shared") or {}), "enabled": False}
     return config
 
 
@@ -125,11 +131,13 @@ async def calls(config: Path, kind: str, runs: int) -> dict[str, Any]:
     chain = "t = 0\nfor n in range(10):\n    t = (await alpha.add(a=t, b=n))['value']\nreturn t"
     async with gateway(config, None) as client:
         if kind == "full":
-            await call(client, "alpha_add", {"a": 1, "b": 2})
+            for _ in range(WARM_UP):
+                await call(client, "alpha_add", {"a": 1, "b": 2})
             direct = [(await call(client, "alpha_add", {"a": 1, "b": 2}))[0] for _ in range(runs)]
             return {"direct_call_ms": median(direct)}
         code = {"code": "return await alpha.add(a=1, b=2)"}
-        await call(client, "execute", code)  # Connects the lazy server.
+        for _ in range(WARM_UP):
+            await call(client, "execute", code)
         one = [(await call(client, "execute", code))[0] for _ in range(runs)]
         ten = [(await call(client, "execute", {"code": chain}))[0] for _ in range(runs)]
         _, receipt = await call(
@@ -174,7 +182,8 @@ def probe(url: str, size: int) -> None:
         server = {"command": sys.executable, "args": [str(FIXTURE)]}
     with tempfile.TemporaryDirectory() as temporary:
         config = Path(temporary) / "onetool.yaml"
-        config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": server}}))
+        private = {"version": 4, "shared": {"enabled": False}, "servers": {"alpha": server}}
+        config.write_text(yaml.safe_dump(private))
         code = {"code": f"return len(await alpha.large(size={size}))"}
 
         async def run() -> None:
