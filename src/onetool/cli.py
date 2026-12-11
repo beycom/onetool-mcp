@@ -11,10 +11,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from onetool import __version__
-from onetool.config import ConfigError, LoadedConfig, load_for_serve
 
+# Every other import is made by the command that needs it: `--version` and `help` load no
+# config code, and `status` and `stop` load no FastMCP unless they call a running gateway.
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
+
+    from onetool.config import LoadedConfig
 
 # Used when no path is given: the project's own OneTool folder in the working directory.
 DEFAULT_CONFIG = Path(".onetool/onetool.yaml")
@@ -140,6 +143,7 @@ def piped_line() -> str:
 def secrets(args: argparse.Namespace) -> int:
     import getpass
 
+    from onetool.config import ConfigError
     from onetool.secrets import SecretManager
 
     try:
@@ -203,6 +207,8 @@ def config_path(args: argparse.Namespace) -> Path | None:
 
 
 def load(args: argparse.Namespace) -> LoadedConfig | None:
+    from onetool.config import ConfigError, load_for_serve
+
     path = config_path(args)
     if path is None:
         return None
@@ -268,10 +274,6 @@ STATUS_TIMEOUT = 10.0
 def status(args: argparse.Namespace) -> int:
     """What is connected and running: through the shared gateway when one runs, else the
     configured servers. Never starts a gateway."""
-    import asyncio
-
-    from mcp.shared.exceptions import MCPError
-
     from onetool import shared
 
     config = load(args)
@@ -293,6 +295,10 @@ def status(args: argparse.Namespace) -> int:
             },
         }
     else:
+        import asyncio
+
+        from mcp.shared.exceptions import MCPError
+
         call = shared.call(
             info, "onetool_get_status", {"detail": args.detail}, shared.STATUS_CLIENT, ""
         )

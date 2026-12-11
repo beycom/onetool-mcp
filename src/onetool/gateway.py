@@ -67,7 +67,6 @@ from onetool.sandbox import (
 )
 from onetool.session import REQUESTED, SESSION_NAME, session_name
 from onetool.shared import (
-    CLI_CLIENT,
     CLIENT_HEADER,
     CLIENT_ID,
     PROJECT_HEADER,
@@ -76,6 +75,7 @@ from onetool.shared import (
     SharedGateway,
     Unavailable,
     attach_proxy,
+    cli_client,
     config_hash,
     ensure,
     quiet_stderr,
@@ -942,7 +942,7 @@ async def call_once(
     # Only warnings and errors on stderr: the shell caller reads it beside the result.
     with build_gateway(config, logging.WARNING, lookup_only=lookup_only) as gateway:
         log_event(gateway.logger, "gateway_private", transport="memory")
-        async with Client(gateway.server, client_info=CLI_CLIENT) as client:
+        async with Client(gateway.server, client_info=cli_client()) as client:
             meta = {THROWAWAY: True} if throwaway else None
             result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments, meta=meta)
             return result

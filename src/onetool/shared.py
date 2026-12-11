@@ -29,23 +29,22 @@ from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
-from fastmcp.server.auth import AccessToken, TokenVerifier
-from mcp.shared.exceptions import MCPError
-from mcp.types import Implementation
-
 from onetool import __version__
 from onetool.diagnostics import log_event
 
+# FastMCP and the MCP SDK are imported where they are used: `onetool status` and `onetool stop`
+# import this module to read the discovery file, and importing FastMCP takes about 0.3 s.
 if TYPE_CHECKING:
     from fastmcp import FastMCP
+    from fastmcp.client.transports import StreamableHttpTransport
+    from fastmcp.server.auth import TokenVerifier
     from fastmcp.server.middleware import CallNext, MiddlewareContext
     from fastmcp.server.providers.proxy import StatefulProxyClient
     from mcp.server.session import ServerSession
     from mcp.types import (
         CallToolRequestParams,
         CallToolResult,
+        Implementation,
         InitializeRequest,
         InitializeResult,
     )
@@ -86,8 +85,13 @@ NOTICE = "onetool/notice"
 # The request `_meta` key asking for a Python session of the call's own, discarded when it
 # ends: how `onetool execute` without --session starts clean and runs beside other calls.
 THROWAWAY = "onetool/throwaway"
-# How `onetool execute`, `search` and `info` introduce themselves.
-CLI_CLIENT = Implementation(name="onetool-cli", version=__version__)
+
+
+def cli_client() -> Implementation:
+    """How `onetool execute`, `search` and `info` introduce themselves."""
+    from mcp.types import Implementation
+
+    return Implementation(name="onetool-cli", version=__version__)
 
 
 def try_lock(lock: IO[str]) -> bool:
@@ -101,25 +105,24 @@ def try_lock(lock: IO[str]) -> bool:
     return True
 
 
-class SharedToken(TokenVerifier):
-    """The per-start bearer token every request to a shared gateway must carry."""
+def token_verifier(expected: str, logger: logging.Logger) -> TokenVerifier:
+    """The check every request to a shared gateway passes: it carries the per-start token."""
+    from fastmcp.server.auth import AccessToken, TokenVerifier
 
-    def __init__(self, logger: logging.Logger) -> None:
-        super().__init__()
-        self.logger = logger
-        self.token = secrets.token_urlsafe(32)
+    class SharedToken(TokenVerifier):
+        async def verify_token(self, token: str) -> AccessToken | None:
+            if hmac.compare_digest(token.encode(), expected.encode()):
+                return AccessToken(token=token, client_id="onetool", scopes=[])
+            log_event(
+                logger,
+                "request_refused",
+                level=logging.WARNING,
+                outcome="error",
+                error_category="authentication",
+            )
+            return None
 
-    async def verify_token(self, token: str) -> AccessToken | None:
-        if hmac.compare_digest(token.encode(), self.token.encode()):
-            return AccessToken(token=token, client_id="onetool", scopes=[])
-        log_event(
-            self.logger,
-            "request_refused",
-            level=logging.WARNING,
-            outcome="error",
-            error_category="authentication",
-        )
-        return None
+    return SharedToken()
 
 
 class SharedGateway:
@@ -134,7 +137,9 @@ class SharedGateway:
         config_hash: str = "",
     ):
         self.runtime = runtime
-        self.auth = SharedToken(logger)
+        self.logger = logger
+        self.token = secrets.token_urlsafe(32)
+        self.auth = token_verifier(self.token, logger)
         self.auto_started = auto_started
         self.started = time.time()
         self.presence = Presence(logger)
@@ -165,7 +170,7 @@ class SharedGateway:
         self.url = f"http://127.0.0.1:{port}/mcp"
         self.info = {
             "url": self.url,
-            "token": self.auth.token,
+            "token": self.token,
             "pid": os.getpid(),
             "version": __version__,
             "started": self.started,
@@ -196,7 +201,7 @@ class SharedGateway:
         """
         import uvicorn  # Only the serving side needs it; `onetool execute` stays light.
 
-        logger = self.auth.logger
+        logger = self.logger
         presence = self.presence
 
         async def guarded(scope: Scope, receive: Receive, send: Send) -> None:
@@ -564,8 +569,12 @@ async def call(
     meta: dict[str, Any] | None = None,
 ) -> CallToolResult:
     """One tool call to the shared gateway, over a session of its own."""
+    from fastmcp import Client
+    from fastmcp.client.transports import StreamableHttpTransport
+    from mcp.shared.exceptions import MCPError
+
     transport = StreamableHttpTransport(info["url"], headers=headers(info, client_id, project))
-    client = Client(transport, client_info=CLI_CLIENT)
+    client = Client(transport, client_info=cli_client())
     try:
         async with client:
             return await client.call_tool_mcp(tool, arguments, meta=meta)
@@ -589,6 +598,7 @@ def attach_proxy(
     request that meets it fails, and the next finds or starts a gateway and opens anew.
     """
     # Only attach needs the proxy; `onetool execute` imports this module and stays light.
+    from fastmcp.client.transports import StreamableHttpTransport
     from fastmcp.server.dependencies import get_context
     from fastmcp.server.middleware import Middleware
     from fastmcp.server.providers.proxy import FastMCPProxy, StatefulProxyClient
