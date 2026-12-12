@@ -27,6 +27,7 @@ import yaml
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
+from pydantic_core import to_json
 
 from onetool.diagnostics import log_event
 
@@ -81,9 +82,17 @@ def has_heading(text: str) -> bool:
 
 
 def encoded(result: ToolResult) -> bytes:
-    return json.dumps(
-        result.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":")
-    ).encode()
+    # pydantic's serializer rather than json.dumps: a result is encoded on the event loop
+    # that serves every client, and on 12 MiB of text this takes 5 ms against 23 ms. The
+    # bytes are the same, but for a small float's exponent (1e-7, not 1e-07).
+    return to_json(result.model_dump(mode="json"))
+
+
+def exceeds(result: ToolResult, limit: int) -> bool:
+    """Whether the encoded result is over `limit` bytes. Text longer than the limit settles
+    it, so a large result is not encoded once to be measured and again to be stored."""
+    text = sum(len(block.text) for block in result.content if isinstance(block, TextContent))
+    return text > limit or len(encoded(result)) > limit
 
 
 def save(fd: int, raw: bytes) -> None:

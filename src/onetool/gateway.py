@@ -58,7 +58,7 @@ from onetool.names import split
 from onetool.operations import SERVER_ACTIONS, Operations
 from onetool.preflight import Preflight
 from onetool.protection import Protection
-from onetool.results import MANAGE_ACTIONS, READ_ACTIONS, ResultFiles, encoded
+from onetool.results import MANAGE_ACTIONS, READ_ACTIONS, ResultFiles, encoded, exceeds
 from onetool.sandbox import (
     EXECUTE_DESCRIPTION,
     PROBED,
@@ -406,7 +406,7 @@ class GatewayCalls(Middleware):
             bounded = await gateway.results.store_result(result, native=presentation.value)
             if bounded is not result:
                 return bounded  # The receipt or error; the result is encoded only once.
-        elif len(encoded(sent)) > gateway.results.cap:
+        elif exceeds(sent, gateway.results.cap):
             return await gateway.results.store_result(result, force=True, native=presentation.value)
         rendered = gateway.sandbox.render(sent, presentation)
         if rendered is not sent:  # New text from printed output; the rest is protected.

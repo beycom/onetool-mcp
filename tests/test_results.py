@@ -13,7 +13,8 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from support import connected, execute, local, runtime_of, stdio
 
-from onetool.results import ResultFiles, encoded
+from onetool import results
+from onetool.results import ResultFiles, encoded, exceeds
 
 
 async def write(client: Any, value: Any) -> Any:
@@ -38,6 +39,27 @@ def test_exact_inline_boundary_and_directory_eviction(tmp_path: Path) -> None:
     assert json.loads(second.read_text())["is_error"] is True
     files.close()
     assert not second.parent.exists()
+
+
+def test_a_result_is_encoded_as_compact_utf8_json() -> None:
+    result = ToolResult(content='héllo "q"\n', structured_content={"n": [1, 2.5, None, True]})
+    raw = encoded(result)
+    assert json.loads(raw) == result.model_dump(mode="json")
+    # What the stored file and its size are made of: no padding, and text as itself.
+    assert b": " not in raw and b", " not in raw and "héllo".encode() in raw
+
+
+def test_exceeds_measures_a_result_without_encoding_a_long_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A large result is encoded on the event loop every client shares: once to be stored,
+    not once more to learn that it is large."""
+    escaped = ToolResult(content='"' * 40)  # Each character takes two bytes encoded.
+    size = len(encoded(escaped))
+    assert size > 40 + len(encoded(ToolResult(content="")))
+    assert exceeds(escaped, size - 1) and not exceeds(escaped, size)
+    monkeypatch.setattr(results, "encoded", lambda result: pytest.fail("encoded a long result"))
+    assert exceeds(ToolResult(content="x" * 2000), 1024)
 
 
 def test_a_receipt_trimmed_of_its_outline_does_not_mention_one(tmp_path: Path) -> None:
