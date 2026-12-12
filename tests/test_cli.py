@@ -10,10 +10,9 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
-from test_gateway import stdio
+from support import started, stdio
 
-from onetool import cli, shared
+from onetool import cli, serving
 
 
 @pytest.mark.parametrize(
@@ -141,7 +140,10 @@ def test_init_uses_the_default_path(tmp_path: Path) -> None:
     assert ignored[-1] == "*"
     config = tmp_path.resolve() / ".onetool" / "onetool.yaml"
     assert f"Created {config}\n" in result.stderr
-    assert f"claude mcp add ot -- onetool serve --config {config}\n" in result.stderr
+    # The next steps name OneTool's own commands and no MCP client.
+    for step in ("check-config", "start", "connect"):
+        assert f"  onetool {step} --config {config}\n" in result.stderr
+    assert "claude" not in result.stderr.lower()
     checked = subprocess.run(
         [sys.executable, "-m", "onetool", "check-config"],
         cwd=tmp_path,
@@ -189,7 +191,7 @@ def test_runtime_folder_is_beside_the_config(tmp_path: Path) -> None:
     assert load_config(config).runtime == tmp_path / "runtime" / config.stem
 
 
-def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(
+def test_a_gateway_that_never_answers_ends_the_call_as_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The CLI waits execution.timeout_seconds plus a margin, then exits 3; nothing is
@@ -202,8 +204,8 @@ def test_a_shared_gateway_that_never_answers_ends_the_call_as_unknown(
         calls.append(args)
         await asyncio.sleep(60)
 
-    monkeypatch.setattr(shared, "ensure", lambda config: {"url": "http://127.0.0.1:1/mcp"})
-    monkeypatch.setattr(shared, "call", silent)
+    monkeypatch.setattr(serving, "answering", lambda config: True)
+    monkeypatch.setattr(serving, "call", silent)
     monkeypatch.setattr(cli, "CALL_MARGIN", 0.1)
     monkeypatch.setattr(sys, "argv", ["onetool", "execute", "--config", str(config), "-c", "1"])
     assert cli.main() == 3
@@ -223,33 +225,27 @@ def test_json_is_indented_at_a_terminal_and_one_line_otherwise(
 
 
 def test_execute_prints_compact_json_and_a_large_result_previews_its_value(tmp_path: Path) -> None:
-    config = tmp_path / "onetool.yaml"
-    config.write_text(
-        "version: 4\nservers: {}\nshared: {enabled: false}\nexecution: {max_output_bytes: 4096}\n"
-    )
+    with started(tmp_path, {"servers": {}, "execution": {"max_output_bytes": 4096}}) as config:
 
-    def run(code: str) -> subprocess.CompletedProcess[str]:
-        command = [sys.executable, "-m", "onetool", "execute", "--config", str(config), "-c", code]
-        return subprocess.run(command, capture_output=True, text=True, cwd=tmp_path)
+        def run(code: str) -> subprocess.CompletedProcess[str]:
+            command = [sys.executable, "-m", "onetool", "execute", "--config", str(config)]
+            return subprocess.run([*command, "-c", code], capture_output=True, text=True)
 
-    small = run('return {"a": 1}')
-    assert small.returncode == 0 and small.stdout == '{"a": 1}\n'
-    large = run('print("note")\nreturn {"rows": ["x" * 50 for i in range(200)]}')
-    receipt = json.loads(large.stdout)
-    assert large.returncode == 0 and receipt["preview"].startswith('{"rows": ["xxx')
-    assert "content" not in receipt["preview"] and "Python session" not in large.stdout
+        small = run('return {"a": 1}')
+        assert small.returncode == 0 and small.stdout == '{"a": 1}\n'
+        large = run('print("note")\nreturn {"rows": ["x" * 50 for i in range(200)]}')
+        receipt = json.loads(large.stdout)
+        assert large.returncode == 0 and receipt["preview"].startswith('{"rows": ["xxx')
+        assert "content" not in receipt["preview"] and "Python session" not in large.stdout
 
 
 def test_execute_runs_a_call_written_without_await(tmp_path: Path) -> None:
-    config = tmp_path / "onetool.yaml"
-    config.write_text(
-        yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}, "shared": {"enabled": False}})
-    )
-    command = [sys.executable, "-m", "onetool", "execute", "--config", str(config)]
-    done = subprocess.run(
-        [*command, "-c", "alpha.add(a=1, b=2)"], capture_output=True, text=True, cwd=tmp_path
-    )
-    assert done.returncode == 0 and json.loads(done.stdout) == {"value": 3}, done.stderr
+    with started(tmp_path, {"servers": {"alpha": stdio()}}) as config:
+        command = [sys.executable, "-m", "onetool", "execute", "--config", str(config)]
+        done = subprocess.run(
+            [*command, "-c", "alpha.add(a=1, b=2)"], capture_output=True, text=True, cwd=tmp_path
+        )
+        assert done.returncode == 0 and json.loads(done.stdout) == {"value": 3}, done.stderr
 
 
 def test_every_option_argument_and_action_has_help() -> None:
@@ -309,6 +305,8 @@ def test_help_prints_usage_and_run_is_gone(tmp_path: Path) -> None:
     [
         (["status", "--bogus"], "unrecognized arguments: --bogus"),
         (["help", "execute", "extra"], "unrecognized arguments: extra"),
+        (["serve", "--shared"], "unrecognized arguments: --shared"),
+        (["serve", "--auto-started"], "unrecognized arguments: --auto-started"),
         (["secrets", "set", "NAME", "value"], "secret values must be entered at the prompt"),
     ],
 )

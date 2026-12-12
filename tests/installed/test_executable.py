@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -48,32 +49,59 @@ def test_version_and_check_config(tmp_path: Path) -> None:
 
 async def test_serve_runs_python_through_the_bundled_worker(tmp_path: Path) -> None:
     from fastmcp import Client
-    from fastmcp.client.transports import StdioTransport
+    from fastmcp.client.transports import StreamableHttpTransport
 
     home = tmp_path / "home with spaces"
     env = bare_environment(home)
     config = home / "config with spaces.yaml"
     server = {"command": sys.executable, "args": [str(FIXTURE)]}
-    # Private, so the worker and its PID end with this client; no shared gateway is left.
-    data = {"version": 4, "servers": {"alpha": server}, "shared": {"enabled": False}}
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    data = {"version": 4, "servers": {"alpha": server}, "gateway": {"port": port}}
     config.write_text(yaml.safe_dump(data))
-    transport = StdioTransport(
-        executable(), ["serve", "--config", str(config)], env=env, cwd=str(home)
-    )
-    async with Client(transport, timeout=30) as client:
-        code = "left = await alpha.add(a=2, b=3)\nreturn await alpha.add(a=left['value'], b=4)"
-        result = await client.call_tool("execute", {"code": code})
-        assert result.data == {"value": 9}
-        await client.call_tool("execute", {"code": "kept = 41"})
-        assert (await client.call_tool("execute", {"code": "return {'v': kept + 1}"})).data == {
-            "v": 42
-        }
-        status = (
-            await client.call_tool("onetool_get_status", {"check": "json", "detail": "full"})
-        ).data
-        assert status["runtime"]["mode"] == "frozen" and status["sandbox"]["imports"]["json"]
-        pid = status["runtime"]["pid"]
-    await transport.close()
+    stderr = home / "stderr.log"
+    with stderr.open("wb") as log:
+        gateway = await asyncio.create_subprocess_exec(
+            executable(),
+            "serve",
+            "--config",
+            str(config),
+            env=env,
+            cwd=home,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=log,
+        )
+    try:
+        for _ in range(600):
+            if "OneTool gateway listening on" in stderr.read_text():
+                break
+            assert gateway.returncode is None, stderr.read_text()
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the gateway did not start")
+        token = (home / "runtime" / config.stem / "token").read_text().strip()
+        transport = StreamableHttpTransport(
+            f"http://127.0.0.1:{port}/mcp", headers={"Authorization": f"Bearer {token}"}
+        )
+        async with Client(transport, timeout=30) as client:
+            # The session's first result carries a notice, so open it before reading values.
+            await client.call_tool("execute", {"code": "kept = 41", "session": "proof"})
+            code = "left = await alpha.add(a=2, b=3)\nreturn await alpha.add(a=left['value'], b=4)"
+            result = await client.call_tool("execute", {"code": code, "session": "proof"})
+            assert result.data == {"value": 9}
+            again = {"code": "return {'v': kept + 1}", "session": "proof"}
+            assert (await client.call_tool("execute", again)).data == {"v": 42}
+            status = (
+                await client.call_tool("onetool_get_status", {"check": "json", "detail": "full"})
+            ).data
+            assert status["runtime"]["mode"] == "frozen" and status["sandbox"]["imports"]["json"]
+            pid = status["runtime"]["pid"]
+    finally:
+        if gateway.returncode is None:
+            gateway.terminate()
+            await asyncio.wait_for(gateway.wait(), 30)
     await asyncio.sleep(1)
     if sys.platform != "win32":
         listed = await asyncio.to_thread(

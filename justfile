@@ -27,8 +27,8 @@ test-quick *args:
 
 # Run the real-client tests on the 2025-11-25 handshake era as well as the default
 test-eras *args:
-    uv run pytest -n auto {{ args }}
-    ONETOOL_TEST_MODE=legacy uv run pytest -n auto {{ args }}
+    uv run pytest -n auto --dist loadgroup {{ args }}
+    ONETOOL_TEST_MODE=legacy uv run pytest -n auto --dist loadgroup {{ args }}
 
 # Install the built wheel outside the checkout and run the installed-artifact tests
 test-installed python="3.12":

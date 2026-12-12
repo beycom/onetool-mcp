@@ -41,12 +41,12 @@ Show servers, state and rules; or one server's tools; or one tool in detail. Oth
 
 ### onetool_get_status
 
-Role, shared gateway and clients, server state and instances, last failure and the Python session; detail="full" adds limits, imports, versions, config and usage. Connects to no server. Read-only.
+The gateway and its clients, server state and instances, last failure and the Python session; detail="full" adds limits, imports, versions, config and usage. Connects to no server. Read-only.
 
 | Argument | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `check` | string | `None` | A module name to test importing in the sandbox |
-| `detail` | one of `summary`, `full` | `'summary'` | summary: role, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage |
+| `detail` | one of `summary`, `full` | `'summary'` | summary: gateway, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage |
 
 ### onetool_manage_results
 

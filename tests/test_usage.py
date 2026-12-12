@@ -12,7 +12,15 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from test_gateway import config_yaml, connected, execute, local, runtime_of, stdio
+from support import (
+    config_yaml,
+    connected,
+    execute,
+    free_port,
+    local,
+    runtime_of,
+    stdio,
+)
 
 from onetool import usage
 from onetool.config import UsageConfig, load_config
@@ -233,7 +241,7 @@ def test_a_gateway_that_cannot_start_says_why(tmp_path: Path) -> None:
     blocker = tmp_path / "not-a-directory"
     blocker.write_text("")
     config.write_text(
-        config_yaml({"servers": {}, "logging": {"file": str(blocker / "gateway.log")}})
+        config_yaml({"servers": {}, "logging": {"file": str(blocker / "gateway.log")}}, free_port())
     )
     result = subprocess.run(
         [sys.executable, "-m", "onetool", "serve", "--config", str(config)],

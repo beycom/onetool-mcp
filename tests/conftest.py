@@ -1,5 +1,5 @@
 """Test selection, a guard against tests writing runtime files into the checkout, and one
-against a shared gateway outliving the run.
+against a gateway outliving the run.
 
 Async tests drive a real gateway through an MCP client and are marked mcp.
 """
@@ -21,23 +21,28 @@ ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_HELPERS = (
     "connected(",
     "local(",
-    "shared_gateway(",
+    "served(",
+    "started(",
     "Client(",
-    "StdioTransport(",
-    "run(",
     "listing(",
     "cli(",
 )
+# A sync test that starts a background gateway is no quick test either.
+STARTS_A_GATEWAY = "started("
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     misfiled = []
     for item in items:
-        if isinstance(item, pytest.Function) and inspect.iscoroutinefunction(item.function):
+        if not isinstance(item, pytest.Function):
+            continue
+        source = inspect.getsource(item.function)
+        if inspect.iscoroutinefunction(item.function):
             item.add_marker(pytest.mark.mcp)
-            source = inspect.getsource(item.function)
             if not any(helper in source for helper in GATEWAY_HELPERS):
                 misfiled.append(item.nodeid)
+        elif STARTS_A_GATEWAY in source:
+            item.add_marker(pytest.mark.mcp)
     if misfiled:
         raise pytest.UsageError(
             "async tests that open no gateway are marked mcp and skipped by the quick tier; "
@@ -64,9 +69,9 @@ def no_runtime_files_in_the_checkout() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True, scope="session")
-def no_shared_gateway_left(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
-    """A `--shared` gateway a test started, by hand or by auto-start, is stopped by the end
-    of the run; one still running fails the run, and is stopped."""
+def no_gateway_left(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """A gateway a test started, with `serve` or `start`, is stopped by the end of the
+    run; one still running fails the run, and is stopped."""
     yield
     # With its separator: worker gw1's folder name is a prefix of gw11's.
     base = f"{tmp_path_factory.getbasetemp()}/"
@@ -75,8 +80,8 @@ def no_shared_gateway_left(tmp_path_factory: pytest.TempPathFactory) -> Iterator
     left = {
         int(line.split(None, 1)[0]): Path(line.split("--config ", 1)[1].split()[0]).parent.name
         for line in listed.stdout.splitlines()
-        if "serve --shared" in line and base in line
+        if "onetool serve " in line and base in line
     }
     for pid in left:
         os.kill(pid, signal.SIGTERM)
-    assert not left, f"shared gateways left running after the tests: {left}"
+    assert not left, f"gateways left running after the tests: {left}"

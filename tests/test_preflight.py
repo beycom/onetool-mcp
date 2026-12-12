@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from mcp import types as mt
-from test_gateway import connected, execute, local, stdio
+from support import connected, execute, local, stdio
 
 from onetool.discovery import did_you_mean
 from onetool.preflight import (

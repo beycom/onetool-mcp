@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from test_gateway import connected, execute, plain_secrets, stdio
+from support import connected, execute, plain_secrets, stdio
 
 
 async def test_defaults_and_short_values_never_corrupt_logs_or_errors(tmp_path: Path) -> None:
@@ -46,6 +46,7 @@ def test_protection_refresh_is_the_one_writer_of_both_value_sets() -> None:
     later = snapshot({"decrypted-later"}, {"file-secret"})
     gateway = SimpleNamespace(
         config=SimpleNamespace(secret_values=("config-value",), variables=snapshot(set(), set())),
+        listener=None,
         backends={"alpha": SimpleNamespace(loaded_config=SimpleNamespace(variables=later))},
         results=SimpleNamespace(entries={"h1": object()}),
     )

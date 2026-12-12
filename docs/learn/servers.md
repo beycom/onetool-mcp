@@ -34,7 +34,7 @@ servers:
     inherit_env: [SSH_AUTH_SOCK]
 ```
 
-`inherit_env: true` passes OneTool's whole environment. On a [shared gateway](operations.md#one-gateway-for-every-client) these values come from the gateway's environment.
+`inherit_env: true` passes OneTool's whole environment. These values come from the [gateway's environment](operations.md#environment-and-runtime-files), not from any agent's.
 
 ### Installed commands
 
@@ -92,7 +92,7 @@ servers:
     share: client
 ```
 
-`${ONETOOL_PORT}` is a free loopback port OneTool chooses when it starts the server, the same in `url` and `args`. Two gateways with one config, or a shared gateway beside a private one, never collide. A fixed port works too.
+`${ONETOOL_PORT}` is a free loopback port OneTool chooses when it starts the server, the same in `url` and `args`. Two configs that start the same server never collide. A fixed port works too.
 
 OneTool only ever talks to a process it started:
 
@@ -102,11 +102,11 @@ OneTool only ever talks to a process it started:
 - The server stops with the gateway, even when the gateway is killed.
 - If the server exits, calls in flight report an unknown outcome and the next call starts it again.
 
-On a [shared gateway](operations.md#one-gateway-for-every-client), one process serves every client, and `share: client` gives each client its own MCP session. Playwright MCP, for one, keeps each session's tabs, pages and cookies apart in one browser. Files the server writes, such as screenshots, still go to its one folder. With no `cwd`, that is `runtime/<config>/started/<server>/`, removed when the server stops.
+One process serves every client of the [gateway](operations.md#one-gateway-for-every-client), and `share: client` gives each client its own MCP session. Playwright MCP, for one, keeps each session's tabs, pages and cookies apart in one browser. Files the server writes, such as screenshots, still go to its one folder. With no `cwd`, that is `runtime/<config>/started/<server>/`, removed when the server stops.
 
 ## Browser servers
 
-A browser holds one agent's pages, tabs and cookies, so each agent needs its own. These configs give each agent its own browser and work the same with sharing on or off. They are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles:
+A browser holds one agent's pages, tabs and cookies, so each agent needs its own. These configs give each [client](operations.md#who-a-client-is) its own browser. They are tested with Playwright MCP 0.0.86, agent-browser 0.45.0 and chrome-devtools-mcp 1.15.0, headless, with throwaway profiles:
 
 ```yaml
 version: 4
@@ -128,17 +128,19 @@ servers:
     share: client
 ```
 
-| Server | Shared gateway | Private gateways, same config |
-| --- | --- | --- |
-| Playwright | One server and one browser; each agent has its own MCP session, so its own browser context | Each gateway starts its own server on its own free port |
-| agent-browser | One copy per agent, each driving its own browser session, named by the agent's client ID; `close` ends that session when the agent's copy closes | One copy per gateway with its own session, closed when the gateway exits |
-| Chrome DevTools | One copy per agent, each with its own temporary profile | One copy per gateway, as without sharing |
+| Server | What each client gets |
+| --- | --- |
+| Playwright | One server and one browser for everyone; each client has its own MCP session, so its own browser context |
+| agent-browser | Its own copy, driving its own browser session, named by the client's ID; `close` ends that session when the copy closes |
+| Chrome DevTools | Its own copy, with its own temporary profile |
 
-Files stay apart too. A `share: client` stdio server runs in its own temporary folder per agent, under `runtime/<config>/work/`, so screenshots and snapshots it writes there never mix. The folder goes when the agent's copy closes. Playwright is one process for every agent, so its output, `.playwright-mcp/`, goes to its one folder, `runtime/<config>/started/playwright/`, removed when it stops; `--output-max-size` caps it.
+Two windows of an agent that has no MCP session, such as Claude Code, are one client and share a browser. To give a window its own, add a client ID to its URL with `onetool connect --client ID`.
+
+Files stay apart too. A `share: client` stdio server runs in its own temporary folder per client, under `runtime/<config>/work/`, so screenshots and snapshots it writes there never mix. The folder goes when the client's copy closes. Playwright is one process for every client, so its output, `.playwright-mcp/`, goes to its one folder, `runtime/<config>/started/playwright/`, removed when it stops; `--output-max-size` caps it.
 
 agent-browser keeps its browsers in a daemon that outlives the MCP process, and without `AGENT_BROWSER_SESSION` every copy drives the one session called `default`. That is why its entry names the session after the client and closes it with `on_close`. A tool call's own `session=` argument overrides `AGENT_BROWSER_SESSION`, so an agent that passes one leaves its own browser.
 
-`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, a lost connection, the client leaving a shared gateway, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only. It does not run after OneTool is killed.
+`on_close` runs the server's own `command` with those arguments when OneTool closes an instance normally: on idle close, restart, disable, reload, a lost connection, or the gateway's exit. It runs with the instance's environment and folder, without a shell, for at most 10 seconds, and only its outcome is logged. It is for stdio servers only. It does not run after OneTool is killed.
 
 ## Keep tokens out of the config
 

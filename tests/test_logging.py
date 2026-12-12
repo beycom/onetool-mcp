@@ -4,9 +4,7 @@ import json
 import os
 from pathlib import Path
 
-import yaml
-from fastmcp import Client
-from test_gateway import connected, execute, plain_secrets, stdio
+from support import connected, execute, plain_secrets, rewrite, stdio
 
 SECRET = "logging-secret-value-0123"
 
@@ -65,7 +63,7 @@ async def test_json_format_and_no_file_by_default(tmp_path: Path) -> None:
     async with connected(tmp_path / "json", data) as (client, _, _):
         await client.call_tool("help", {})
     records = [json.loads(line) for line in default_log(tmp_path / "json").read_text().splitlines()]
-    assert records and records[0]["event"] == "gateway_started"
+    assert [record["event"] for record in records[:2]] == ["gateway_listening", "gateway_started"]
     async with connected(tmp_path / "off", {"servers": {}}) as (client, _, _):
         await client.call_tool("help", {})
     assert not (tmp_path / "off" / "runtime" / "logs").exists()
@@ -77,20 +75,16 @@ async def test_reload_changes_the_level(tmp_path: Path) -> None:
     async with connected(tmp_path, data) as (client, config, _):
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert " | DEBUG " not in log.read_text()
-        config.write_text(
-            yaml.safe_dump({"version": 4, **data, "logging": {"file": LOG, "level": "DEBUG"}})
-        )
+        rewrite(config, {**data, "logging": {"file": LOG, "level": "DEBUG"}})
         await client.call_tool("onetool_reload", {})
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert log.read_text().count(" | DEBUG ") > 0
-        config.write_text(yaml.safe_dump({"version": 4, **data}))
+        rewrite(config, data)
         await client.call_tool("onetool_reload", {})
         debug = log.read_text().count(" | DEBUG ")
         await execute(client, "return await alpha.add(a=1, b=2)")
         assert log.read_text().count(" | DEBUG ") == debug
-        config.write_text(
-            yaml.safe_dump({"version": 4, **data, "logging": {"file": LOG, "format": "json"}})
-        )
+        rewrite(config, {**data, "logging": {"file": LOG, "format": "json"}})
         refused = await client.call_tool("onetool_reload", {}, raise_on_error=False)
         assert refused.is_error and "logging.format" in str(refused.content)
 
@@ -114,17 +108,3 @@ async def test_no_secret_reaches_the_log_at_debug(tmp_path: Path) -> None:
     for text in (default_log(tmp_path).read_text(), stderr.read_text()):
         assert SECRET not in text
         assert " | DEBUG " in text or text is stderr.read_text()
-
-
-async def test_a_clients_set_level_applies_to_the_private_log(tmp_path: Path) -> None:
-    from onetool.config import load_for_serve
-    from onetool.gateway import build_gateway
-
-    config = tmp_path / "onetool.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
-    with build_gateway(load_for_serve(config)) as gateway:
-        # logging/setLevel exists only in the 2025-11-25 era.
-        async with Client(gateway.server, timeout=20, mode="legacy") as client:
-            await client.set_logging_level("debug")
-            status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
-    assert status["config"]["logging"]["current_level"] == "DEBUG"

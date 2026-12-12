@@ -14,9 +14,11 @@ import os
 import re
 import secrets
 import signal
+import sys
 import time
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +27,7 @@ from typing import Annotated, Any, Literal, cast
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.experimental.transforms.code_mode import CodeMode
-from fastmcp.server.dependencies import get_context, get_http_headers
+from fastmcp.server.dependencies import get_context, get_http_headers, get_http_request
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.transforms import Transform
 from fastmcp.tools import Tool, ToolResult
@@ -65,26 +67,13 @@ from onetool.sandbox import (
     own_functions,
     withheld,
 )
+from onetool.serving import CLIENT_ID, THROWAWAY, Listener, cli_client, quiet_stderr
 from onetool.session import REQUESTED, SESSION_NAME, session_name
-from onetool.shared import (
-    CLIENT_HEADER,
-    CLIENT_ID,
-    PROJECT_HEADER,
-    STALE_CONFIG,
-    THROWAWAY,
-    SharedGateway,
-    Unavailable,
-    attach_proxy,
-    cli_client,
-    config_hash,
-    ensure,
-    project_of,
-    quiet_stderr,
-    stale,
-)
 from onetool.status import Status
 from onetool.usage import Usage
 
+# The header a client on protocol 2025-11-25 or older names its MCP session with.
+SESSION_HEADER = "mcp-session-id"
 # Words in an upstream error that mean the arguments were wrong.
 ARGUMENT_ERROR = re.compile(
     r"argument|parameter|required|missing|validation|invalid|unexpected|field", re.IGNORECASE
@@ -108,6 +97,17 @@ def client_hints(config: LoadedConfig, name: str) -> dict[str, Any]:
     if name in LARGE_RESULTS:
         meta["anthropic/maxResultSizeChars"] = min(config.model.execution.max_output_bytes, 500_000)
     return meta
+
+
+@contextmanager
+def bound(*pairs: tuple[ContextVar[Any], Any]) -> Iterator[None]:
+    """Set each context variable for a block, and put every one back after it."""
+    tokens = [(variable, variable.set(value)) for variable, value in pairs]
+    try:
+        yield
+    finally:
+        for variable, token in reversed(tokens):
+            variable.reset(token)
 
 
 class Descriptions(Transform):
@@ -202,29 +202,22 @@ class GatewayCalls(Middleware):
             "prompts/get",
         } and not str(name).startswith("onetool_")
         gateway = self.gateway
-        caller = gateway.identity.caller.set(gateway.caller(context))
-        gateway.note_client(context)
-        # One client's level must not change a shared gateway's log for everyone.
-        if context.method == "logging/setLevel" and gateway.shared is None:
-            gateway.set_log_level(
-                message.get("level")
-                if isinstance(message, dict)
-                else getattr(message, "level", None)
-            )
-        token = gateway.catalog_allowed.set(allowed)
-        listing_token = gateway.prompt_or_resource.set(
-            str(context.method).startswith(("prompts/", "resources/"))
-        )
+        listing = str(context.method).startswith(("prompts/", "resources/"))
         start = time.monotonic()
         outcome = "error"
+        # A client's logging/setLevel is not applied to OneTool's own log: one client's
+        # level must not change the gateway's log for everyone.
         try:
-            result = await call_next(context)
+            with bound(
+                (gateway.identity.caller, gateway.caller(context)),
+                (gateway.catalog_allowed, allowed),
+                (gateway.prompt_or_resource, listing),
+            ):
+                gateway.note_client(context)
+                result = await call_next(context)
             outcome = "success"
             return result
         finally:
-            gateway.catalog_allowed.reset(token)
-            gateway.prompt_or_resource.reset(listing_token)
-            gateway.identity.caller.reset(caller)
             log_event(
                 gateway.logger,
                 "request",
@@ -259,16 +252,11 @@ class GatewayCalls(Middleware):
     ) -> ToolResult:
         gateway = self.gateway
         request_id = context.fastmcp_context.request_id if context.fastmcp_context else "-"
-        token = gateway.request_id.set(request_id)
-        failure_token = gateway.failure_context.set({})
         start = time.monotonic()
-        try:
+        with bound((gateway.request_id, request_id), (gateway.failure_context, {})):
             if context.message.name != "execute":
                 return await self.tool(context, call_next, request_id, start)
             return await self.execute(context, call_next, request_id, start)
-        finally:
-            gateway.request_id.reset(token)
-            gateway.failure_context.reset(failure_token)
 
     async def tool(
         self,
@@ -324,14 +312,16 @@ class GatewayCalls(Middleware):
             # on one connection, such as an agent and its subagents, never share names.
             name = gateway.sandbox.issue()
         deadline = time.monotonic() + gateway.config.model.execution.timeout_seconds
-        deadline_token = gateway.deadline.set(deadline)
-        scope_token = gateway.catalog_scope.set(None)
         presentation = Presentation(gateway.config.model.execution.max_output_bytes)
-        presentation_token = gateway.sandbox.presentation.set(presentation)
-        session_token = gateway.sandbox.selected.set(name)
-        throwaway_token = gateway.sandbox.throwaway.set(throwaway)
+        state = bound(
+            (gateway.deadline, deadline),
+            (gateway.catalog_scope, None),
+            (gateway.sandbox.presentation, presentation),
+            (gateway.sandbox.selected, name),
+            (gateway.sandbox.throwaway, throwaway),
+        )
         try:
-            with gateway.sandbox.using(name):
+            with state, gateway.sandbox.using(name):
                 async with gateway.operations.track_execution(), asyncio.timeout_at(deadline):
                     result = await call_next(context)
         except TimeoutError:
@@ -381,12 +371,6 @@ class GatewayCalls(Middleware):
         except ToolError as exc:
             gateway.note_failure(exc, fallback="config")
             result = ToolResult(content=gateway.protection.redact(str(exc)), is_error=True)
-        finally:
-            gateway.deadline.reset(deadline_token)
-            gateway.catalog_scope.reset(scope_token)
-            gateway.sandbox.presentation.reset(presentation_token)
-            gateway.sandbox.selected.reset(session_token)
-            gateway.sandbox.throwaway.reset(throwaway_token)
         log_event(
             gateway.logger,
             "execution_completed",
@@ -432,6 +416,20 @@ class GatewayCalls(Middleware):
         return rendered
 
 
+def client_identity(named: str | None, session: str | None, name: str | None) -> tuple[str, str]:
+    """Where a client's ID comes from, and the ID: the one its URL names, else its MCP
+    session, else its own name, else `url`."""
+    if named is not None:
+        if not CLIENT_ID.fullmatch(named):
+            raise MCPError(mt.INVALID_PARAMS, "invalid client ID")
+        return "url", named
+    if session or name:
+        # Neither is ours to refuse, so other characters are replaced.
+        cleaned = re.sub(r"[^A-Za-z0-9_-]", "-", session or name or "")[:64]
+        return ("session" if session else "name"), cleaned
+    return "none", "url"
+
+
 class Gateway:
     def __init__(
         self,
@@ -439,20 +437,33 @@ class Gateway:
         logger: logging.Logger,
         redact: Redactor,
         identity: Identity,
-        shared: SharedGateway | None = None,
+        listener: Listener | None = None,
         *,
         lookup_only: bool = False,
     ):
         self.config = config
-        self.shared = shared  # Serving many clients over HTTP, not one over stdio
+        # Serving every client over HTTP. None only for a CLI lookup with no gateway
+        # running (lookup_once) and in tests, which connect one client in memory: OneTool
+        # itself serves MCP over HTTP only.
+        self.listener = listener
         # A CLI lookup with no gateway running: answer from saved tool lists, connect nothing.
         self.lookup_only = lookup_only
-        self.folder = os.getcwd()  # The folder OneTool started in: a private gateway's project
-        # A private gateway's ${ONETOOL_CLIENT}: one ID for its one client, made at start.
+        # ${ONETOOL_PROJECT} and ${ONETOOL_CLIENT} without a listener: the folder OneTool
+        # started in, and one ID for the one client, made at start.
+        self.folder = os.getcwd()
         self.client_id = secrets.token_hex(8)
         self.logger = logger
         self.protection = Protection(self, redact)
         self.identity = identity  # The client, for log lines and usage records
+        # The live sessions of clients on protocol 2025-11-25 and older, by MCP session ID:
+        # two windows of one agent may share a client ID, and each has its own session.
+        # Works around: FastMCP's notify_tools_changed reaches 2026-07-28 listen streams
+        # only, and a session can otherwise be notified only from its own request, so a
+        # change another client made would never reach it. Kept weakly: a closed session
+        # goes with its transport.
+        self.sessions: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
+        # (project folder, project_roots) -> whether the folder is inside one of them.
+        self.resolved: dict[tuple[str, tuple[str, ...]], bool] = {}
         self.start_time = datetime.now(UTC).isoformat()
         self.revision = 1
         self.deadline: ContextVar[float | None] = ContextVar("execution_deadline", default=None)
@@ -473,6 +484,8 @@ class Gateway:
         self.caching: ContextVar[bool] = ContextVar("caching", default=False)
         # The servers one execution's code names; None lists every enabled server.
         self.catalog_scope: ContextVar[set[str] | None] = ContextVar("catalog_scope", default=None)
+        # The tool a Python call is dispatching: the whole catalog, for that call.
+        self.dispatching: ContextVar[Tool | None] = ContextVar("dispatching", default=None)
         self.results = ResultFiles(
             logger,
             config.model.execution.max_output_bytes,
@@ -520,7 +533,7 @@ class Gateway:
             instructions=self.instructions(),
             lifespan=self.run_lifespan,
             middleware=[GatewayCalls(self)],
-            auth=shared.auth if shared is not None else None,
+            auth=listener.auth if listener is not None else None,
         )
         self.server.provider_error_strategy = "raise"
         self.server.mount(code)
@@ -572,35 +585,64 @@ class Gateway:
         return f"{error}\nArguments of {name}: {json.dumps(tool.parameters, separators=(',', ':'))}"
 
     def caller(self, context: MiddlewareContext[Any]) -> Caller | None:
-        """A shared gateway's caller, from the request's client and project headers."""
-        if self.shared is None:
+        """Who sent this request to the HTTP gateway; None without a listener.
+
+        The ID is the first of these the request carries: `?client=` in its URL, its MCP
+        session ID (protocol 2025-11-25 and older), the client's own name, else `url`.
+        The project folder is `?project=` in the URL. The ID is not a credential: the
+        token is, and whoever holds it may name any client.
+        """
+        if self.listener is None:
             return None
-        headers = get_http_headers(include={CLIENT_HEADER, PROJECT_HEADER})
-        client_id = headers.get(CLIENT_HEADER, "url")
-        project = project_of(headers)
-        if not CLIENT_ID.fullmatch(client_id):
-            raise MCPError(mt.INVALID_PARAMS, "invalid client ID")
+        query = get_http_request().query_params
+        session = get_http_headers(include={SESSION_HEADER}).get(SESSION_HEADER)
+        ctx = context.fastmcp_context
+        params = ctx.session.client_params if ctx is not None else None
+        name = params.client_info.name if params is not None else None
+        source, client_id = client_identity(query.get("client"), session, name)
+        if source == "none" and context.method == "initialize":
+            return None  # The handshake of a client its session will name: nobody yet.
+        if session and ctx is not None:
+            self.sessions[session] = ctx.session
+        project = query.get("project") or None
         if project is not None and not (os.path.isabs(project) and os.path.isdir(project)):
             raise MCPError(
                 mt.INVALID_PARAMS, "the project folder must be an existing absolute folder"
             )
-        roots = self.config.model.shared.project_roots
-        if project is not None and roots is not None:
+        roots = self.config.model.gateway.project_roots
+        if project is not None and roots is not None and not self.inside(project, tuple(roots)):
+            raise MCPError(mt.INVALID_PARAMS, "the project folder is outside gateway.project_roots")
+        protocol = str(params.protocol_version) if params is not None else None
+        new = client_id not in self.identity.callers
+        caller = self.identity.enter(client_id, source, project, name, protocol, time.time())
+        if new and params is not None:
+            log_event(
+                self.logger,
+                "client_connected",
+                client=name,
+                client_id=client_id,
+                client_version=params.client_info.version,
+                protocol=protocol,
+                kind=source,
+            )
+        return caller
+
+    def inside(self, project: str, roots: tuple[str, ...]) -> bool:
+        """Whether a project folder is in one of `gateway.project_roots`. Each answer is
+        kept, so a request resolves no path its client's earlier requests resolved."""
+        key = (project, roots)
+        if key not in self.resolved:
+            if len(self.resolved) >= 256:
+                self.resolved.clear()
             folder = Path(project).resolve()
-            if not any(folder.is_relative_to(Path(root).resolve()) for root in roots):
-                raise MCPError(
-                    mt.INVALID_PARAMS, "the project folder is outside shared.project_roots"
-                )
-        ctx = context.fastmcp_context
-        params = ctx.session.client_params if ctx is not None else None
-        name = params.client_info.name if params is not None else None
-        return self.identity.enter(client_id, project, name, time.time())
+            self.resolved[key] = any(folder.is_relative_to(Path(root).resolve()) for root in roots)
+        return self.resolved[key]
 
     def note_client(self, context: MiddlewareContext[Any]) -> None:
-        """Log the client once: its name, version and protocol, from public request state."""
+        """Without a listener, log the one client once: its name, version and protocol."""
         ctx = context.fastmcp_context
         params = ctx.session.client_params if ctx is not None else None
-        if params is None or self.shared is not None:
+        if params is None or self.listener is not None:
             return
         client = (params.client_info.name, params.client_info.version, params.protocol_version)
         if client != self.identity.client:
@@ -613,13 +655,6 @@ class Gateway:
                 protocol=client[2],
             )
 
-    def set_log_level(self, level: Any) -> None:
-        """Honour the client's logging/setLevel for OneTool's own log, at run time."""
-        names = {"debug": "DEBUG", "info": "INFO", "notice": "INFO", "warning": "WARNING"}
-        name = names.get(str(level), "ERROR")
-        self.logger.setLevel(name)
-        log_event(self.logger, "log_level_changed", log_level=name, kind="client")
-
     def apply_log_level(self) -> None:
         name = log_level(self.config)
         if logging.getLevelName(self.logger.level) != name:
@@ -627,12 +662,23 @@ class Gateway:
             log_event(self.logger, "log_level_changed", log_level=name, kind="config")
 
     async def announce_list_change(self) -> None:
-        """Tell the client its tool list changed, on either protocol era where possible."""
+        """Tell every client its tool list changed: listen streams (2026-07-28), the
+        request in flight, and each other live session (2025-11-25 and older)."""
         await self.server.notify_tools_changed()
-        try:
+        with suppress(RuntimeError):  # No request in flight
             await get_context().send_notification(mt.ToolListChangedNotification())
-        except RuntimeError:
-            pass  # No request in flight, so only listen streams hear it.
+        await self.notify_sessions()
+
+    async def notify_sessions(self) -> None:
+        """Send tools/list_changed to each live session of an older-protocol client, but
+        the one whose request is in flight, which hears it on that request."""
+        asking = None
+        with suppress(RuntimeError):
+            asking = get_context().session
+        for session in list(self.sessions.values()):
+            if session is not asking:
+                with suppress(Exception):  # It closed since its last request.
+                    await session.send_tool_list_changed()
 
     def call_form(self) -> str:
         return (
@@ -687,7 +733,7 @@ class Gateway:
             if self.config.model.llm is not None
             else None
         )
-        expiry = asyncio.create_task(self.expire_instances()) if self.shared else None
+        expiry = asyncio.create_task(self.expire_instances()) if self.listener else None
         try:
             yield
         finally:
@@ -703,13 +749,14 @@ class Gateway:
             finally:
                 await self.sandbox.close()
                 self.results.close()
+                self.usage.close()
                 log_event(self.logger, "gateway_stopped")
 
     async def expire_instances(self) -> None:
         """Close the project and client instances of servers, and the Python sessions, no
         client has used lately."""
         while True:
-            idle = self.config.model.shared.instance_idle_seconds
+            idle = self.config.model.gateway.instance_idle_seconds
             await asyncio.sleep(min(60, idle / 2))
             # One failure must not end expiry for the gateway's life; the next round retries.
             try:
@@ -727,11 +774,6 @@ class Gateway:
     async def close_backends(self) -> None:
         await asyncio.gather(*(backend.close() for backend in self.backends.values()))
 
-    async def client_left(self, client_id: str) -> None:
-        """An attach client's connection closed: its `share: client` instances close now,
-        running `on_close`. Its Python session stays until session idle expiry."""
-        await asyncio.gather(*(backend.depart(client_id) for backend in self.backends.values()))
-
     async def get_status(
         self,
         check: Annotated[
@@ -740,12 +782,12 @@ class Gateway:
         detail: Annotated[
             Literal["summary", "full"],
             Field(
-                description="summary: role, clients, server states, session and last failure; "
+                description="summary: gateway, clients, server states, session and last failure; "
                 "full adds sandbox limits and imports, versions, config and usage"
             ),
         ] = "summary",
     ) -> dict[str, Any]:
-        """Role, shared gateway and clients, server state and instances, last failure and
+        """The gateway and its clients, server state and instances, last failure and
         the Python session; detail="full" adds limits, imports, versions, config and usage.
 
         Connects to no server.
@@ -866,84 +908,37 @@ def stop_on_sigterm() -> None:
     signal.signal(signal.SIGTERM, stop)
 
 
-def serve(config: LoadedConfig, notice: Unavailable | None = None) -> None:
-    """A private gateway for one stdio client; `notice` says why it is not shared."""
-    stop_on_sigterm()
-    with build_gateway(config) as gateway:
-        if notice is not None:
-            log_event(
-                gateway.logger,
-                "gateway_private",
-                level=logging.WARNING,
-                transport="stdio",
-                error_category=notice.category,
-                version=__version__,
-                gateway_version=notice.gateway_version,
-            )
-        gateway.server.run(transport="stdio", show_banner=False, log_level="CRITICAL")
-
-
-def serve_shared(config: LoadedConfig, *, auto_started: bool = False) -> None:
-    """Serve every client over Streamable HTTP on 127.0.0.1, behind a per-start token,
-    until stopped or idle for `shared.gateway_idle_seconds`."""
+def serve(config: LoadedConfig, *, background: bool = False) -> None:
+    """Serve every client over Streamable HTTP on 127.0.0.1:<gateway.port>, behind the
+    config's token, until SIGINT or SIGTERM."""
     # uvicorn shuts down gracefully on SIGTERM, then raises it again; as an exception
     # instead of the default exit, this cleanup still runs.
     stop_on_sigterm()
     with configure_logging(config) as (logger, redact, identity):
-        shared = SharedGateway(
-            config.runtime, logger, auto_started=auto_started, config_hash=config_hash(config)
-        )
+        listener = Listener(config, logger)  # Binds the port before any server starts
         try:
-            gateway = Gateway(config, logger, redact, identity, shared)
+            gateway = Gateway(config, logger, redact, identity, listener)
             log_event(
                 logger,
-                "gateway_shared",
+                "gateway_listening",
                 transport="http",
-                kind="auto_started" if auto_started else "started",
+                kind="background" if background else "foreground",
             )
-            if auto_started:
+            print(f"OneTool gateway listening on {listener.url}", file=sys.stderr, flush=True)
+            if background:
                 quiet_stderr()
-            shared.serve(
-                gateway.server.http_app(transport="http", host_origin_protection=True),
-                config.model.shared.gateway_idle_seconds,
-                gateway.client_left,
-            )
+            listener.serve(gateway.server.http_app(transport="http", host_origin_protection=True))
         finally:
-            shared.close()
+            listener.close()
 
 
-def serve_attached(config: LoadedConfig) -> None:
-    """Relay this stdio client to the shared gateway, starting one when none runs; serve
-    it privately, with one notice, when that fails."""
-    try:
-        info = ensure(config)
-    except Unavailable as exc:
-        serve(config, exc)
-        return
-    stop_on_sigterm()
-    with configure_logging(config) as (logger, _, _):
-        if stale(info, config):
-            log_event(logger, "gateway_config_stale", level=logging.WARNING, detail=STALE_CONFIG)
-        attach_proxy(config, info, logger).run(
-            transport="stdio", show_banner=False, log_level="CRITICAL"
-        )
-
-
-async def call_once(
-    config: LoadedConfig,
-    tool: str,
-    arguments: dict[str, Any],
-    *,
-    lookup_only: bool = False,
-    throwaway: bool = False,
+async def lookup_once(
+    config: LoadedConfig, tool: str, arguments: dict[str, Any]
 ) -> mt.CallToolResult:
-    """One tool call to a private gateway in this process, for `onetool execute` when no
-    shared gateway runs; it pays the full start-up. A lookup (`search`, `info`) starts
-    nothing and answers from the saved tool lists."""
+    """One `search` or `info` call answered in this process, when no gateway runs: it
+    starts nothing and reads the saved tool lists."""
     # Only warnings and errors on stderr: the shell caller reads it beside the result.
-    with build_gateway(config, logging.WARNING, lookup_only=lookup_only) as gateway:
-        log_event(gateway.logger, "gateway_private", transport="memory")
+    with build_gateway(config, logging.WARNING, lookup_only=True) as gateway:
         async with Client(gateway.server, client_info=cli_client()) as client:
-            meta = {THROWAWAY: True} if throwaway else None
-            result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments, meta=meta)
+            result: mt.CallToolResult = await client.call_tool_mcp(tool, arguments)
             return result

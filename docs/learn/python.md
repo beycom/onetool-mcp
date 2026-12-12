@@ -239,7 +239,7 @@ jq '.content[0].text | fromjson | .[] | select(.draft == false) | .number' "$fil
 jq -r '.content[0].text' "$file"                                            # text
 ```
 
-A process keeps at most 4,096 results and 256 MiB, and never keeps a single result over 16 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. A removed handle says whether it was evicted or deleted. Its file goes with it, so never rerun the call to get it back. Handles last until the process exits, and an orderly exit deletes the folder.
+The gateway keeps at most 4,096 results and 256 MiB, and never keeps a single result over 16 MiB. To make room it removes the caller's oldest results first, then the oldest of any client, so a client that left frees its share. A removed handle says whether it was evicted or deleted. Its file goes with it, so never rerun the call to get it back. Handles last until the gateway exits, and an orderly exit deletes the folder.
 
 ## Look things up from Python
 

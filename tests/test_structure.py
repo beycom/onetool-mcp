@@ -15,7 +15,7 @@ LAYERS = {
     "diagnostics": 2,
     "names": 3,
     "cache": 3,
-    "shared": 3,
+    "serving": 3,
     "results": 4,
     "usage": 4,
     "backend": 5,

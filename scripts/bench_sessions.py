@@ -1,15 +1,14 @@
-"""Memory of 1 to N agent sessions: direct servers, a private OneTool each, or one shared.
+"""Memory of 1 to N agent sessions: each starting its servers directly, or all on one gateway.
 
-Run through `bench.py --memory --sessions 1,2,4,8`. The bench process plays the agents,
+Run through `bench.py --memory --sessions 1,2,8`. The bench process plays the agents,
 one MCP client per session, and its own memory is left out: the agent is the same in every
 set-up. Everything it starts is measured as process trees from `ps`, split into OneTool,
 upstream servers and browsers. Remote HTTP servers cost no local memory and are not started.
 
 - direct: each session starts every local server itself, as an agent without OneTool does;
   a started HTTP server gets its own process and port per session.
-- private: one `onetool serve` per session, with `shared.enabled: false`.
-- shared: one `onetool serve --shared`, then one `onetool serve` per session, which attaches
-  to it as sharing is on by default.
+- gateway: one `onetool serve`, and one client per session that connects to its URL with a
+  client ID of its own, as agents with an MCP session or their own `?client=` do.
 
 Two states per cell: idle (connected, tools listed, nothing called) and in use (every local
 server started, and each call in the calls file made once per session). Only counts and MiB
@@ -34,13 +33,14 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from bench import free_port, served, variant  # The bench's one gateway and copy rules.
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from mcp.client.stdio import get_default_environment
 
 from onetool.config import HttpServer, LoadedConfig, StdioServer, load_config
 
-SETUPS = ("direct", "private", "shared")
+SETUPS = ("direct", "gateway")
 BROWSER = re.compile(r"chrom|headless_shell|Google Chrome|firefox|webkit", re.IGNORECASE)
 ONETOOL = re.compile(r"-m onetool |/onetool serve|/monty ")  # With its Python workers
 # A login or OAuth flow must never start during a run: it would mean a real account was used.
@@ -174,12 +174,6 @@ class Watch:
             await asyncio.sleep(0.5)
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 def environment(server: StdioServer | HttpServer) -> dict[str, str]:
     inherited = dict(os.environ) if server.inherit_env else {}
     return {**get_default_environment(), **inherited, **server.env}
@@ -245,7 +239,7 @@ async def direct(
     stack: AsyncExitStack, loaded: LoadedConfig, session: int
 ) -> dict[str, Client[Any]]:
     """One session's own connection to each local server, with OneTool's own names filled
-    in as a private gateway would: a client ID per session and a free port."""
+    in as the gateway would for one client: a client ID per session and a free port."""
     clients: dict[str, Client[Any]] = {}
     for name in loaded.model.servers:
         server = loaded.resolve_server(
@@ -268,37 +262,11 @@ async def direct(
     return clients
 
 
-async def onetool(stack: AsyncExitStack, config: Path, mode: str) -> Client[Any]:
-    args = [
-        "-m",
-        "onetool",
-        "serve",
-        "--config",
-        str(config),
-    ]
-    transport = StdioTransport(
-        sys.executable,
-        args,
-        cwd=str(config.parent),
-        log_file=config.parent / f"{mode}.log",
-        keep_alive=False,  # The process ends with its session
-    )
-    client: Client[Any] = await stack.enter_async_context(Client(transport, timeout=120))
+async def onetool(stack: AsyncExitStack, gateway: Any, session: int) -> Client[Any]:
+    """One session's connection to the running gateway, as its own client."""
+    client: Client[Any] = await stack.enter_async_context(gateway.client(f"session{session}"))
     await client.list_tools()
     return client
-
-
-async def shared_gateway(stack: AsyncExitStack, config: Path) -> None:
-    # It logs to the copy's logging.file, beside the other gateways.
-    args = ["-m", "onetool", "serve", "--shared", "--config", str(config)]
-    process = await spawn(sys.executable, args, str(config.parent), None)
-    stack.push_async_callback(stop, process)
-    discovery = config.parent / "runtime" / "gateway.json"
-    for _ in range(300):
-        if discovery.is_file():
-            return
-        await asyncio.sleep(0.1)
-    raise SystemExit("the shared gateway did not start")
 
 
 def text(value: Any, session: int) -> Any:
@@ -327,20 +295,24 @@ async def use(
 
 
 async def cell(
-    setup: str, count: int, config: Path, loaded: LoadedConfig, calls: dict[str, Any]
+    setup: str,
+    count: int,
+    config: Path,
+    secrets: Path | None,
+    loaded: LoadedConfig,
+    calls: dict[str, Any],
 ) -> dict[str, Any]:
     watch = Watch(servers(loaded))
     async with AsyncExitStack() as stack:
-        if setup == "shared":
-            await shared_gateway(stack, config)
+        if setup == "gateway":
+            # It logs to the copy's logging.file, where the run looks for a login.
+            gateway = await stack.enter_async_context(served(config, secrets))
         sessions: list[Any] = []
         for number in range(count):
             if setup == "direct":
                 sessions.append(await direct(stack, loaded, number))
-            elif setup == "shared":
-                sessions.append(await onetool(stack, config, "attach"))
             else:
-                sessions.append(await onetool(stack, private(config), "private"))
+                sessions.append(await onetool(stack, gateway, number))
         idle = await watch.settled()
         for number, client in enumerate(sessions):
             await use(setup, client, loaded, calls, number)
@@ -368,24 +340,18 @@ def servers(loaded: LoadedConfig) -> frozenset[str]:
     return frozenset(found)
 
 
-def private(config: Path) -> Path:
-    return config.with_name("onetool-private.yaml")
-
-
 def variant_config(
     config: Path, folder: Path, http: list[str], shares: dict[str, str] | None = None
 ) -> Path:
     """The bench's copy: logs to its own folder; servers named in --http run as started HTTP
     servers, one process with an MCP session per client, on a port OneTool chooses; --share
-    sets a server's share scope. Beside it, the same copy with sharing off for private."""
-    from bench import variant  # The bench's own copy rules, so both runs agree.
-
+    sets a server's share scope."""
     source = yaml.safe_load(config.read_text())
     copied = variant(source, config.parent, "code")
     copied["logging"] = {"level": "INFO", "file": str(folder / "onetool.log")}
     for server in copied["servers"].values():
-        # A `client`-shared server runs in a subfolder of cwd per client on a shared
-        # gateway, so a script path relative to cwd would not resolve there.
+        # A `client`-shared server runs in a subfolder of cwd per client, so a script path
+        # relative to cwd would not resolve there.
         if server.get("cwd"):
             base = Path(server["cwd"])
             server["args"] = [
@@ -400,11 +366,8 @@ def variant_config(
         )
     for name, scope in (shares or {}).items():
         copied["servers"][name]["share"] = scope
-    copied["shared"] = {**copied.get("shared", {}), "enabled": True}
     path = folder / "onetool.yaml"
     path.write_text(yaml.safe_dump(copied, sort_keys=False))
-    copied["shared"] = {**copied.get("shared", {}), "enabled": False}
-    private(path).write_text(yaml.safe_dump(copied, sort_keys=False))
     return path
 
 
@@ -425,7 +388,7 @@ def projected(results: dict[str, Any], counts: list[int], target: int) -> dict[s
 def table(results: dict[str, Any], counts: list[int], projection: dict[int, Any]) -> str:
     lines = [
         "| State | Sessions | " + " | ".join(SETUPS) + " | Saving vs direct |",
-        "|---|---|---|---|---|---|",
+        "|---|---|---|---|---|",
     ]
     for state in ("idle", "in_use"):
         rows = [(str(c), {s: results[s][str(c)] for s in SETUPS}) for c in counts]
@@ -433,7 +396,7 @@ def table(results: dict[str, Any], counts: list[int], projection: dict[int, Any]
         for label, found in rows:
             row = [found[s][state] for s in SETUPS]
             cells = [f"{r['total']} MiB (browsers {r['browsers']})" for r in row]
-            saving = row[0]["total"] - row[2]["total"]
+            saving = row[0]["total"] - row[1]["total"]
             lines.append(f"| {state} | {label} | " + " | ".join(cells) + f" | {saving} MiB |")
     return "\n".join(lines)
 
@@ -465,7 +428,7 @@ def run(
             samples = []
             for _ in range(runs):
                 shutil.rmtree(folder / "runtime", ignore_errors=True)
-                samples.append(asyncio.run(cell(setup, count, path, loaded, calls)))
+                samples.append(asyncio.run(cell(setup, count, path, secrets, loaded, calls)))
             # The run whose in-use total is the median, so its rows stay consistent.
             samples.sort(key=lambda sample: sample["in_use"]["total"])
             results[setup][str(count)] = samples[len(samples) // 2] | {
@@ -479,12 +442,14 @@ def run(
     if auth:
         raise SystemExit(f"a login or auth event was logged ({auth} lines); the run is void")
     projection = {t: projected(results, counts, t) for t in project if t not in counts}
-    shared = results["shared"]
-    attach = None
+    gateway = results["gateway"]
+    per_session = None
     if len(counts) > 1:
         low, high = min(counts), max(counts)
-        attach = round(
-            (shared[str(high)]["idle"]["total"] - shared[str(low)]["idle"]["total"]) / (high - low)
+        per_session = round(
+            (gateway[str(high)]["idle"]["total"] - gateway[str(low)]["idle"]["total"])
+            / (high - low),
+            1,
         )
     return {
         "sessions": counts,
@@ -497,7 +462,7 @@ def run(
         "share": shares,
         "calls": sorted(calls),
         "results": results,
-        "attach_mib_per_session": attach,
+        "gateway_mib_per_idle_session": per_session,
         "projected": projection,
         "table": table(results, counts, projection),
     }

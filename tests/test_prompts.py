@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import local, stdio
+from support import local, stdio
 
-from onetool.config import ConfigError, GatewayConfig, load_config
+from onetool.config import Config, ConfigError, load_config
 
 PROMPTS = Path(__file__).parents[1] / "examples" / "prompts.yaml"
 
@@ -63,7 +63,7 @@ def test_an_unknown_tool_under_descriptions_fails(tmp_path: Path, name: str) -> 
 
 def test_built_in_instructions_leave_room_for_the_server_list() -> None:
     """Claude Code cuts instructions at 4,096 characters; the server list shares that room."""
-    instructions = GatewayConfig(version=4, servers={}).instructions
+    instructions = Config(version=4, servers={}).instructions
     assert len(instructions) <= 1000, len(instructions)
     assert "skill" not in instructions
 

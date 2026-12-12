@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from mcp import types as mt
-from test_gateway import connected, execute, local, stdio
+from support import connected, execute, local, stdio
 
 
 async def test_curated_instructions_schemas_filters_and_native_metadata(tmp_path: Path) -> None:

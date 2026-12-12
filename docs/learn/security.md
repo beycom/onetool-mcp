@@ -75,11 +75,24 @@ Values from the secrets file are also removed from tool results, both returned a
 
 Shorter values are never masked, because a mask such as `1` would be removed from every timestamp and line number; `onetool secrets set` warns about them. Values from the config's top-level `env`, `${NAME:-default}` defaults and literal arguments are not masked either. Keep ordinary settings such as a site address there, and credentials in the secrets file.
 
-## Who can reach the shared gateway
+## Who can reach the gateway
 
-The [shared gateway](operations.md#one-gateway-for-every-client), on by default, listens on `127.0.0.1` only. Every request must carry the token from `runtime/<config>/gateway.json`, which is made fresh at each start and readable only by you. Requests whose `Host` or `Origin` is not local are refused, so a web page cannot reach the gateway.
+The [gateway](operations.md#one-gateway-for-every-client) is a remote MCP server that only your own computer can reach:
 
-Anyone who can read your files can read the token, as they could read your config. A client's project folder must be an existing absolute folder; logs and status show only its name. A gateway a client started resolves `${NAME}` from the config and the secrets file alone, so its values never depend on that client's shell.
+- It listens on `127.0.0.1` only, so the port does not answer on your network address.
+- Every request must carry the token in an `Authorization: Bearer` header. A request with no token, a wrong token or a token in the URL gets 401. The gateway offers no sign-in flow.
+- Requests whose `Host` or `Origin` is not local are refused, so a web page in your browser cannot reach the gateway.
+- Each refusal is logged with its reason and nothing else.
+
+The link is plain `http`, which never leaves the computer, so it needs no certificate.
+
+OneTool makes [the token](operations.md#the-token) itself: 32 random bytes in `runtime/<config>/token`, readable only by you. `onetool serve` refuses to start on a token file that others can read. The token is masked wherever secret values are, and it is never sent to an upstream server.
+
+Keep the token's value out of files you share. `onetool connect` prints an entry that reads it from the environment; paste the value from `--show-token` only into a config in your home folder. Anyone who can read your files can read the token, as they could read your config.
+
+A client ID in the URL is a label, not a credential: whoever holds the token may name any client. A client's project folder must be an existing absolute folder, inside `gateway.project_roots` when you set them; logs and status show only its name.
+
+The port is fixed, so agents can keep one URL. A program on your computer that binds the port before the gateway does would receive the token from every agent that connects. Starting the gateway at login narrows that window. If you suspect it happened, stop what holds the port, then [replace the token](operations.md#the-token).
 
 ## What OneTool never does
 

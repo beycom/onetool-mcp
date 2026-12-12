@@ -13,6 +13,7 @@ import socket
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager, suppress
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -515,13 +516,17 @@ class StartedServer:
 
 class BackendServer(FastMCP[Any]):
     """FastMCP's proxy forwards an upstream tools/list_changed and then calls this public
-    hook; OneTool also forgets the server's kept tool list, so the next use reads it again."""
+    hook; OneTool also forgets the server's kept tool list, so the next use reads it again,
+    and tells the gateway's other clients: this server's own notice reaches only the
+    request in flight, because it sits behind the catalog, not attached to the gateway."""
 
     backend: Backend
 
     async def notify_tools_changed(self) -> None:
         self.backend.forget_tools()
         await super().notify_tools_changed()
+        await self.backend.gateway.server.notify_tools_changed()
+        await self.backend.gateway.notify_sessions()
 
 
 class CachedProxyProvider(ProxyProvider):
@@ -583,6 +588,19 @@ class CachedProxyProvider(ProxyProvider):
         return [build(item) for item in backend.cached_listing(kind) or ()]
 
 
+@dataclass
+class Instance:
+    """One connection to a server: the gateway's own, or one project's or one client's."""
+
+    client: StatefulProxyClient[Any]
+    opened: float  # Wall-clock time it started
+    used: float  # Monotonic time of its last use
+    # A `client` instance's own working folder, removed when the instance closes.
+    folder: Path | None = None
+    # Its `on_close` command, run when it closes normally.
+    closer: Closer | None = None
+
+
 class Backend:
     def __init__(
         self,
@@ -632,18 +650,13 @@ class Backend:
             self.state = "error"
             self.last_error = self.loaded_config.server_errors[name]
         # One connection per instance: keyed None for the gateway's own, else by the caller's
-        # project folder or client ID, as the server's `share` says. Over stdio, one.
-        self.clients: dict[str | None, StatefulProxyClient[Any]] = {}
+        # project folder or client ID, as the server's `share` says.
+        self.instances: dict[str | None, Instance] = {}
         self.started = StartedServer(self)
-        self.used: dict[str | None, float] = {}  # Monotonic time of each instance's last use
-        self.opened: dict[str | None, float] = {}  # Wall-clock time each instance started
-        # Each `client` instance's own working folder, removed when the instance closes.
-        self.folders: dict[str | None, Path] = {}
-        # Each instance's `on_close` command, run when it closes normally.
-        self.closers: dict[str | None, Closer] = {}
         self.on_close_outcome: str | None = None  # The last one's: success, failure, timeout
         # Prompts, resources and templates last read from the server, by cache key.
         self.listings: dict[str, list[dict[str, Any]]] = {}
+        self.unlisted: set[str] = set()  # Kinds the cache file was read for and had none of
         proxy = BackendServer(
             name,
             providers=[CachedProxyProvider(self)],
@@ -668,7 +681,8 @@ class Backend:
 
     @property
     def client(self) -> StatefulProxyClient[Any] | None:
-        return self.clients.get(self.instance())
+        found = self.instances.get(self.instance())
+        return found.client if found is not None else None
 
     @property
     def connected(self) -> bool:
@@ -679,97 +693,118 @@ class Backend:
         return self.config.enabled if self.session_enabled is None else self.session_enabled
 
     def get_client(self) -> Any:
+        """The calling client's connection to this server, made on first use."""
         key = self.instance()
-        if key not in self.clients:
-            # ${ONETOOL_PROJECT}: the caller's project folder on a shared gateway, else the
-            # folder OneTool started in.
-            caller = self.gateway.identity.caller.get()
-            started = isinstance(self.config, HttpServer) and self.config.command is not None
-            config = self.loaded_config.resolve_server(
-                self.name,
-                project=caller.project if caller is not None else self.gateway.folder,
-                client=caller.id if caller is not None else self.gateway.client_id,
-                port=self.started.port() if started else None,
-            )
-            self.config = config
-            self.gateway.protection.refresh()
-            if isinstance(config, StdioServer):
-                env = child_env(config)
-                cwd, args = config.cwd, config.args
-                if key is not None and config.share == "project" and cwd is None:
-                    cwd = key  # The client's project folder
-                elif key is not None and config.share == "client":
-                    # Each client's own subfolder of `cwd`, or of runtime/<config>/work
-                    # without one, so instances never write over each other.
-                    base = Path(cwd) if cwd is not None else self.loaded_config.runtime / "work"
-                    folder = base / key
-                    folder.mkdir(parents=True, exist_ok=True)
-                    self.folders[key] = folder
-                    if cwd is not None:
-                        # An argument naming a file or folder in `cwd` still names it there.
-                        args = [
-                            str(Path(cwd, arg)) if arg and Path(cwd, arg).exists() else arg
-                            for arg in args
-                        ]
-                    cwd = str(folder)
-                target: dict[str, Any] = {
-                    "transport": "stdio",
-                    "command": config.command,
-                    "args": args,
-                    "cwd": cwd,
-                    "env": env,
-                }
-                if config.on_close is not None:
-                    self.closers[key] = Closer([config.command, *config.on_close], env, cwd)
-            else:
-                target = {"transport": "http", "url": config.url, "headers": config.headers}
-                if isinstance(config.auth, BasicAuth):
-                    target["headers"] = {**config.headers, "Authorization": config.auth.header()}
-                elif config.auth:
-                    oauth = LoginGuard(
-                        mcp_url=config.url,
-                        scopes=config.auth.scopes,
-                        token_storage=oauth_storage(self.name),
-                        callback_host=CALLBACK_HOST,
-                    )
-                    oauth.backend = self
-                    self.oauth = target["auth"] = oauth
-            # Public canonical conversion, with the one unsupported config option applied
-            # through the public transport. P10 proves both stderr and OAuth wiring.
-            transport = (
-                MCPConfig.from_dict({"mcpServers": {self.name: target}})
-                .mcpServers[self.name]
-                .to_transport()
-            )
-            if isinstance(transport, StdioTransport):
-                # A backend can print secrets or payloads. Do not retain raw startup stderr.
-                # Stand-in for a FastMCP gap: config conversion takes no stderr sink, so the
-                # public transport attribute is set after it. Upgrade check: a log_file
-                # option on StdioMCPServer.
-                transport.log_file = Path(os.devnull)
-            # A proxy client forwards the caller's HTTP headers by default, Authorization
-            # included. An upstream gets only its own entry's headers and login: the MCP
-            # authorization spec forbids passing a token on, and a shared gateway's bearer
-            # token must never leave OneTool.
-            client = MetadataClient(
-                transport,
-                timeout=config.timeout_seconds,
-                mode="auto",
-                forward_incoming_headers=False,
-            )
-            self.opened[key] = time.time()
-            client.observe = self.observe_metadata
-            if isinstance(config, HttpServer) and config.command is not None:
-                client.before = partial(self.started.ensure, config)
-            self.clients[key] = client
+        found = self.instances.get(key)
+        if found is None:
+            found = self.instances[key] = self.open_instance(key)
         # Stand-in for a FastMCP gap: new_stateful() keys sessions by the front connection,
         # which changes per request on 2026-07-28 connections, so an HTTP upstream
         # re-handshaked on every request and lost its session state. OneTool keys its own
         # persistent clients by instance instead. Upgrade check: delete it when
         # new_stateful() keeps one upstream session per client across 2026-07-28 requests.
-        # Only a registered client counts as used: expiry visits clients, not stray keys.
-        self.used[key] = time.monotonic()
-        return self.clients[key]
+        found.used = time.monotonic()
+        return found.client
+
+    def open_instance(self, key: str | None) -> Instance:
+        """One instance, not yet connected: its definition resolved for the caller, its
+        transport and its client."""
+        # ${ONETOOL_PROJECT}: the caller's project folder, which its URL names; without
+        # a listener, the folder OneTool started in.
+        caller = self.gateway.identity.caller.get()
+        started = isinstance(self.config, HttpServer) and self.config.command is not None
+        config = self.loaded_config.resolve_server(
+            self.name,
+            project=caller.project if caller is not None else self.gateway.folder,
+            client=caller.id if caller is not None else self.gateway.client_id,
+            port=self.started.port() if started else None,
+        )
+        self.config = config
+        self.gateway.protection.refresh()
+        folder, closer = None, None
+        if isinstance(config, StdioServer):
+            target, folder, closer = self.stdio_target(config, key)
+        else:
+            target = self.http_target(config)
+        # Public canonical conversion, with the one unsupported config option applied
+        # through the public transport. P10 proves both stderr and OAuth wiring.
+        transport = (
+            MCPConfig.from_dict({"mcpServers": {self.name: target}})
+            .mcpServers[self.name]
+            .to_transport()
+        )
+        if isinstance(transport, StdioTransport):
+            # A backend can print secrets or payloads. Do not retain raw startup stderr.
+            # Stand-in for a FastMCP gap: config conversion takes no stderr sink, so the
+            # public transport attribute is set after it. Upgrade check: a log_file
+            # option on StdioMCPServer.
+            transport.log_file = Path(os.devnull)
+        # A proxy client forwards the caller's HTTP headers by default, Authorization
+        # included. An upstream gets only its own entry's headers and login: the MCP
+        # authorization spec forbids passing a token on, and the gateway's bearer token
+        # must never leave OneTool.
+        client = MetadataClient(
+            transport,
+            timeout=config.timeout_seconds,
+            mode="auto",
+            forward_incoming_headers=False,
+        )
+        client.observe = self.observe_metadata
+        if isinstance(config, HttpServer) and config.command is not None:
+            client.before = partial(self.started.ensure, config)
+        return Instance(client, time.time(), time.monotonic(), folder, closer)
+
+    def stdio_target(
+        self, config: StdioServer, key: str | None
+    ) -> tuple[dict[str, Any], Path | None, Closer | None]:
+        """A started server's MCPConfig entry, with the instance's own working folder and
+        `on_close` command when it has them."""
+        env = child_env(config)
+        cwd, args = config.cwd, config.args
+        folder = None
+        if key is not None and config.share == "project" and cwd is None:
+            cwd = key  # The client's project folder
+        elif key is not None and config.share == "client":
+            # Each client's own subfolder of `cwd`, or of runtime/<config>/work without
+            # one, so instances never write over each other.
+            base = Path(cwd) if cwd is not None else self.loaded_config.runtime / "work"
+            folder = base / key
+            folder.mkdir(parents=True, exist_ok=True)
+            if cwd is not None:
+                # An argument naming a file or folder in `cwd` still names it there.
+                args = [
+                    str(Path(cwd, arg)) if arg and Path(cwd, arg).exists() else arg for arg in args
+                ]
+            cwd = str(folder)
+        target = {
+            "transport": "stdio",
+            "command": config.command,
+            "args": args,
+            "cwd": cwd,
+            "env": env,
+        }
+        closer = (
+            Closer([config.command, *config.on_close], env, cwd)
+            if config.on_close is not None
+            else None
+        )
+        return target, folder, closer
+
+    def http_target(self, config: HttpServer) -> dict[str, Any]:
+        """An HTTP server's MCPConfig entry, with its Basic header or its OAuth login."""
+        target: dict[str, Any] = {"transport": "http", "url": config.url, "headers": config.headers}
+        if isinstance(config.auth, BasicAuth):
+            target["headers"] = {**config.headers, "Authorization": config.auth.header()}
+        elif config.auth:
+            oauth = LoginGuard(
+                mcp_url=config.url,
+                scopes=config.auth.scopes,
+                token_storage=oauth_storage(self.name),
+                callback_host=CALLBACK_HOST,
+            )
+            oauth.backend = self
+            self.oauth = target["auth"] = oauth
+        return target
 
     def observe_metadata(self, client: Any) -> None:
         self.ready()  # An open connection is ready, whatever opened it.
@@ -875,10 +910,12 @@ class Backend:
     def cached_listing(self, kind: str) -> list[dict[str, Any]] | None:
         """A listing for a server that is not connected: kept, else cached (and kept),
         else None."""
-        if kind not in self.listings:
+        if kind not in self.listings and kind not in self.unlisted:
             data = self.cache.load(self.fingerprint())
             if data and data.get(kind) is not None:
                 self.listings[kind] = data[kind]
+            else:
+                self.unlisted.add(kind)  # Not read again for every list a client asks for.
         return self.listings.get(kind)
 
     async def read_listings(self) -> None:
@@ -1077,28 +1114,19 @@ class Backend:
         return True
 
     async def expire(self, idle: float) -> None:
-        """Close project and client instances unused for `idle` seconds: how the instances
-        of URL and `onetool execute` clients end, as only an attach client's departure is seen.
-        No instance closes while a call runs on it."""
+        """Close project and client instances unused for `idle` seconds: the only way they
+        end before the gateway does, as a client that leaves says nothing. No instance
+        closes while a call runs on it."""
         now = time.monotonic()
         busy = set(self.active.values())
         stale = [
             key
-            for key in self.clients
-            if key is not None and key not in busy and now - self.used.get(key, now) > idle
+            for key, instance in self.instances.items()
+            if key is not None and key not in busy and now - instance.used > idle
         ]
         for key in stale:
             await self.close_instance(key)
             log_event(self.gateway.logger, "server_instance_closed", server=self.name, kind="idle")
-
-    async def depart(self, client_id: str) -> None:
-        """Close the instance of a client that left, if this server gives each client
-        its own."""
-        if self.config.share == "client" and client_id in {*self.clients, *self.closers}:
-            await self.close_instance(client_id)
-            log_event(
-                self.gateway.logger, "server_instance_closed", server=self.name, kind="departed"
-            )
 
     async def close_client(self) -> None:
         """Close the calling client's instance."""
@@ -1107,28 +1135,25 @@ class Backend:
     async def close_instance(self, key: str | None) -> None:
         """Close one instance's connection, without raising: a server that failed to start
         or lost its connection has nothing left to close cleanly."""
-        client = self.clients.pop(key, None)
-        self.used.pop(key, None)
-        self.opened.pop(key, None)
-        folder = self.folders.pop(key, None)
-        closer = self.closers.pop(key, None)
+        instance = self.instances.pop(key, None)
+        if instance is None:
+            return
         with anyio.CancelScope(shield=True):
-            if client is not None:
-                try:
-                    async with asyncio.timeout(2):
-                        await client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
-                except Exception as exc:
-                    log_event(
-                        self.gateway.logger,
-                        "server_close_failed",
-                        level=logging.DEBUG,
-                        server=self.name,
-                        error_category=type(exc).__name__,
-                    )
-            if closer is not None:
+            try:
+                async with asyncio.timeout(2):
+                    await instance.client.close()  # type: ignore[no-untyped-call]  # Public, unannotated.
+            except Exception as exc:
+                log_event(
+                    self.gateway.logger,
+                    "server_close_failed",
+                    level=logging.DEBUG,
+                    server=self.name,
+                    error_category=type(exc).__name__,
+                )
+            if instance.closer is not None:
                 # After the connection, before the folder goes, in the instance's
                 # environment; the outcome alone is logged, never arguments or values.
-                self.on_close_outcome = await run_on_close(closer)
+                self.on_close_outcome = await run_on_close(instance.closer)
                 log_event(
                     self.gateway.logger,
                     "server_on_close",
@@ -1137,8 +1162,11 @@ class Backend:
                 )
             # The client's own subfolder, never the cwd itself; left alone when the same
             # client reopened its instance while this one closed, so it is in use again.
-            if folder is not None and self.folders.get(key) != folder:
-                await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+            reopened = self.instances.get(key)
+            if instance.folder is not None and (
+                reopened is None or reopened.folder != instance.folder
+            ):
+                await asyncio.to_thread(shutil.rmtree, instance.folder, ignore_errors=True)
 
     async def close(self) -> None:
         # A background re-read left running would reconnect this discarded backend.
@@ -1148,9 +1176,7 @@ class Backend:
         with anyio.CancelScope(shield=True):
             await asyncio.gather(*checks, return_exceptions=True)
         # At once: shutdown's cap must not run out on a few hung instances.
-        await asyncio.gather(
-            *(self.close_instance(key) for key in {*self.clients, *self.folders, *self.closers})
-        )
+        await asyncio.gather(*(self.close_instance(key) for key in tuple(self.instances)))
         with anyio.CancelScope(shield=True):
             await self.started.stop()
         self.state = "lazy" if self.config.enabled else "disabled"
@@ -1162,6 +1188,7 @@ class Backend:
         self.native_instructions = None
         self.capabilities.clear()
         self.listings.clear()
+        self.unlisted.clear()
         self.warnings.clear()
 
     def failure(self, exc: Exception) -> None:
@@ -1365,5 +1392,5 @@ class BackendCalls(Middleware):
         finally:
             backend.active.pop(task, None)
             backend.draining.discard(task)
-            if key in backend.used:
-                backend.used[key] = time.monotonic()  # Idle time counts from the call's end.
+            if (instance := backend.instances.get(key)) is not None:
+                instance.used = time.monotonic()  # Idle time counts from the call's end.

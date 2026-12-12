@@ -1,181 +1,23 @@
-"""Gateway-owned contracts through a real MCP stdio client and owned fixtures."""
+"""Gateway-owned contracts through a real MCP client and owned fixtures."""
 
 import asyncio
 import json
 import logging
-import os
-import re
-import socket
-import subprocess
-import sys
-import weakref
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import yaml
-from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
 from mcp import types as mt
-
-FIXTURE = Path(__file__).parent / "fixtures/fixture_server.py"
-# One place picks the MCP protocol era for every real-client test:
-# "auto" negotiates 2026-07-28 against OneTool, "legacy" pins the 2025-11-25 handshake.
-MODE: Any = os.environ.get("ONETOOL_TEST_MODE", "auto")
-
-
-def runtime_of(directory: Path, config: str = "config with spaces") -> Path:
-    """The runtime folder of a config in `directory`: runtime/<config file stem>/."""
-    return directory / "runtime" / config
-
-
-def config_yaml(data: dict[str, Any], *, shared: bool = False) -> str:
-    """A test config with sharing pinned: off unless the test shares, so no test starts a
-    background gateway it did not ask for. A `shared.enabled` in `data` wins."""
-    pinned = {"enabled": shared, **data.get("shared", {})}
-    return yaml.safe_dump({"version": 4, **data, "shared": pinned}, sort_keys=False)
-
-
-def stdio(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
-    args = [str(FIXTURE.resolve())]
-    if events:
-        args += ["--events", str(events)]
-    return {"command": sys.executable, "args": args, **overrides}
-
-
-@asynccontextmanager
-async def connected(
-    directory: Path, data: dict[str, Any], env: dict[str, str] | None = None
-) -> AsyncIterator[tuple[Client[Any], Path, Path]]:
-    directory.mkdir(exist_ok=True)
-    config = directory / "config with spaces.yaml"
-    config.write_text(config_yaml(data))
-    stderr = directory / "stderr.log"
-    transport = StdioTransport(
-        sys.executable,
-        ["-m", "onetool", "serve", "--config", str(config)],
-        env=env,
-        log_file=stderr,
-    )
-    try:
-        async with Client(transport, timeout=20, mode=MODE) as client:
-            yield client, config, stderr
-    finally:
-        await transport.close()
-
-
-@asynccontextmanager
-async def local(
-    directory: Path, data: dict[str, Any]
-) -> AsyncIterator[tuple[Client[Any], Path, None]]:
-    """The gateway `onetool serve` builds, reached in process instead of over stdio.
-
-    Same config loading, log sinks and redaction; only the transport differs. For contracts
-    that do not depend on the gateway process: its start-up, exit, signals, stdout, stderr
-    and environment stay with connected().
-    """
-    from onetool.config import load_for_serve
-    from onetool.gateway import build_gateway
-
-    directory.mkdir(exist_ok=True)
-    config = directory / "config with spaces.yaml"
-    config.write_text(config_yaml(data))
-    with build_gateway(load_for_serve(config)) as gateway:
-        async with Client(gateway.server, timeout=20, mode=MODE) as client:
-            yield client, config, None
-
-
-def plain_secrets(directory: Path, **values: str) -> None:
-    """A plain secrets.yaml beside connected()'s config, which serve reads: with the
-    config's env, the only source of ${NAME}."""
-    directory.mkdir(exist_ok=True)
-    (directory / "secrets.yaml").write_text(yaml.safe_dump(values))
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-@asynccontextmanager
-async def http_fixture(*args: str, script: Path = FIXTURE) -> AsyncIterator[int]:
-    """A fixture server over HTTP on a free loopback port, listening before this yields
-    its port; stopped on exit."""
-    port = free_port()
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(script),
-        "--port",
-        str(port),
-        *args,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        for _ in range(100):
-            try:
-                _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 0.1)
-                writer.close()
-                await writer.wait_closed()
-                break
-            except (OSError, TimeoutError):
-                assert process.returncode is None, "the HTTP fixture exited"
-                await asyncio.sleep(0.05)
-        else:
-            raise AssertionError("the HTTP fixture did not start")
-        yield port
-    finally:
-        process.terminate()
-        await asyncio.wait_for(process.wait(), 5)
-
-
-def gone(pid: int) -> bool:
-    """True when no process has this PID. Never signals on Windows, where kill terminates."""
-    if sys.platform == "win32":
-        import subprocess
-
-        listed = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True
-        )
-        return str(pid) not in listed.stdout
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    return False
-
-
-# The session each test client keeps, as an agent keeps the name its first result gave.
-KEPT: weakref.WeakKeyDictionary[Client[Any], str | None] = weakref.WeakKeyDictionary()
-
-
-async def execute(client: Client[Any], code: str, *, reset: bool = False, **kwargs: Any) -> Any:
-    """Run code as an agent that keeps its session: the client's first call opens one, and
-    later calls pass its issued name. With sessions off there is no name to keep."""
-    if client not in KEPT:
-        opened = await client.call_tool("execute", {"code": "pass"})
-        text = "".join(getattr(item, "text", "") for item in opened.content)
-        issued = re.search(r'pass session="([^"]+)"', text)
-        KEPT[client] = issued[1] if issued else None
-    session = KEPT[client]
-    arguments: dict[str, Any] = {"code": code}
-    if session is not None:
-        arguments["session"] = session
-    if reset:
-        arguments["reset"] = True
-    return await client.call_tool("execute", arguments, **kwargs)
-
-
-async def eventually(check: Any, seconds: float = 5) -> Any:
-    """Await `check()` until it returns a true value, polling every 50 ms for up to `seconds`;
-    for side effects that land in another process, instead of a fixed sleep."""
-    for _ in range(int(seconds / 0.05)):
-        if value := await check():
-            return value
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"condition not reached in {seconds:g} s")
+from support import (
+    FIXTURE,
+    connected,
+    eventually,
+    execute,
+    http_fixture,
+    local,
+    plain_secrets,
+    served,
+    stdio,
+)
 
 
 async def test_status_summary_is_the_default_and_full_keeps_the_report(tmp_path: Path) -> None:
@@ -191,7 +33,7 @@ async def test_status_summary_is_the_default_and_full_keeps_the_report(tmp_path:
             client, 'return [sorted(await ot.get_status()), "usage" in await ot.get_status("full")]'
         )
     assert summary is not None and full is not None
-    assert set(summary) == {"role", "state", "warnings", "last_failure", "servers", "session"}
+    assert set(summary) == {"gateway", "state", "warnings", "last_failure", "servers", "session"}
     assert summary["servers"]["alpha"] == {"share": "gateway", "state": "lazy"}
     assert {"sandbox", "runtime", "config", "usage"} <= set(full)
     assert len(json.dumps(summary)) * 4 < len(json.dumps(full))
@@ -410,26 +252,17 @@ async def test_upstream_notifications_reach_the_client_on_every_request(tmp_path
     async def on_log(message: Any) -> None:
         seen["log"] += 1
 
-    config = tmp_path / "config.yaml"
-    config.write_text(config_yaml({"servers": {"alpha": stdio()}}))
-    transport = StdioTransport(
-        sys.executable,
-        ["-m", "onetool", "serve", "--config", str(config)],
-        log_file=tmp_path / "stderr.log",
-    )
-    try:
-        async with Client(
-            transport, timeout=20, mode=MODE, message_handler=Handler(), log_handler=on_log
-        ) as client:
-            for request in range(1, 3):
-                await client.call_tool("alpha_notify", {})
+    async with (
+        served(tmp_path, {"servers": {"alpha": stdio()}}) as gateway,
+        gateway.client(message_handler=Handler(), log_handler=on_log) as client,
+    ):
+        for request in range(1, 3):
+            await client.call_tool("alpha_notify", {})
 
-                async def delivered(count: int = request) -> bool:
-                    return seen == {"log": count, "changed": count}
+            async def delivered(count: int = request) -> bool:
+                return seen == {"log": count, "changed": count}
 
-                await eventually(delivered)
-    finally:
-        await transport.close()
+            await eventually(delivered)
 
 
 async def test_execute_lists_only_the_servers_its_code_names(tmp_path: Path) -> None:
@@ -573,7 +406,7 @@ def test_instance_expiry_survives_a_failure_and_runs_again() -> None:
         rounds.append("sessions")
 
     model = SimpleNamespace(
-        shared=SimpleNamespace(instance_idle_seconds=0.02),
+        gateway=SimpleNamespace(instance_idle_seconds=0.02),
         session=SimpleNamespace(idle_seconds=60),
     )
     fake = SimpleNamespace(

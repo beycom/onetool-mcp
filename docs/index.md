@@ -109,7 +109,7 @@ Variables survive between calls, so the agent fetches once and keeps working.
 
 ### :material-database: Large results on disk
 
-A 1 MB result comes back as a 2,438-byte receipt with a handle to grep, slice or query.
+A 1 MB result comes back as a 2,442-byte receipt with a handle to grep, slice or query.
 
 </div>
 
@@ -165,7 +165,7 @@ Type `__ot` and the code or the tools to use. The agent runs it in one `execute`
 
 ### :material-share-variant: One gateway for every agent
 
-Sharing is on by default. Agents attach to one background gateway, so servers start once rather than once per agent, and browser servers still give each agent its own session.
+One gateway runs on your computer and every agent connects to its URL, as to any remote MCP server. Servers start once rather than once per agent, and browser servers still give each agent its own session.
 
 [:octicons-arrow-right-24: Run OneTool](learn/operations.md#one-gateway-for-every-client)
 
@@ -183,12 +183,12 @@ Every Python, JSON and YAML example in these docs runs in the test suite against
 
 ## Get started
 
-4.0.0rc1 builds from the checkout on macOS; the quickstart shows how. Then write a config, check it, connect Claude Code and install the `ot` skill:
+4.0.0rc1 builds from the checkout on macOS; the quickstart shows how. Then write a config, start the gateway, connect your agents and install the `ot` skill:
 
 ```sh
 onetool init                 # write .onetool/onetool.yaml
-onetool check-config         # validate it without starting anything
-claude mcp add ot -- onetool serve --config "$PWD/.onetool/onetool.yaml"
+onetool start                # run the gateway in the background
+onetool connect              # print the URL and header to give each agent
 npx skills add beycom/onetool-mcp --skill ot
 ```
 

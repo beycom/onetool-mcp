@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastmcp import Client
-from test_gateway import MODE, config_yaml, execute, local, plain_secrets, stdio
+from support import MODE, config_yaml, execute, local, plain_secrets, started, stdio
 
 WEB = '''"""Web helpers."""
 import re
@@ -100,12 +100,11 @@ async def test_refused_loads_run_nothing(tmp_path: Path, code: str, message: str
 
 def test_a_load_without_a_session_works_for_that_run(tmp_path: Path) -> None:
     folder(tmp_path)
-    config = tmp_path / "onetool.yaml"
-    config.write_text(config_yaml({"servers": {"alpha": stdio()}}))
-    command = [sys.executable, "-m", "onetool", "execute", "--config", str(config), "-c"]
-    loaded = subprocess.run(
-        [*command, 'helpers.load("web")\nreturn plus(1)'], capture_output=True, text=True
-    )
+    with started(tmp_path, {"servers": {"alpha": stdio()}}) as config:
+        command = [sys.executable, "-m", "onetool", "execute", "--config", str(config), "-c"]
+        loaded = subprocess.run(
+            [*command, 'helpers.load("web")\nreturn plus(1)'], capture_output=True, text=True
+        )
     assert loaded.returncode == 0 and loaded.stdout.strip() == "2", loaded.stderr
 
 

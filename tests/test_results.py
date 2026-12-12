@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
-from test_gateway import connected, execute, local, runtime_of, stdio
+from support import connected, execute, local, runtime_of, stdio
 
 from onetool.results import ResultFiles, encoded
 
@@ -88,7 +88,7 @@ async def test_cancelled_query_keeps_worker_slot_until_real_completion(
 
     import yaml
     from fastmcp import Client
-    from test_gateway import execute, stdio
+    from support import execute, stdio
 
     from onetool.config import load_config
     from onetool.diagnostics import Identity, Redactor

@@ -429,9 +429,13 @@ class Discovery:
         """Find tools by task, as the search tool does; each hit has its exact call line."""
         start = time.monotonic()
         tools = list((await self.read_all_tools()).values())
+        # Every tool's words, so a read-only search does not drop the others' from the
+        # cache the next search reuses.
+        documents = self.texts(tools)
         if read_only:
-            tools = [tool for tool in tools if "read_only" in marks(tool)]
-        hits = rank(tools, self.texts(tools), query)
+            kept = [i for i, tool in enumerate(tools) if "read_only" in marks(tool)]
+            tools, documents = [tools[i] for i in kept], [documents[i] for i in kept]
+        hits = rank(tools, documents, query)
         # Hit count and time only: a query can hold private words.
         log_event(
             self.gateway.logger,
@@ -479,10 +483,6 @@ class Discovery:
 
         if not query:
             data: dict[str, Any] = {
-                # Where this runs; onetool_get_status has the full connected and running view.
-                "gateway": None
-                if gateway.shared is None
-                else {"role": "shared", "clients": len(gateway.shared.presence.clients)},
                 "servers": overview(),
                 "usage": gateway.call_form(),
                 "rules": gateway.config.model.help_rules,

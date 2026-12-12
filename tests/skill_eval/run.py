@@ -19,12 +19,16 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -60,8 +64,11 @@ def gateway_config(directory: Path) -> Path:
         "orders": "Customer orders",
         "billing": "Invoices and payments",
     }
-    # A private gateway: a shared one would outlive each run by its idle time.
-    lines = ["version: 4", "shared:", "  enabled: false", "servers:"]
+    # A gateway of its own per run, on a free port, so runs side by side never meet.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    lines = ["version: 4", "gateway:", f"  port: {port}", "servers:"]
     for name, spec in servers.items():
         lines += [
             f"  {name}:",
@@ -73,6 +80,36 @@ def gateway_config(directory: Path) -> Path:
     path = directory / "onetool.yaml"
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+@contextmanager
+def served(config: Path) -> Iterator[tuple[str, str]]:
+    """Run `onetool serve` for the config until the block ends: its URL and token."""
+    found = re.search(r"^  port: (\d+)", config.read_text(), re.M)
+    assert found, config
+    port = int(found[1])
+    command = [sys.executable, "-m", "onetool", "serve", "--config", str(config)]
+    with (config.parent / "gateway.log").open("wb") as log:
+        gateway = subprocess.Popen(
+            command, cwd=config.parent, stdin=subprocess.DEVNULL, stdout=log, stderr=log
+        )
+    try:
+        for _ in range(600):
+            if gateway.poll() is not None:
+                raise RuntimeError(f"the gateway did not start; see {config.parent}/gateway.log")
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.05)
+        token = (config.parent / "runtime" / config.stem / "token").read_text().strip()
+        yield f"http://127.0.0.1:{port}/mcp", token
+    finally:
+        gateway.terminate()
+        try:
+            gateway.wait(30)
+        except subprocess.TimeoutExpired:
+            gateway.kill()
+            gateway.wait()
 
 
 def run(
@@ -91,24 +128,29 @@ def run(
         name = re.search(r"^name: (\S+)", (skill / "SKILL.md").read_text(), re.M)
         assert name, skill
         shutil.copytree(skill, cwd / ".claude/skills" / name.group(1))
-    gateway = {
-        "type": "stdio",
-        "command": sys.executable,
-        "args": ["-m", "onetool", "serve", "--config", str(gateway_config(run_dir))],
-    }
-    mcp = run_dir / "mcp.json"
-    mcp.write_text(json.dumps({"mcpServers": {"onetool": gateway}}))
     prompt = body(HERE / "cases" / case / "prompt.md")
+    mcp = run_dir / "mcp.json"
     command = ["claude", "-p", prompt, "--mcp-config", str(mcp), "--strict-mcp-config"]
     command += ["--output-format", "stream-json", "--verbose", "--max-turns", "30"]
     command += ["--allowedTools", *TOOLS]
     if model:
         command += ["--model", model]
-    started = time.time()
-    done = subprocess.run(
-        command, cwd=cwd, capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL
-    )
-    seconds = round(time.time() - started, 1)
+    with served(gateway_config(run_dir)) as (url, token):
+        # The entry `onetool connect` describes: the token comes from the environment.
+        header = {"Authorization": "Bearer ${ONETOOL_TOKEN}"}
+        entry = {"type": "http", "url": url, "headers": header}
+        mcp.write_text(json.dumps({"mcpServers": {"onetool": entry}}))
+        started = time.time()
+        done = subprocess.run(
+            command,
+            cwd=cwd,
+            env={**os.environ, "ONETOOL_TOKEN": token},
+            capture_output=True,
+            text=True,
+            timeout=900,
+            stdin=subprocess.DEVNULL,
+        )
+        seconds = round(time.time() - started, 1)
     (run_dir / "transcript.jsonl").write_text(done.stdout)
     calls, results, final = parse(done.stdout)
     answer = str(final.get("result") or "")

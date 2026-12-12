@@ -134,6 +134,9 @@ class ToolNames(Transform):
         self.backend = backend
         self.original: dict[str, str] = {}  # final name -> upstream name, from the last list
         self.admitted: set[str] = set()
+        # final name -> the server's tool and what `admit` made of it, so a call does not
+        # filter, curate and rename its tool again. Emptied by every list.
+        self.kept: dict[str, tuple[Tool, Tool | None]] = {}
 
     def record_names(self, upstream: Sequence[str]) -> dict[str, str]:
         """{upstream: final}: rename by the published name, then clean."""
@@ -185,6 +188,7 @@ class ToolNames(Transform):
     def apply(self, tools: Sequence[Tool]) -> list[Tool]:
         """Rename, clean, filter and curate, on a list from the server or the cache."""
         config = self.backend.config
+        self.kept.clear()
         final = self.record_names([tool.name for tool in tools])
         self.backend.upstream_count = len(tools)
         used: set[str] = set()
@@ -249,7 +253,12 @@ class ToolNames(Transform):
         if original is None:
             return None
         tool = await call_next(original, version=version)
-        return None if tool is None else self.admit(tool, name, set())
+        if tool is None:
+            return None
+        kept = self.kept.get(name)
+        if kept is None or kept[0] is not tool:
+            kept = self.kept[name] = (tool, self.admit(tool, name, set()))
+        return kept[1]
 
 
 def dot_callable(server: str, member: str) -> bool:

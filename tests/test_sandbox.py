@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 import yaml
 from fastmcp.exceptions import ToolError
-from test_gateway import connected, eventually, execute, local, stdio
+from support import connected, eventually, execute, local, stdio
 
 from onetool.preflight import prepare
 from onetool.results import safe_value

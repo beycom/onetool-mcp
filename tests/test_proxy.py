@@ -5,8 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp import types as mt
-from test_gateway import connected, execute, stdio
-from test_names import dispatched, vendor
+from support import connected, dispatched, execute, stdio, vendor
 
 OWN = {"search", "help", "check", "execute"}
 

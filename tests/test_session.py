@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import yaml
 from pydantic_monty import AsyncMonty, MontyRuntimeError
-from test_gateway import connected, eventually, execute, gone, stdio
+from support import connected, eventually, execute, gone, stdio
 
 from onetool.session import PythonSession, hold
 

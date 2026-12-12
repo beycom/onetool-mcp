@@ -45,6 +45,8 @@ class Catalog(Provider):
     async def _list_tools(self) -> Sequence[Tool]:
         if not self.live_request() or self.gateway.prompt_or_resource.get():
             return []
+        if (tool := self.gateway.dispatching.get()) is not None:
+            return [tool]  # See Execution.call_tool.
         scope = self.gateway.catalog_scope.get()
         backends = [
             backend

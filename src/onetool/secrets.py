@@ -20,7 +20,10 @@ IDENTITY = "secrets-identity"
 FILE_ID = "_onetool_identity"
 PREFIX = "age1enc:"
 MISSING_OWN = {
-    PROJECT: f"${{{PROJECT}}} needs the client's project folder, and this client sent none",
+    PROJECT: (
+        f"${{{PROJECT}}} needs the client's project folder, and this client's URL names none; "
+        "onetool connect --project prints a URL that does"
+    ),
     CLIENT: f"${{{CLIENT}}} needs a client ID",
     PORT: f"${{{PORT}}} needs a started HTTP server",
 }
@@ -146,10 +149,13 @@ class Variables:
         self.own: dict[str, str] = {}
 
     def shared_only(self, template: str) -> bool:
-        """The template has references, and each one comes from the config's own env."""
+        """The template has references, and each one comes from the config's own env or
+        is one of OneTool's own names: a project folder, a client ID and a port are no
+        credentials, and a mask for each client would grow for the gateway's life."""
         names = [match.group(1) for match in REFERENCE.finditer(template)]
         return bool(names) and all(
-            name in self.shared and name not in self.values for name in names
+            name in OWN_VARIABLES or (name in self.shared and name not in self.values)
+            for name in names
         )
 
     def check_missing(self) -> None:

@@ -79,8 +79,8 @@ class ArgumentCuration(StrictModel):
 
 Mode = Literal["code", "proxy"]
 Listing = Literal["compact", "full", "name"]
-# How a shared gateway splits a server: one instance for everyone, per project folder, or
-# per client. Over stdio, with one client, every scope is one instance.
+# How the gateway splits a server: one instance for everyone, per project folder, or per
+# client.
 Share = Literal["gateway", "project", "client"]
 # OneTool's own references, filled per server instance: the client's project folder, the
 # client's ID, and a free port for a started HTTP server.
@@ -375,15 +375,14 @@ class SessionConfig(StrictModel):
     max_sessions: Annotated[int, Field(ge=1, le=256)] = 16
 
 
-class SharedConfig(StrictModel):
-    """A shared gateway: whether `serve` uses one, which project folders clients may name,
-    how long a project or client instance of a server may sit idle before it is closed, and
-    how long the gateway runs after its last client leaves."""
+class GatewayConfig(StrictModel):
+    """How `onetool serve` listens and treats its clients: the port on 127.0.0.1, which
+    project folders clients may name, and how long a project or client instance of a
+    server may sit idle before it is closed."""
 
-    enabled: bool = True
+    port: Annotated[int, Field(ge=1024, le=65535)] = 8767
     project_roots: Annotated[list[str], Field(min_length=1)] | None = None
     instance_idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 1800
-    gateway_idle_seconds: Annotated[float, Field(gt=0, le=86400, allow_inf_nan=False)] = 600
 
 
 class UsageConfig(StrictModel):
@@ -461,7 +460,7 @@ OWN_TOOLS = (
 )
 
 
-class GatewayConfig(StrictModel):
+class Config(StrictModel):
     env: dict[str, Text] = Field(default_factory=dict)
     # The call form uses a made-up server, `foo`, and says so: a config name made the text
     # depend on server order and `enabled`, and the server lines give the real names.
@@ -503,7 +502,7 @@ class GatewayConfig(StrictModel):
     session: SessionConfig = Field(default_factory=SessionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
-    shared: SharedConfig = Field(default_factory=SharedConfig)
+    gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     llm: LlmConfig | None = None
     ot_util: UtilConfig = Field(default_factory=UtilConfig)
 
@@ -702,7 +701,7 @@ def runtime_folder(path: Path) -> Path:
 @dataclass(frozen=True)
 class LoadedConfig:
     path: Path
-    model: GatewayConfig
+    model: Config
     env_names: frozenset[str]
     secret_values: tuple[str, ...]
     variables: Variables | None = None
@@ -940,7 +939,7 @@ def load_config(
     composed = compose(path)
     document = composed.document
     try:
-        model = GatewayConfig.model_validate(document)
+        model = Config.model_validate(document)
     except ValidationError as exc:
         raise _schema_error(exc, composed.location) from None
 
@@ -1003,13 +1002,13 @@ def load_config(
         folder = composed.origin(("logging", "file")).parent if declared else path.parent
         where = f"{composed.location(('logging', 'file'))} logging.file"
         logging = logging.model_copy(update={"file": _path(logging.file, folder, where)})
-    shared = model.shared
-    if shared.project_roots is not None:
-        folder = composed.origin(("shared", "project_roots")).parent
-        where = f"{composed.location(('shared', 'project_roots'))} shared.project_roots"
-        roots = [_path(root, folder, where) for root in shared.project_roots]
-        shared = shared.model_copy(update={"project_roots": roots})
-    model = model.model_copy(update={"servers": resolved, "logging": logging, "shared": shared})
+    serving = model.gateway
+    if serving.project_roots is not None:
+        folder = composed.origin(("gateway", "project_roots")).parent
+        where = f"{composed.location(('gateway', 'project_roots'))} gateway.project_roots"
+        roots = [_path(root, folder, where) for root in serving.project_roots]
+        serving = serving.model_copy(update={"project_roots": roots})
+    model = model.model_copy(update={"servers": resolved, "logging": logging, "gateway": serving})
     return LoadedConfig(
         path,
         model,
@@ -1028,7 +1027,7 @@ def load_config(
 _KEYS = {
     key
     for model in (
-        GatewayConfig,
+        Config,
         StdioServer,
         HttpServer,
         ToolCuration,
@@ -1036,7 +1035,7 @@ _KEYS = {
         LoggingConfig,
         Execution,
         SessionConfig,
-        SharedConfig,
+        GatewayConfig,
         UsageConfig,
         UtilConfig,
         OAuthConfig,
@@ -1089,7 +1088,7 @@ def runnable(command: str) -> bool:
     return shutil.which(command) is not None
 
 
-def warnings(model: GatewayConfig) -> list[str]:
+def warnings(model: Config) -> list[str]:
     """Settings that load but will not do what they seem to: for check-config."""
     found = []
     if "mode" in model.model_fields_set and model.mode == "code":

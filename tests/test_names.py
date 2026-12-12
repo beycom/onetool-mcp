@@ -2,26 +2,10 @@
 
 import json
 from pathlib import Path
-from typing import Any
 
-from test_gateway import eventually, execute, local, stdio
+from support import calls, dispatched, eventually, execute, local, stdio, vendor
 
 from onetool.names import aliases, clean, rename, split, unprefixed
-
-
-def vendor(events: Path | None = None, **overrides: Any) -> dict[str, Any]:
-    """The vendor fixture, with the one rule that drops its `acme_` prefix unless overridden."""
-    server = stdio(events, **{"rename_tools": {"acme_*": "*"}, **overrides})
-    server["args"] = [*server["args"], "--vendor"]
-    return server
-
-
-def calls(events: Path) -> list[str]:
-    return [json.loads(line)["event"] for line in events.read_text().splitlines()]
-
-
-def dispatched(events: Path) -> list[str]:
-    return [event for event in calls(events) if event.startswith("call:")]
 
 
 def test_clean_rules() -> None:

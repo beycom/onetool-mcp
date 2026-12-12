@@ -14,6 +14,8 @@
 
 OneTool V4 is a small MCP gateway: one YAML file, upstream MCP servers proxied through FastMCP, and Python orchestration through FastMCP CodeMode. It owns no tool packs. Specific capabilities belong in the owner's helper files, not in OneTool.
 
+OneTool serves MCP over HTTP only: one long-running gateway per config on `127.0.0.1` (`onetool start`), which every agent reaches by URL and bearer token (`onetool connect`). There is no stdio transport, per-session process, auto-start or idle exit, and nothing specific to one agent.
+
 Work is tracked as planning records under `planning/features`: ready to build, backlog (on hold, ideas, parking lot) and done. Read the record that owns a change before making it, and log its evidence beside it. Keep POC scripts in the ignored `planning/tmp`.
 
 4.0 targets macOS only. Do not build, test or fix for Windows or Linux before the 4.0 release, and do not treat them as release gates.

@@ -59,8 +59,12 @@ class Protection:
         masks = set(self.gateway.config.secret_values)
         for snapshot in snapshots:
             masks.update(snapshot.masks)
-        self.redact.values = tuple(sorted(masks, key=len, reverse=True))
         protected = {secret for snapshot in snapshots for secret in snapshot.protected}
+        if self.gateway.listener is not None:
+            # The gateway's own bearer token is a secret like any other.
+            masks.add(self.gateway.listener.token)
+            protected.add(self.gateway.listener.token)
+        self.redact.values = tuple(sorted(masks, key=len, reverse=True))
         self.protector.values = tuple(sorted(protected, key=len, reverse=True))
 
     def protect_value(self, value: Any) -> Any:

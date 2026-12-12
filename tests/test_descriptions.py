@@ -3,8 +3,7 @@
 import json
 from pathlib import Path
 
-from test_gateway import execute, local, stdio
-from test_names import vendor
+from support import execute, local, stdio, vendor
 
 WRITTEN = "Find pages by plain words. Never pass a regular expression."
 

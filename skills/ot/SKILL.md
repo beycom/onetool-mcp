@@ -138,7 +138,7 @@ onetool execute -c 'return await alpha.add(a=2, b=3)'
 onetool execute --session work -c 'total = await alpha.add(a=2, b=3)'   # names kept for the next --session work call
 ```
 
-Without `--session`, every call starts with no names and calls run side by side; pass `--session` only to keep names between calls. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a shared gateway that cannot be reached. Prefer the MCP tools when you have them. `execute` uses the user's shared gateway, starting it when none runs; with sharing turned off, each call starts OneTool and its servers, which takes seconds. `search` and `info` start nothing: with no gateway running they answer from the saved tool lists. `onetool info` shows the servers and tools, as the `help` tool does, and `onetool status` shows what is connected and running.
+Without `--session`, every call starts with no names and calls run side by side; pass `--session` only to keep names between calls. Exit 1 is a tool or Python error, 2 a usage or config error and 3 a gateway that is not running, refuses the call or cannot be reached. Prefer the MCP tools when you have them. The commands use the user's running gateway and never start one. If `execute` says no gateway runs, ask the user to run `onetool start` rather than starting it yourself: a gateway started from your shell would keep your shell's environment and limits for every agent. `search` and `info` still answer with no gateway running, from the saved tool lists. `onetool info` shows the servers and tools, as the `help` tool does, and `onetool status` shows what is connected and running.
 
 ## Two rules
 

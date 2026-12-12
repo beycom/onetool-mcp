@@ -13,10 +13,11 @@ import json
 import os
 import re
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
@@ -166,6 +167,10 @@ class Usage:
         # retained days; entries outside the window are dropped on every read.
         self.finished: dict[Path, tuple[int, int, Tally]] = {}
         self.reading = asyncio.Lock()
+        # Today's file, kept open: a record is one write, not a folder check, an open and
+        # a close on the event loop that serves every client.
+        self.day: date | None = None
+        self.stream: IO[str] | None = None
 
     @property
     def settings(self) -> Any:
@@ -191,14 +196,24 @@ class Usage:
         day = utc_day(now)
         path = self.day_file(day)
         try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(record) + "\n")
+            if self.stream is None or day != self.day:
+                self.close()
+                self.folder.mkdir(parents=True, exist_ok=True)
+                # Line-buffered: each record reaches the file as its one append.
+                self.stream, self.day = path.open("a", encoding="utf-8", buffering=1), day
+            self.stream.write(json.dumps(record) + "\n")
             self.warning = None
         except OSError as exc:
+            self.close()  # The next record opens the file again.
             self.warning = f"usage counts not saved: {type(exc).__name__} at {path}"
         if day != self.pruned:
             self.prune(day)
+
+    def close(self) -> None:
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            with suppress(OSError):
+                stream.close()
 
     def prune(self, today: date | None = None) -> None:
         """Delete day files older than the retention window. Other names are never touched;

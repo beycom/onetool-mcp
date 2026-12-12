@@ -8,6 +8,7 @@ import platform
 import sys
 import time
 from datetime import UTC, datetime
+from functools import cached_property
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -20,11 +21,15 @@ from onetool.config import HttpServer
 from onetool.discovery import compact
 from onetool.names import UTILS, matches, unprefixed
 from onetool.sandbox import UNSUPPORTED
-from onetool.shared import STALE_CONFIG, config_hash
+from onetool.serving import STATUS_CLIENT, config_hash
 
+STALE_CONFIG = (
+    "the config changed since the gateway started; call onetool_reload, or restart the "
+    "gateway with onetool stop, then onetool start"
+)
 # The status summary: what is connected and what is running. `full` adds sandbox limits,
 # runtime versions, config settings and usage.
-SUMMARY = ("role", "gateway", "state", "warnings", "last_failure", "servers", "llm")
+SUMMARY = ("gateway", "state", "warnings", "last_failure", "servers", "llm")
 SERVER_SUMMARY = ("share", "state", "instances", "last_on_close", "last_error")
 
 if TYPE_CHECKING:
@@ -35,6 +40,12 @@ if TYPE_CHECKING:
 class Status:
     def __init__(self, gateway: Gateway):
         self.gateway = gateway
+
+    @cached_property
+    def versions(self) -> dict[str, str]:
+        # Read once, on the first report: each lookup parses a package's metadata file,
+        # and they were most of the time a status summary took.
+        return {name: version(name) for name in ("fastmcp", "mcp")}
 
     def proxy_warnings(self) -> list[str]:
         proxied = self.gateway.listing.proxied()
@@ -103,7 +114,7 @@ class Status:
                     {
                         "transport": backend.config.transport,
                         "share": backend.config.share,
-                        # One per project or client using the server, on a shared gateway.
+                        # One per project or client using the server.
                         "instances": self.instances(backend),
                         "last_on_close": backend.on_close_outcome,
                         "configured_enabled": backend.config.enabled,
@@ -133,15 +144,15 @@ class Status:
 
         A stdio server's process ID is not shown: FastMCP's stdio transport keeps it
         private."""
-        shared = self.gateway.shared is not None
-        idle = self.gateway.config.model.shared.instance_idle_seconds
+        expires = self.gateway.listener is not None
+        idle = self.gateway.config.model.gateway.instance_idle_seconds
         now, clock = time.time(), time.monotonic()
         started = backend.started.process
         listed = []
-        for key, client in backend.clients.items():
+        for key, instance in backend.instances.items():
+            client, used = instance.client, instance.used
             if not client.is_connected():
                 continue
-            used = backend.used.get(key, clock)
             owner = Path(key).name if key and backend.config.share == "project" else key
             transport = client.transport
             session = (
@@ -157,10 +168,10 @@ class Status:
                     if isinstance(backend.config, HttpServer) and started is not None
                     else None,
                     "session": session[:8] if session else None,
-                    "started": stamp(backend.opened[key]) if key in backend.opened else None,
+                    "started": stamp(instance.opened),
                     "last_used": stamp(now - (clock - used)),
                     "idle_close_in_seconds": max(0, round(idle - (clock - used)))
-                    if shared and key is not None
+                    if expires and key is not None
                     else None,
                 }
             )
@@ -184,8 +195,8 @@ class Status:
             warnings.append("the listed tools changed; reconnect the client to see them")
         if self.gateway.usage.warning:
             warnings.append(self.gateway.usage.warning)
-        shared = self.gateway.shared
-        if shared is not None and shared.config_hash != config_hash(self.gateway.config):
+        listener = self.gateway.listener
+        if listener is not None and listener.config_hash != config_hash(self.gateway.config):
             warnings.append(STALE_CONFIG)
         # A server not used yet is not a problem; only a failure or a missing login is.
         troubled = [
@@ -214,8 +225,7 @@ class Status:
             },
             "runtime": {
                 "onetool": __version__,
-                "fastmcp": version("fastmcp"),
-                "mcp": version("mcp"),
+                **self.versions,
                 "python": platform.python_version(),
                 "os": platform.system(),
                 "architecture": platform.machine(),
@@ -259,42 +269,36 @@ class Status:
                 **({"base_url_host": urlsplit(llm.base_url).hostname} if llm.base_url else {}),
             }
         # What is connected and what runs comes first; limits and settings follow.
-        running: dict[str, Any] = {"role": "private" if self.gateway.shared is None else "shared"}
-        if self.gateway.shared is not None:
-            running["gateway"] = self.shared_status()
+        running = {"gateway": self.gateway_status()} if self.gateway.listener is not None else {}
         first = ("state", "warnings", "last_failure", "servers")
         data = {**running, **{key: data[key] for key in first}, **data}
         return cast(dict[str, Any], self.gateway.protection.protect_value(data))
 
-    def shared_status(self) -> dict[str, Any]:
-        """The shared gateway: where it runs, and the clients connected to it now. A client
-        that connects by URL or through `onetool execute` is listed only while a request of
-        its is open."""
-        shared = self.gateway.shared
-        assert shared is not None
-        presence = shared.presence
-        callers = self.gateway.identity.callers
-        connected = presence.clients
-        caller = self.gateway.identity.caller.get()
-        idle_in = presence.idle_exit_in(caller.id if caller is not None else None)
+    def gateway_status(self) -> dict[str, Any]:
+        """Where the gateway runs, and each client whose last request was within
+        `gateway.instance_idle_seconds`: a client that leaves says nothing, so recent
+        requests are what "connected" means. `onetool status` itself is not listed."""
+        listener = self.gateway.listener
+        assert listener is not None
+        recent = time.time() - self.gateway.config.model.gateway.instance_idle_seconds
         return {
             "pid": os.getpid(),
-            "url": shared.url,
+            "url": listener.url,
             "version": __version__,
-            "started": stamp(shared.started),
-            "auto_started": shared.auto_started,
+            "started": stamp(listener.started),
             "clients": [
                 {
-                    "id": client,
-                    "client": caller.name if caller else None,
-                    "project": caller.project_name if caller else None,
-                    "since": stamp(caller.since) if caller else None,
-                    "last_request": stamp(caller.last) if caller else None,
+                    "id": caller.id,
+                    "source": caller.source,
+                    "client": caller.name,
+                    "protocol": caller.protocol,
+                    "project": caller.project_name,
+                    "since": stamp(caller.since),
+                    "last_request": stamp(caller.last),
                 }
-                for client in connected
-                for caller in [callers.get(client)]
+                for caller in self.gateway.identity.callers.values()
+                if caller.id != STATUS_CLIENT and caller.last >= recent
             ],
-            "idle_exit_in_seconds": None if idle_in is None else round(idle_in),
         }
 
 

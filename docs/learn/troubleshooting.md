@@ -2,7 +2,7 @@
 
 Find what you see below, then follow the fix. For anything about servers, the first move is the same: call `help` or `onetool_get_status` and read the server's state and last error. Neither connects to anything, so both are safe to call while a server is failing.
 
-## OneTool won't start
+## The gateway won't start
 
 Run `onetool check-config`. It reports every problem in one run, each with its file, line and key:
 
@@ -13,7 +13,25 @@ Run `onetool check-config`. It reports every problem in one run, each with its f
 
 It also warns about a command it cannot find on this computer and a server named like a Python builtin. It never prints a rejected value. Given a client's `mcpServers` file by mistake, it says so; copy those servers into [`servers:`](servers.md).
 
-When the gateway itself fails, it prints `gateway failed:` with the error type and a redacted message. The [exit code](../reference/cli.md#exit-codes) says whether it was the config (2) or something at run time (1).
+When the gateway itself fails, `onetool serve` prints `gateway failed:` with the error type and a redacted message, and `onetool start` prints why the gateway did not start. The [exit code](../reference/cli.md#exit-codes) says whether it was the config (2) or something at run time (1).
+
+| Message | What to do |
+| --- | --- |
+| `port 8767 on 127.0.0.1 is in use` | Run `onetool status`. If it shows this config's gateway, it is already running. Otherwise another program holds the port: set `gateway.port` to another one, then give your agents the new URL. |
+| `refused this config's token` | Another config's gateway holds the port, or the token file changed since this config's gateway started. Give one config another `gateway.port`. If the token file was deleted, stop the old gateway by the process ID in its log (`pid=`), then run `onetool start`. |
+| `can be read by other users` | The token file's mode lets others read it. Run `chmod 600` on the file the message names. |
+
+## An agent can't connect
+
+| The agent reports | Why | What to do |
+| --- | --- | --- |
+| Connection refused | No gateway runs | Run `onetool start`, then reconnect the server in the agent. |
+| HTTP 401 | The agent sent no token or the wrong one. An agent that did not start from your shell has no `ONETOOL_TOKEN`, and a rotated token is old in every open shell. | Start the agent from a new shell, or give it the value from `onetool connect --show-token`. |
+| HTTP 403 or 421 | The request's `Origin` or `Host` is not local | Use the URL as `onetool connect` prints it, with `127.0.0.1` or `localhost`. |
+| Session not found, after a gateway restart | A client on protocol 2025-11-25 or older held a session that is gone | Reconnect the server in the agent. |
+| `invalid client ID` | The `?client=` value has a character other than letters, digits, `_` and `-`, or is over 64 long | Let `onetool connect --client ID` write the URL. |
+
+Each refused request is one line in the [log](operations.md#logs), `request_refused`, with the reason as its category. An agent that can only start a stdio command cannot connect at all.
 
 ## A server's tools are missing
 
@@ -30,39 +48,25 @@ OneTool discards upstream servers' stderr, because it can hold arguments, result
 
 A hung HTTP server delays search by up to its `timeout_seconds`. Lower the timeout, or set `enabled: false` while it is down. Other servers keep working either way.
 
-## Which gateway am I on?
+## Who is connected and what is running
 
-Sharing is on by default, so most sessions are on one shared gateway. `onetool_get_status` from the agent, or `onetool status --config PATH` from a shell, answers four questions.
+`onetool_get_status` from the agent, or `onetool status` from a shell, answers three questions.
 
-**Which gateway am I on?** Read `role`:
+**Who is connected?** `gateway.clients` lists each client by ID, where the ID came from (`source`), client name, protocol and project folder's base name. Two windows you expected to see as two clients but that show as one share an ID; [give one its own](operations.md#who-a-client-is). A client stays listed until its last request is `gateway.instance_idle_seconds` old, because a client that exits sends nothing.
 
-- `attached` means a shared gateway runs your servers, and `attach` has your client ID. From a shell, the gateway itself answers as `shared`.
-- `private` means this session runs its own gateway, either because `shared.enabled` is `false` or because the shared gateway could not be used.
-
-In the second case only, the client's log has one `gateway_private` line. Its `error_category` says why:
-
-| `error_category` | Why the session went private |
-| --- | --- |
-| `start` | The shared gateway did not start; `runtime/<config>/gateway-start.log` says why |
-| `version` | Another OneTool version runs it, named by `gateway_version=` |
-| `unsupported` | The system has no file locks, which a shared gateway needs |
-
-**Who else is connected?** `gateway.clients` lists each attached client by ID, client name and project folder's base name. A `onetool execute` call or a URL client appears only while one of its requests is open.
-
-**What did it start?** Each server's `instances` lists one entry per open instance: whose it is, and for a started HTTP server its process ID and port. A `share: gateway` server has one instance for everyone; a `share: client` server has one per agent. `last_on_close` is the outcome of its last `on_close`.
+**What did it start?** Each server's `instances` lists one entry per open instance: whose it is, and for a started HTTP server its process ID and port. A `share: gateway` server has one instance for everyone; a `share: client` server has one per client. `last_on_close` is the outcome of its last `on_close`.
 
 **Why is this still running?** Each piece has its own clock:
 
-- A shared gateway exits `shared.gateway_idle_seconds` (10 minutes) after its last request closes. `gateway.idle_exit_in_seconds` counts down once nothing is connected.
-- A client's `share: client` instances close about 2 seconds after it exits or is killed. Its Python session stays until `session.idle_seconds`.
-- URL and `onetool execute` clients' instances close after `shared.instance_idle_seconds`.
+- The gateway runs until `onetool stop`. It never exits for being idle.
+- A `share: project` or `share: client` instance closes after `gateway.instance_idle_seconds` (30 minutes) unused, and `idle_close_in_seconds` counts down. A client's Python session stays until `session.idle_seconds`.
 - A browser that a `share: client` server leaves behind, such as an agent-browser session, needs an `on_close` command; see [browser servers](servers.md#browser-servers).
 
-To stop the gateway now, run `onetool stop`. The gateway closes every server, running any `on_close` commands, before it exits.
+To stop everything now, run `onetool stop`. The gateway closes every server, running any `on_close` commands, before it exits.
 
 ## Codex doesn't see OneTool's tools at first
 
-Codex builds the model's first tool list after a 1-second grace period, and a first start that reads proxy-mode servers can take longer. The [quickstart](quickstart.md#codex) has the two settings that fix it.
+Codex builds the model's first tool list after a 1-second grace period, and a first read of proxy-mode servers can take longer. The [quickstart](quickstart.md#codex) has the two settings that fix it.
 
 ## A server needs a login
 
@@ -92,13 +96,13 @@ When a whole `execute` runs past `execution.timeout_seconds`, the error says how
 
 ## The answer came back as a receipt
 
-The result was over the inline cap, so OneTool saved it to a file. Don't rerun the call. Read the part you need with `onetool_read_results`, using the receipt's `handle`, or open its `path` with your own tools; see [large results](python.md#large-results). Files are deleted when the process exits.
+The result was over the inline cap, so OneTool saved it to a file. Don't rerun the call. Read the part you need with `onetool_read_results`, using the receipt's `handle`, or open its `path` with your own tools; see [large results](python.md#large-results). Files are deleted when the gateway exits.
 
 ## Memory stays high after a large result
 
-Over stdio, the MCP SDK reassembles each message in a way that copies it again for every 64 KiB read. With the fixture, one 20 MiB result raised the gateway's peak memory from 105 MiB to 1,330 MiB; the same result over HTTP peaked at 237 MiB ([benchmarks](../results/benchmarks.md)). macOS keeps that memory with the process until the system needs it.
+From a stdio server, the MCP SDK reassembles each message in a way that copies it again for every 64 KiB read. With the fixture, one 20 MiB result raised the gateway's peak memory from 107 MiB to 1,334 MiB; the same result from an HTTP server peaked at 238 MiB ([benchmarks](../results/benchmarks.md)). macOS keeps that memory with the process until the system needs it.
 
-For a server that returns large values, prefer its HTTP transport, and ask it for less where you can. Reconnecting OneTool from your client restarts the process and releases the memory. The fix belongs in the MCP SDK.
+For a server that returns large values, prefer its HTTP transport, and ask it for less where you can. Restarting the gateway with `onetool stop`, then `onetool start`, releases the memory. The fix belongs in the MCP SDK.
 
 ## The Python session was reset
 

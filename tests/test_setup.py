@@ -24,7 +24,7 @@ from fastmcp.client.auth import OAuth
 from key_value.aio.stores.keyring import KeyringStore
 from mcp.shared.auth import AuthorizationCodeResult
 from mcp.shared.exceptions import MCPError
-from test_gateway import (
+from support import (
     FIXTURE,
     config_yaml,
     connected,
@@ -34,8 +34,8 @@ from test_gateway import (
     local,
     plain_secrets,
     stdio,
+    vendor,
 )
-from test_names import vendor
 
 from onetool.secrets import FILE_ID, encrypt
 
@@ -191,19 +191,10 @@ async def test_values_from_top_level_env_are_never_masked(tmp_path: Path) -> Non
             "literal": stdio(env={"ONETOOL_FIXTURE_SECRET": "literal-secret-value-123"}),
         },
     }
-    config = tmp_path / "config.yaml"
-    config.write_text(config_yaml({**data}))
-    from fastmcp import Client
-    from fastmcp.client.transports import StdioTransport
-    from test_gateway import MODE
+    from support import served
 
-    transport = StdioTransport(
-        sys.executable,
-        ["-m", "onetool", "serve", "--config", str(config), "--secrets", str(secrets)],
-        log_file=tmp_path / "stderr.log",
-    )
-    try:
-        async with Client(transport, timeout=20, mode=MODE) as client:
+    async with served(tmp_path, data, secrets=secrets) as gateway:
+        async with gateway.client() as client:
             shared = await execute(
                 client, "return await shared.fail_secret()", raise_on_error=False
             )
@@ -214,8 +205,6 @@ async def test_values_from_top_level_env_are_never_masked(tmp_path: Path) -> Non
                 client, "return await literal.fail_secret()", raise_on_error=False
             )
             assert "literal-secret-value-123" not in str(literal.content)
-    finally:
-        await transport.close()
 
 
 async def test_camel_case_tools_list_with_signatures(tmp_path: Path) -> None:

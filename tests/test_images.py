@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import mcp.types as mt
-from test_gateway import execute, local, runtime_of, stdio
+from support import execute, local, runtime_of, stdio
 
 PNG_B64 = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBakAAAAASUVORK5CYII="

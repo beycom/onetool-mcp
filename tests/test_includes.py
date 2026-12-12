@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import connected, execute, stdio
+from support import connected, execute, stdio
 
 from onetool.config import ConfigError, HttpServer, StdioServer, load_config
 

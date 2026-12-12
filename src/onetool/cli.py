@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 from onetool import __version__
 
 # Every other import is made by the command that needs it: `--version` and `help` load no
-# config code, and `status` and `stop` load no FastMCP unless they call a running gateway.
+# config code, and `status` and `stop` load no FastMCP unless a gateway answers.
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
 
@@ -31,8 +31,11 @@ SECRET_ACTIONS = {
     "audit": "show names, storage form and permissions; never values",
     "rotate": "re-encrypt under a new key and delete the old one",
 }
-# How long past execution.timeout_seconds a shared-gateway call waits: queueing and the trip.
+# How long past execution.timeout_seconds a call to the gateway waits: queueing and the trip.
 CALL_MARGIN = 30
+# Each server's on_close may take up to 10 seconds, after in-flight calls drain.
+STOP_SECONDS = 30.0
+NO_GATEWAY = "no gateway runs for this config; start it with onetool start"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,31 +45,52 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in [
-        ("serve", "serve MCP over stdio"),
-        ("check-config", "validate config locally"),
+        ("serve", "run the gateway here, serving MCP over HTTP on 127.0.0.1"),
+        ("start", "run the gateway in the background, unless it already runs"),
+        ("stop", "stop the gateway for this config"),
+        ("connect", "print the URL and header an MCP client needs"),
         ("status", "show what is connected and running"),
-        ("stop", "stop the shared gateway for this config"),
+        ("check-config", "validate config locally"),
     ]:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, help=CONFIG_HELP)
-        if name != "stop":
-            command.add_argument("--secrets", type=Path, help=SECRETS_HELP)
+        command.add_argument("--secrets", type=Path, help=SECRETS_HELP)
         if name == "status":
             command.add_argument(
                 "--detail",
                 choices=["summary", "full"],
                 default="summary",
-                help="full adds usage from the shared gateway",
+                help="full adds usage",
             )
         if name == "serve":
+            # How `onetool start` runs it: stderr goes quiet once it serves.
+            command.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+        if name == "connect":
             command.add_argument(
-                "--shared",
-                action="store_true",
-                help="run the shared gateway, serving every client over local HTTP; "
-                "plain serve starts it when sharing is on",
+                "--client",
+                metavar="ID",
+                help="add a client ID to the URL: 1 to 64 letters, digits, _ or -. Clients "
+                "with different IDs get their own instance of a server with share: client",
             )
-            # Marks a gateway `serve` started in the background, for status.
-            command.add_argument("--auto-started", action="store_true", help=argparse.SUPPRESS)
+            command.add_argument(
+                "--project",
+                nargs="?",
+                type=Path,
+                const=Path(),
+                metavar="DIR",
+                help="add a project folder to the URL; default DIR: the current folder",
+            )
+            token = command.add_mutually_exclusive_group()
+            token.add_argument(
+                "--show-token",
+                action="store_true",
+                help="print the token itself, for a client that cannot read the environment",
+            )
+            token.add_argument(
+                "--rotate",
+                action="store_true",
+                help="replace the token; only while the gateway is stopped",
+            )
     usage = commands.add_parser("help", help="show this usage, or one command's")
     usage.add_argument("topic", nargs="?", metavar="COMMAND", help="the command to explain")
     # A CLI command that calls an MCP tool takes the tool's word; info is the one exception,
@@ -221,6 +245,7 @@ def load(args: argparse.Namespace) -> LoadedConfig | None:
 
 def check_config(args: argparse.Namespace) -> int:
     from onetool.config import requirements, warnings
+    from onetool.serving import address
 
     config = load(args)
     if config is None:
@@ -235,6 +260,7 @@ def check_config(args: argparse.Namespace) -> int:
         source = config.server_sources[name]
         where = "" if source == config.path else f" (from {source})"
         print(f"Server {name}: {line}{where}")
+    print(f"Gateway: {address(config)}")
     for message in config.server_errors.values():
         print(message, file=sys.stderr)
     for message in warnings(config.model):
@@ -250,12 +276,7 @@ def serve(args: argparse.Namespace) -> int:
         # These imports can create runtime objects; validation never imports them.
         from onetool import gateway
 
-        if args.shared:
-            gateway.serve_shared(config, auto_started=args.auto_started)
-        elif config.model.shared.enabled:
-            gateway.serve_attached(config)
-        else:
-            gateway.serve(config)
+        gateway.serve(config, background=args.background)
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
@@ -274,58 +295,117 @@ def reason(config: LoadedConfig, exc: Exception) -> str:
     return Redactor(tuple(masks))(str(exc))[:500]
 
 
-# A status call reads state and connects no server, so it answers at once or not at all.
-STATUS_TIMEOUT = 10.0
-
-
-def status(args: argparse.Namespace) -> int:
-    """What is connected and running: through the shared gateway when one runs, else the
-    configured servers. Never starts a gateway."""
-    from onetool import shared
+def start(args: argparse.Namespace) -> int:
+    """Run the gateway in the background and wait until it answers. Safe to repeat: with
+    the gateway already running it says so and exits 0."""
+    from onetool import serving
 
     config = load(args)
     if config is None:
         return 2
-    info = shared.discover(config.runtime)
-    if info is None:
-        note = (
-            "no shared gateway runs; the next client starts one"
-            if config.model.shared.enabled
-            else "sharing is off; each client runs its own private gateway"
-        )
+    try:
+        started = serving.start(config)
+    except (serving.PortInUse, serving.Unavailable, OSError) as exc:
+        print(reason(config, exc), file=sys.stderr)
+        return 1
+    state = "started at" if started else "already running at"
+    print(f"OneTool gateway {state} {serving.address(config)}")
+    return 0
+
+
+def stop(args: argparse.Namespace) -> int:
+    """SIGTERM the gateway and wait for it to exit; its servers close and run on_close
+    first."""
+    from onetool import serving
+
+    config = load(args)
+    if config is None:
+        return 2
+    try:
+        pid = serving.stop(config, STOP_SECONDS)
+    except (serving.PortInUse, serving.Unavailable) as exc:
+        print(str(exc), file=sys.stderr)
+        return 3
+    if pid is None:
+        print("no gateway runs for this config", file=sys.stderr)
+    else:
+        print(f"stopped the gateway (process {pid})", file=sys.stderr)
+    return 0
+
+
+def connect(args: argparse.Namespace) -> int:
+    """What an MCP client is given: the URL and the Authorization header. The token is
+    shown only on request; by default the header names a variable, and one line for a
+    shell profile fills it from the token file."""
+    import shlex
+
+    from onetool import serving
+
+    config = load(args)
+    if config is None:
+        return 2
+    if args.client is not None and not serving.CLIENT_ID.fullmatch(args.client):
+        print("a client ID is 1 to 64 letters, digits, _ or -", file=sys.stderr)
+        return 2
+    project = args.project.resolve() if args.project is not None else None
+    if project is not None and not project.is_dir():
+        print(f"the project folder {project} does not exist", file=sys.stderr)
+        return 2
+    try:
+        if args.rotate:
+            try:
+                running = serving.gateway_of(config) is not None
+            except serving.PortInUse:
+                running = False  # What holds the port does not hold this config's token.
+            if running:
+                print(
+                    "the gateway is running and would keep the old token; run onetool stop "
+                    "first, then onetool connect --rotate, then onetool start",
+                    file=sys.stderr,
+                )
+                return 1
+            serving.rotate_token(config.runtime)
+            print("the token was replaced; every client needs the new value", file=sys.stderr)
+        token = serving.ensure_token(config.runtime)
+    except OSError as exc:
+        print(f"cannot write the token file: {type(exc).__name__}", file=sys.stderr)
+        return 2
+    path = shlex.quote(str(config.runtime / serving.TOKEN))
+    shown = token if args.show_token else "$ONETOOL_TOKEN"
+    print(f"URL:     {serving.address(config, args.client, project and str(project))}")
+    print(f"Header:  Authorization: Bearer {shown}")
+    if not args.show_token:
+        print(f'Token:   export ONETOOL_TOKEN="$(cat {path})"')
+    return 0
+
+
+def status(args: argparse.Namespace) -> int:
+    """What is connected and running, from the gateway when it runs, else the configured
+    servers. Never starts anything."""
+    from onetool import serving
+
+    config = load(args)
+    if config is None:
+        return 2
+    if not serving.answering(config):
         view: dict[str, Any] = {
-            "role": "private",
-            "note": note,
+            "gateway": None,
+            "note": NO_GATEWAY,
             "servers": {
                 name: {"share": server.share, "enabled": server.enabled, "state": "not started"}
                 for name, server in config.model.servers.items()
             },
         }
     else:
-        import asyncio
-
-        from mcp.shared.exceptions import MCPError
-
-        call = shared.call(
-            info, "onetool_get_status", {"detail": args.detail}, shared.STATUS_CLIENT, ""
+        result = gateway_call(
+            config,
+            "onetool_get_status",
+            {"detail": args.detail},
+            serving.STATUS_CLIENT,
+            timeout=serving.STATUS_SECONDS,
         )
-        try:
-            result = asyncio.run(asyncio.wait_for(call, STATUS_TIMEOUT))
-        except TimeoutError:
-            print(
-                f"the shared gateway did not answer within {STATUS_TIMEOUT:g} seconds",
-                file=sys.stderr,
-            )
-            return 3
-        except shared.Unreachable as exc:
-            print(str(exc), file=sys.stderr)
-            return 3
-        except MCPError as exc:  # The gateway refused the token, client ID or project.
-            print(
-                f"the shared gateway refused the status request: {exc.error.message}",
-                file=sys.stderr,
-            )
-            return 3
+        if isinstance(result, int):
+            return result
         view = {
             name: value
             for name, value in (result.structured_content or {}).items()
@@ -338,35 +418,6 @@ def status(args: argparse.Namespace) -> int:
 def as_json(value: Any) -> str:
     """JSON for a reader at a terminal, indented, or one line for a pipe or a script."""
     return json.dumps(value, indent=2 if sys.stdout.isatty() else None, ensure_ascii=False)
-
-
-# Each server's on_close may take up to 10 seconds, after in-flight calls drain.
-STOP_SECONDS = 30.0
-
-
-def stop(args: argparse.Namespace) -> int:
-    """SIGTERM the shared gateway and wait for it to exit; its servers close and run
-    on_close first. Reads only the config's path, so it works on a config with errors."""
-    from onetool import shared
-    from onetool.config import runtime_folder
-
-    path = config_path(args)
-    if path is None:
-        return 2
-    runtime = runtime_folder(path)
-    info = shared.discover(runtime)
-    if info is None or not isinstance(info.get("pid"), int):
-        print("no shared gateway runs for this config", file=sys.stderr)
-        return 0
-    if not shared.stop(runtime, info["pid"], STOP_SECONDS):
-        print(
-            f"the shared gateway (process {info['pid']}) did not exit within "
-            f"{STOP_SECONDS:g} seconds",
-            file=sys.stderr,
-        )
-        return 3
-    print(f"stopped the shared gateway (process {info['pid']})", file=sys.stderr)
-    return 0
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -439,19 +490,15 @@ def request(
     throwaway: bool = False,
     lookup: bool = False,
 ) -> CallToolResult | int:
-    """One tool call: with sharing on, to the shared gateway, started when none runs;
-    else, or when it cannot start, once in this process. A lookup starts nothing: it asks
-    a running shared gateway, else answers in this process from the saved tool lists.
+    """One tool call to the running gateway. With none running, a lookup answers in this
+    process from the saved tool lists and starts nothing; anything else says to start it.
 
-    Exit codes: 0 success, 1 a tool or Python error, 2 usage or config, 3 the shared
-    gateway cannot be reached. Nothing is retried.
+    Exit codes: 0 success, 1 a tool or Python error, 2 usage or config, 3 the gateway is
+    not running, refused the token or cannot be reached. Nothing is retried.
     """
-    import asyncio
     import hashlib
 
-    from mcp.shared.exceptions import MCPError
-
-    from onetool import shared
+    from onetool import serving
 
     config = load(args)
     if config is None:
@@ -460,59 +507,85 @@ def request(
     if not project.is_dir():
         print(f"the project folder {project} does not exist", file=sys.stderr)
         return 2
-    info = None
-    if config.model.shared.enabled and lookup:
-        info = shared.discover(config.runtime)
-        if info is not None and info.get("version") != __version__:
-            print(
-                f"the shared gateway runs OneTool {info.get('version')} and this is "
-                f"{__version__}; answering in this process",
-                file=sys.stderr,
-            )
-            info = None
-        if info is not None and shared.stale(info, config):
-            print(shared.STALE_CONFIG, file=sys.stderr)
-    elif config.model.shared.enabled:
-        try:
-            info = shared.ensure(config)
-        except shared.Unavailable as exc:
-            print(f"{exc}; running this call in its own process", file=sys.stderr)
-        if info is not None and shared.stale(info, config):
-            print(shared.STALE_CONFIG, file=sys.stderr)
-    try:
-        if info is not None:
-            # One client ID per project folder, so its `client`-shared servers stay warm.
-            client_id = "cli-" + hashlib.sha256(str(project).encode()).hexdigest()[:16]
-            timeout = config.model.execution.timeout_seconds + CALL_MARGIN
-            meta = {shared.THROWAWAY: True} if throwaway else None
-            call = shared.call(info, tool, arguments, client_id, str(project), meta)
-            try:
-                result = asyncio.run(asyncio.wait_for(call, timeout))
-            except TimeoutError:
-                raise shared.Unreachable(
-                    f"the shared gateway did not answer within {timeout:g} seconds"
-                ) from None
-        else:
-            # The private gateway's project folder is the one it starts in.
-            os.chdir(project)
-            from onetool.gateway import call_once
-
-            result = asyncio.run(
-                call_once(config, tool, arguments, lookup_only=lookup, throwaway=throwaway)
-            )
-    except KeyboardInterrupt:
-        print("Interrupted; the call's outcome is unknown", file=sys.stderr)
-        return 130
-    except shared.Unreachable as exc:
-        print(f"{exc}; if the call had started, its outcome is unknown", file=sys.stderr)
+    if serving.answering(config):
+        # One client ID per project folder, so its `client`-shared servers stay warm.
+        client_id = "cli-" + hashlib.sha256(str(project).encode()).hexdigest()[:16]
+        return gateway_call(
+            config,
+            tool,
+            arguments,
+            client_id,
+            str(project),
+            {serving.THROWAWAY: True} if throwaway else None,
+            timeout=config.model.execution.timeout_seconds + CALL_MARGIN,
+        )
+    if not lookup:
+        # Not started from here: a gateway outlives this shell, and would keep its
+        # environment and limits for every client.
+        print(NO_GATEWAY, file=sys.stderr)
         return 3
+    import asyncio
 
+    from mcp.shared.exceptions import MCPError
+
+    from onetool.gateway import lookup_once
+
+    try:
+        os.chdir(project)  # In process, the project folder is the one it runs in.
+        return asyncio.run(lookup_once(config, tool, arguments))
+    except KeyboardInterrupt:
+        return 130
     except MCPError as exc:
         print(exc.error.message, file=sys.stderr)
         return 1
     except Exception as exc:
         print(f"call failed: {type(exc).__name__}: {reason(config, exc)}", file=sys.stderr)
         return 1
+
+
+def gateway_call(
+    config: LoadedConfig,
+    tool: str,
+    arguments: dict[str, Any],
+    client_id: str,
+    project: str = "",
+    meta: dict[str, Any] | None = None,
+    *,
+    timeout: float,
+) -> CallToolResult | int:
+    """One call to the running gateway: its result, or the exit code after saying on
+    stderr why there is none."""
+    import asyncio
+
+    from mcp.shared.exceptions import MCPError
+
+    from onetool import serving
+
+    call = serving.call(config, tool, arguments, client_id, project, meta)
+    try:
+        result, version = asyncio.run(asyncio.wait_for(call, timeout))
+    except KeyboardInterrupt:
+        print("Interrupted; the call's outcome is unknown", file=sys.stderr)
+        return 130
+    except serving.Refused as exc:
+        print(str(exc), file=sys.stderr)
+        return 3
+    except (serving.Unreachable, TimeoutError) as exc:
+        why = str(exc) or f"the gateway did not answer within {timeout:g} seconds"
+        print(f"{why}; if the call had started, its outcome is unknown", file=sys.stderr)
+        return 3
+    except MCPError as exc:  # The gateway refused the client ID, the project or the call.
+        print(exc.error.message, file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"call failed: {type(exc).__name__}: {reason(config, exc)}", file=sys.stderr)
+        return 1
+    if version != __version__:
+        print(
+            f"the gateway runs OneTool {version} and this is {__version__}; restart it "
+            "with onetool stop, then onetool start",
+            file=sys.stderr,
+        )
     return result
 
 
@@ -521,13 +594,13 @@ def print_result(result: CallToolResult) -> int:
 
     `execute` marks the code's print output, and its session notices, as content of its own.
     """
-    from onetool import shared
+    from onetool.serving import NOTICE, PRINTED
 
     parts = []
     for item in result.content:
         if item.type != "text":
             parts.append(item.model_dump_json(by_alias=True))
-        elif (item.meta or {}).get(shared.PRINTED) or (item.meta or {}).get(shared.NOTICE):
+        elif (item.meta or {}).get(PRINTED) or (item.meta or {}).get(NOTICE):
             sys.stderr.write(item.text)
         else:
             parts.append(item.text)
@@ -549,8 +622,10 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "init": init,
     "check-config": check_config,
     "serve": serve,
-    "status": status,
+    "start": start,
     "stop": stop,
+    "connect": connect,
+    "status": status,
     "execute": execute,
     "search": search,
     "info": info,

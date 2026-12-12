@@ -8,7 +8,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Role, shared gateway and clients, server state and instances, last failure and\nthe Python session; detail=\"full\" adds limits, imports, versions, config and usage.\n\nConnects to no server.",
+    "description": "The gateway and its clients, server state and instances, last failure and\nthe Python session; detail=\"full\" adds limits, imports, versions, config and usage.\n\nConnects to no server.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -26,7 +26,7 @@
         },
         "detail": {
           "default": "summary",
-          "description": "summary: role, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage",
+          "description": "summary: gateway, clients, server states, session and last failure; full adds sandbox limits and imports, versions, config and usage",
           "enum": [
             "summary",
             "full"

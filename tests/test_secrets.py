@@ -11,7 +11,7 @@ import keyring
 import pytest
 import yaml
 from fixtures.keyring_backend import MemoryKeyring
-from test_gateway import MODE, config_yaml, execute, stdio
+from support import config_yaml, execute, served, stdio
 
 from onetool.config import ConfigError
 from onetool.secrets import (
@@ -240,7 +240,7 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
         "servers": {"alpha": stdio(env=values)},
         "logging": {"file": str(log)},
     }
-    config = tmp_path / "config.yaml"
+    config = tmp_path / "config with spaces.yaml"
     config.write_text(config_yaml({**data}))
     env = {
         **os.environ,
@@ -267,18 +267,9 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
         text=True,
     )
     assert checked.returncode == 0 and not marker.exists(), checked.stderr
-    # A direct transport uses the same real CLI as connected(), with the new explicit flag.
-    from fastmcp import Client
-    from fastmcp.client.transports import StdioTransport
-
-    transport = StdioTransport(
-        sys.executable,
-        ["-m", "onetool", "serve", "--config", str(config), "--secrets", str(path)],
-        env=env,
-        log_file=tmp_path / "stderr.log",
-    )
-    try:
-        async with Client(transport, mode=MODE) as client:
+    # The same real CLI as connected(), with the explicit flag.
+    async with served(tmp_path, data, env, secrets=path) as gateway:
+        async with gateway.client() as client:
             from mcp import types as mt
 
             status = await client.session.send_request(
@@ -314,8 +305,6 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
             for sentinel in [plain, hidden]:
                 assert sentinel not in str(status) + str(exposed) + str(read)
                 assert sentinel not in Path(saved.data["path"]).read_text()
-    finally:
-        await transport.close()
     for destination in [tmp_path / "stderr.log", log]:
         assert plain not in destination.read_text() and hidden not in destination.read_text()
 
@@ -323,8 +312,6 @@ async def test_secrets_precedence_lazy_decryption_and_no_exposure(tmp_path: Path
 @pytest.mark.parametrize("problem", ["missing-identity", "insecure", "malformed", "unresolved"])
 async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> None:
     import pyrage
-    from fastmcp import Client
-    from fastmcp.client.transports import StdioTransport
 
     key = pyrage.x25519.Identity.generate()
     values = {FILE_ID: FIXED_ID, "ENC": encrypt("never-expose-this-secret", key)}
@@ -332,19 +319,12 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
         values["ENC"] = "age1enc:not-valid-ciphertext"
     path = tmp_path / "secrets.yaml"
     path.write_text(yaml.safe_dump(values))
-    config = tmp_path / "config.yaml"
-    config.write_text(
-        config_yaml(
-            {
-                "servers": {
-                    "alpha": stdio(),
-                    "bad": stdio(
-                        env={"TOKEN": "${MISSING}" if problem == "unresolved" else "${ENC}"}
-                    ),
-                },
-            }
-        )
-    )
+    data = {
+        "servers": {
+            "alpha": stdio(),
+            "bad": stdio(env={"TOKEN": "${MISSING}" if problem == "unresolved" else "${ENC}"}),
+        },
+    }
     env = {
         "PYTHONPATH": str(Path(__file__).parent / "fixtures"),
         "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring"
@@ -353,14 +333,8 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
     }
     if problem not in {"missing-identity", "insecure"}:
         env["ONETOOL_TEST_IDENTITY"] = str(key)
-    transport = StdioTransport(
-        sys.executable,
-        ["-m", "onetool", "serve", "--config", str(config), "--secrets", str(path)],
-        env=env,
-        log_file=tmp_path / "stderr.log",
-    )
-    try:
-        async with Client(transport, mode=MODE) as client:
+    async with served(tmp_path, data, env, secrets=path) as gateway:
+        async with gateway.client() as client:
             assert (await execute(client, "return await alpha.add(a=1,b=2)")).data == {"value": 3}
             await execute(client, "return await bad.add(a=1,b=2)", raise_on_error=False)
             status = (await client.call_tool("onetool_get_status", {"detail": "full"})).data
@@ -368,8 +342,6 @@ async def test_secret_failure_is_per_server(tmp_path: Path, problem: str) -> Non
             expected = "config" if problem == "unresolved" else "authentication"
             assert status["servers"]["bad"]["failure"]["category"] == expected
             assert "never-expose-this-secret" not in str(status)
-    finally:
-        await transport.close()
 
 
 def test_secret_cli_does_not_accept_or_echo_value_arguments(tmp_path: Path) -> None:

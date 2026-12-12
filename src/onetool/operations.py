@@ -18,8 +18,8 @@ from fastmcp.exceptions import ToolError
 
 from onetool.backend import Backend, drain
 from onetool.config import ConfigError, LoadedConfig, load_config
-from onetool.diagnostics import log_event
-from onetool.shared import config_hash
+from onetool.diagnostics import failure_details, log_event
+from onetool.serving import config_hash
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -80,19 +80,13 @@ class Operations:
         async with self.lock:
             gateway = self.gateway
             candidate = await self.load_candidate()
-            restart = restart_only(
-                gateway.config.model, candidate.model, shared=gateway.shared is not None
-            )
+            restart = restart_only(gateway.config.model, candidate.model)
             if restart:
-                how = (
-                    "Stop the shared gateway with onetool stop; the next client starts a new one."
-                    if gateway.shared is not None
-                    else "Restart the client's OneTool process."
-                )
                 raise ToolError(
                     "These settings need a gateway process restart, not a reload: "
                     + ", ".join(restart)
-                    + f". Nothing was changed. {how}"
+                    + ". Nothing was changed. Restart the gateway with onetool stop, then "
+                    "onetool start."
                 )
             old, new = gateway.config.model.servers, candidate.model.servers
             changes = {
@@ -102,7 +96,8 @@ class Operations:
                 "errors": sorted(candidate.server_errors),
             }
             try:
-                old_instructions = gateway.instructions()
+                # What clients were given; instructions() reads every helper file.
+                old_instructions = gateway.server.instructions
                 old_descriptions = gateway.config.model.descriptions
                 old_listing = gateway.listing.settings()
                 await self.drain()
@@ -129,15 +124,15 @@ class Operations:
                 with anyio.CancelScope(shield=True):
                     await asyncio.gather(*(b.close() for b in retired.values()))
                 gateway.protection.refresh()
-                gateway.server.instructions = gateway.instructions()
+                instructions = gateway.server.instructions = gateway.instructions()
                 gateway.revision += 1
                 await gateway.sandbox.restart("the config was reloaded")
             finally:
                 self.accepting = True
             gateway.apply_log_level()
             gateway.usage.prune()  # A lower retention_days applies at once.
-            if gateway.shared is not None:  # The discovery file names the config served now.
-                gateway.shared.record(config_hash(candidate))
+            if gateway.listener is not None:  # Status compares the file with this.
+                gateway.listener.config_hash = config_hash(candidate)
             log_event(
                 gateway.logger,
                 "config_reloaded",
@@ -154,7 +149,7 @@ class Operations:
             return {
                 "revision": gateway.revision,
                 "servers": {key: names for key, names in changes.items() if names},
-                "client_reconnect_required": old_instructions != gateway.instructions()
+                "client_reconnect_required": old_instructions != instructions
                 or old_descriptions != gateway.config.model.descriptions
                 or old_listing != gateway.listing.settings(),
                 "message": (
@@ -223,8 +218,9 @@ class Operations:
     # reload, restart or disable meanwhile closes the backend, which cancels the connect.
 
     async def enable(self, name: str) -> dict[str, Any]:
-        ok = await self.gateway.backends[name].enable()
-        return self.report(name, {} if ok else {"error_category": "unavailable"})
+        backend = self.gateway.backends[name]
+        ok = await backend.enable()
+        return self.report(name, {} if ok else {"error_category": self.category(backend)})
 
     async def disable(self, name: str) -> dict[str, Any]:
         async with self.lock:
@@ -246,9 +242,7 @@ class Operations:
                 if n != name
                 and candidate.model.servers.get(n) != gateway.config.model.servers.get(n)
             ]
-            restart_required = restart_only(
-                gateway.config.model, candidate.model, shared=gateway.shared is not None
-            )
+            restart_required = restart_only(gateway.config.model, candidate.model)
             gateway.config = gateway.config.with_server(name, candidate)
             backend = Backend(gateway, name, candidate.model.servers[name], candidate)
             gateway.backends[name] = backend
@@ -264,8 +258,18 @@ class Operations:
                 ),
             }
         if not await backend.enable():
-            details["error_category"] = "unavailable"
+            details["error_category"] = self.category(backend)
         return self.report(name, details)
+
+    @staticmethod
+    def category(backend: Backend, exc: Exception | None = None) -> str:
+        """Why a server's read failed: the failure recorded on the server, else what the
+        exception itself says, else `unavailable`."""
+        if backend.state == "needs_login":
+            return "authentication"
+        if backend.state == "error" and backend.failure_info:
+            return backend.failure_info["category"]
+        return failure_details(exc)["category"] if exc is not None else "unavailable"
 
     async def refresh(self, name: str, *, login: bool = True) -> dict[str, Any]:
         """Read one enabled server's tools again; connects it if needed. A named refresh may
@@ -278,8 +282,11 @@ class Operations:
         try:
             with backend.signing_in(login):
                 after = {tool.name for tool in await backend.read_catalog()}
-        except Exception:
-            return {**self.gateway.reports.server_status(name), "error_category": "unavailable"}
+        except Exception as exc:
+            return {
+                **self.gateway.reports.server_status(name),
+                "error_category": self.category(backend, exc),
+            }
         return {
             **self.gateway.reports.server_status(name),
             "added": sorted(after - before),
@@ -287,19 +294,14 @@ class Operations:
         }
 
 
-def restart_only(old: Any, new: Any, *, shared: bool) -> list[str]:
-    """Changed settings a reload cannot apply, by name. logging.level is applied by reload.
-    `shared.*` is read once by a shared gateway, and not at all by a private one."""
-    keys = (
-        ("execution", "session", "shared", "client_hints")
-        if shared
-        else ("execution", "session", "client_hints")
-    )
+def restart_only(old: Any, new: Any) -> list[str]:
+    """Changed settings a reload cannot apply, by name. logging.level is applied by reload."""
+    keys = ("execution", "session", "gateway", "client_hints")
     changed = [key for key in keys if getattr(old, key) != getattr(new, key)]
     for key in ("file", "format"):
         if getattr(old.logging, key) != getattr(new.logging, key):
             changed.append(f"logging.{key}")
-    sections = {"execution", "session", "shared"}
+    sections = {"execution", "session", "gateway"}
     detailed = []
     for key in changed:
         if key in sections:

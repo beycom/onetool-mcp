@@ -19,7 +19,7 @@ A module imports only from its own layer or a lower one. Imports under `TYPE_CHE
 | 0 | `__init__` |
 | 1 | `config`, `composition`, `secrets`, `initialize` |
 | 2 | `diagnostics` |
-| 3 | `names`, `cache`, `shared` |
+| 3 | `names`, `cache`, `serving` |
 | 4 | `results`, `usage` |
 | 5 | `backend` |
 | 6 | `catalog`, `listing`, `discovery`, `protection` |

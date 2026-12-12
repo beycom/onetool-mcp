@@ -4,6 +4,7 @@ Not part of `just check`. With no --config it measures the fixture servers, whic
 network or secrets. With --config it measures copies of that config in a temporary folder in
 two forms: every server in code mode, and every tool listed in full (what a client would load
 if it connected each server directly). Start times and replies are measured in code mode.
+Each measured gateway is a `onetool serve` on a free port, reached by URL as an agent does.
 
 Secrets stay where they are: the copies keep their ${NAME} references and the gateway reads
 the original secrets file by path. Only counts, sizes and times are printed and saved, to
@@ -11,7 +12,8 @@ build/bench/.
 
 --tokens also asks the claude CLI how many input tokens each listing adds to a request, which
 spends a little model usage. --memory measures the gateway's peak memory while it passes one
-20 MiB result from the fixture, over stdio and over HTTP; it needs about 1.5 GB free.
+20 MiB result from the fixture, as a stdio and as an HTTP upstream server; it needs about
+1.5 GB free.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from typing import Any
 import mcp.types as mt
 import yaml
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
+from fastmcp.client.transports import StreamableHttpTransport
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "examples/fixtures.yaml"
@@ -70,22 +72,68 @@ def variant(source: dict[str, Any], base: Path, kind: str) -> dict[str, Any]:
         if kind == "full":
             server["mode"], server["listing"] = "proxy", "full"
     config["mode"] = "code" if kind == "code" else "proxy"
-    # One private gateway per start: the process measured is the one that does the work. On a
-    # shared gateway the child would be the attach process, and the gateway would outlive the run.
-    config["shared"] = {**(config.get("shared") or {}), "enabled": False}
+    # A port of its own, so a run never meets the owner's gateway or another copy's.
+    config["gateway"] = {**(config.get("gateway") or {}), "port": free_port()}
     return config
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+class Served:
+    """One `onetool serve` for a config: its URL and token, as `onetool connect` gives them."""
+
+    def __init__(self, config: Path):
+        self.port = int(yaml.safe_load(config.read_text())["gateway"]["port"])
+        self.url = f"http://127.0.0.1:{self.port}/mcp"
+        self.token_file = config.parent / "runtime" / config.stem / "token"
+
+    @property
+    def token(self) -> str:
+        return self.token_file.read_text().strip()
+
+    def client(self, client: str | None = None) -> Client[Any]:
+        url = self.url + (f"?client={client}" if client else "")
+        headers = {"Authorization": f"Bearer {self.token}"}
+        return Client(StreamableHttpTransport(url, headers=headers), timeout=120)
+
+
+@asynccontextmanager
+async def served(config: Path, secrets: Path | None) -> AsyncIterator[Served]:
+    """Run the gateway until the block ends; its port accepts when the block starts."""
+    command = [sys.executable, "-m", "onetool", "serve", "--config", str(config)]
+    command += ["--secrets", str(secrets)] if secrets else []
+    quiet = asyncio.subprocess.DEVNULL
+    process = await asyncio.create_subprocess_exec(
+        *command, env=ENV, cwd=config.parent, stdin=quiet, stdout=quiet, stderr=quiet
+    )
+    gateway = Served(config)
+    try:
+        while True:
+            if process.returncode is not None:
+                raise SystemExit(f"the gateway for {config} did not start")
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", gateway.port)) == 0:
+                    break
+            await asyncio.sleep(0.01)
+        yield gateway
+    finally:
+        if process.returncode is None:
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), 30)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
 
 
 @asynccontextmanager
 async def gateway(config: Path, secrets: Path | None) -> AsyncIterator[Client[Any]]:
-    args = ["-m", "onetool", "serve", "--config", str(config)]
-    args += ["--secrets", str(secrets)] if secrets else []
-    transport = StdioTransport(sys.executable, args, env=ENV, cwd=str(config.parent))
-    try:
-        async with Client(transport) as client:
-            yield client
-    finally:
-        await transport.close()  # type: ignore[no-untyped-call]  # FastMCP leaves it unannotated
+    async with served(config, secrets) as running, running.client() as client:
+        yield client
 
 
 async def call(client: Client[Any], name: str, arguments: dict[str, Any]) -> tuple[float, int]:
@@ -106,14 +154,21 @@ async def call(client: Client[Any], name: str, arguments: dict[str, Any]) -> tup
 
 
 async def start(config: Path, secrets: Path | None, query: str) -> dict[str, Any]:
-    """Spawn, initialize and list tools, then search once."""
+    """Start a gateway and list its tools, search once, then connect a second client to the
+    running gateway and list again: what an agent waits for when the gateway already runs."""
     began = time.perf_counter()
-    async with gateway(config, secrets) as client:
-        listing = await client.list_tools_mcp()
-        ready = (time.perf_counter() - began) * 1000
-        search_ms, search_bytes = await call(client, "search", {"query": query})
+    async with served(config, secrets) as running:
+        async with running.client() as client:
+            listing = await client.list_tools_mcp()
+            ready = (time.perf_counter() - began) * 1000
+            search_ms, search_bytes = await call(client, "search", {"query": query})
+        began = time.perf_counter()
+        async with running.client() as client:
+            await client.list_tools_mcp()
+            connect = (time.perf_counter() - began) * 1000
         return {
             "ready_ms": ready,
+            "connect_ms": connect,
             "search_ms": search_ms,
             "search_bytes": search_bytes,
             "tools": len(listing.tools),
@@ -153,22 +208,32 @@ async def calls(config: Path, kind: str, runs: int) -> dict[str, Any]:
 
 def tokens(config: Path | None, secrets: Path | None, folder: Path) -> int:
     """Input tokens of a one-word claude -p request, with every tool loaded up front."""
-    servers: dict[str, Any] = {}
-    if config:
-        args = ["-m", "onetool", "serve", "--config", str(config)]
-        args += ["--secrets", str(secrets)] if secrets else []
-        servers["ot"] = {"command": sys.executable, "args": args, "env": {"PATH": ENV["PATH"]}}
-    mcp = folder / f"mcp-{config.parent.name if config else 'none'}.json"
-    mcp.write_text(json.dumps({"mcpServers": servers}))
-    command = ["claude", "-p", "Reply with the word OK.", "--model", "haiku"]
-    command += ["--mcp-config", str(mcp), "--strict-mcp-config", "--output-format", "json"]
+
+    def ask(servers: dict[str, Any], env: dict[str, str]) -> int:
+        mcp = folder / f"mcp-{config.parent.name if config else 'none'}.json"
+        mcp.write_text(json.dumps({"mcpServers": servers}))
+        command = ["claude", "-p", "Reply with the word OK.", "--model", "haiku"]
+        command += ["--mcp-config", str(mcp), "--strict-mcp-config", "--output-format", "json"]
+        done = subprocess.run(
+            command, cwd=folder, env=env, capture_output=True, text=True, timeout=300, check=True
+        )
+        usage = json.loads(done.stdout)["usage"]
+        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        return sum(int(usage.get(key, 0)) for key in keys)
+
     env = {**ENV, "ENABLE_TOOL_SEARCH": "false"}
-    done = subprocess.run(
-        command, cwd=folder, env=env, capture_output=True, text=True, timeout=300, check=True
-    )
-    usage = json.loads(done.stdout)["usage"]
-    keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-    return sum(int(usage.get(key, 0)) for key in keys)
+    if config is None:
+        return ask({}, env)
+
+    async def run() -> int:
+        async with served(config, secrets) as running:
+            # The entry `onetool connect` describes: the token comes from the environment.
+            header = {"Authorization": "Bearer ${ONETOOL_BENCH_TOKEN}"}
+            entry = {"type": "http", "url": running.url, "headers": header}
+            environment = {**env, "ONETOOL_BENCH_TOKEN": running.token}
+            return await asyncio.to_thread(ask, {"ot": entry}, environment)
+
+    return asyncio.run(run())
 
 
 MIB = 1 << 20
@@ -182,8 +247,8 @@ def probe(url: str, size: int) -> None:
         server = {"command": sys.executable, "args": [str(FIXTURE)]}
     with tempfile.TemporaryDirectory() as temporary:
         config = Path(temporary) / "onetool.yaml"
-        private = {"version": 4, "shared": {"enabled": False}, "servers": {"alpha": server}}
-        config.write_text(yaml.safe_dump(private))
+        own = {"version": 4, "gateway": {"port": free_port()}, "servers": {"alpha": server}}
+        config.write_text(yaml.safe_dump(own))
         code = {"code": f"return len(await alpha.large(size={size}))"}
 
         async def run() -> None:
@@ -196,17 +261,16 @@ def probe(url: str, size: int) -> None:
 
 
 def memory(size: int) -> dict[str, int]:
-    """Peak gateway RSS in MiB with no large result, then with one over stdio and over HTTP.
-    The HTTP fixture runs from this process, so its own memory stays out of the probe."""
+    """Peak gateway RSS in MiB with no large result, then with one from a stdio and from an
+    HTTP upstream server. The HTTP fixture runs from this process, so its own memory stays
+    out of the probe."""
 
     def run(url: str, size: int) -> int:
         command = [sys.executable, __file__, "--probe", url, str(size)]
         done = subprocess.run(command, env=ENV, capture_output=True, text=True, check=True)
         return int(done.stdout.split()[-1])
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    port = free_port()
     command = [sys.executable, str(FIXTURE), "--transport", "http", "--port", str(port)]
     fixture = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -238,6 +302,7 @@ async def measure(paths: dict[str, Path], secrets: Path | None, runs: int, query
         "cold_ready_ms": median([r["ready_ms"] for r in cold]),
         "cold_first_search_ms": median([r["search_ms"] for r in cold]),
         "warm_ready_ms": median([r["ready_ms"] for r in warm]),
+        "connect_ms": median([r["connect_ms"] for r in warm]),
         "warm_first_search_ms": median([r["search_ms"] for r in warm]),
         "search_reply_bytes": warm[-1]["search_bytes"],
     }
@@ -263,7 +328,7 @@ def main() -> None:
     parser.add_argument("--tokens", action="store_true", help="count tokens with claude -p")
     parser.add_argument("--memory", action="store_true", help="peak RSS with a 20 MiB result")
     parser.add_argument(
-        "--sessions", help="with --memory: compare direct, private and shared, e.g. 1,2,4,8"
+        "--sessions", help="with --memory: compare direct servers and one gateway, e.g. 1,2,8"
     )
     parser.add_argument("--calls", type=Path, help="with --sessions: the calls to make per session")
     parser.add_argument(

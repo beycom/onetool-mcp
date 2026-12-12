@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import yaml
-from test_gateway import connected, eventually, execute, gone, local, stdio
+from support import connected, eventually, execute, gone, local, rewrite, stdio
 
 
 async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
@@ -35,7 +35,7 @@ async def test_reload_restart_and_catalog_change(tmp_path: Path) -> None:
             assert (await execute(client, 'return await call_tool("beta_counter", {})')).data[
                 "pid"
             ] == b["pid"]
-        config.write_text(yaml.safe_dump({"version": 4, "servers": {"alpha": stdio()}}))
+        rewrite(config, {"servers": {"alpha": stdio()}})
         reload = await client.call_tool("onetool_reload", {})
         assert reload.data["revision"] == 2 and "state" in reload.data["message"].lower()
         # After a reload the reply carries the reset notice, so the value is text only.

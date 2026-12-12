@@ -144,7 +144,7 @@ class Llm:
                 level=logging.DEBUG,
                 model=used,
                 outcome=outcome,
-                duration=f"{(time.monotonic() - start) * 1000:.0f}ms",
+                duration=time.monotonic() - start,
             )
         if schema is None:
             return text

@@ -24,7 +24,7 @@ The config is UTF-8 YAML: one mapping, at most 1 MiB. Unknown keys, duplicate ke
 | `help_rules` | built in | Replace the rules the `help` overview shows; see [prompts](#prompts) |
 | `llm` | none | The model `ot_util.llm` asks; see [llm](#llm) |
 | `ot_util` | all allowed | Which `ot_util` functions code may call; see [ot_util](#sandbox-escapes) |
-| `execution`, `session`, `logging`, `usage`, `shared` | | See below |
+| `execution`, `session`, `logging`, `usage`, `gateway` | | See below |
 
 Server names match `[a-z][a-z0-9_]*`. `onetool`, `ot`, `ot_util`, `call_tool`, `call_tools`, `set_format`, `results` and `helpers` are reserved, and so is any name starting with `onetool_`. A server named like a Python builtin or keyword, such as `open`, `type` or `import`, works, but its tools are called with `call_tool("open_<tool>", {...})` rather than `open.<tool>()`, and `check-config` warns. Two tools that end up with one `server_tool` name fail with both sources in the message.
 
@@ -48,7 +48,7 @@ An entry with a `url` is an HTTP server (Streamable HTTP), started by OneTool wh
 | `exclude_tools` | none | Tools to hide, after `include_tools` |
 | `tools` | `{}` | Changes per tool or pattern; see [tool entries](#tool-entries) |
 | `include_tags`, `exclude_tags` | none | Filter tools by the server's tags |
-| `share` | `gateway`; `client` when the server's `args`, `env` or `cwd` use `${ONETOOL_CLIENT}`, else `project` when they or `on_close` use `${ONETOOL_PROJECT}` | On a [shared gateway](../learn/operations.md#one-gateway-for-every-client): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). With `shared.enabled: false` it has no effect at run time, but it is still validated: `${ONETOOL_CLIENT}` needs `client`, and `${ONETOOL_PROJECT}` refuses `gateway` |
+| `share` | `gateway`; `client` when the server's `args`, `env` or `cwd` use `${ONETOOL_CLIENT}`, else `project` when they or `on_close` use `${ONETOOL_PROJECT}` | How the gateway's [clients split the server](../learn/operations.md#choose-how-clients-share-a-server): `gateway` (one instance for every client), `project` (one per project folder) or `client` (one per client). `${ONETOOL_CLIENT}` needs `client`, and `${ONETOOL_PROJECT}` refuses `gateway` |
 
 **Stdio only:**
 
@@ -107,12 +107,11 @@ Each argument takes `description`, a scalar `default`, `hide: true` (with a defa
 | `logging.format` | `text` | `text` or `json` |
 | `usage.enabled` | `true` | `false` records no [usage counts](../learn/operations.md#usage-counts) |
 | `usage.retention_days` | `7` | 1 to 366 |
-| `shared.project_roots` | any folder | Folders a shared gateway's clients may work in; a project folder outside them is refused, and an empty list is a config error. Relative to the folder of the config file that sets them, or starting `~/` |
-| `shared.enabled` | `true` | `serve` starts or attaches to one [shared gateway](../learn/operations.md#one-gateway-for-every-client); `false` runs a private gateway per client |
-| `shared.instance_idle_seconds` | `1800` | Up to 86,400; a shared gateway closes a `project` or `client` instance after this much idle time |
-| `shared.gateway_idle_seconds` | `600` | Up to 86,400; a shared gateway exits this long after its last request closes |
+| `gateway.port` | `8767` | 1024 to 65,535; the [gateway](../learn/operations.md#one-gateway-for-every-client) listens on `http://127.0.0.1:<port>/mcp`. Two configs that run at once need two ports |
+| `gateway.project_roots` | any folder | Folders the gateway's clients may [work in](../learn/operations.md#project-folders); a project folder outside them is refused, and an empty list is a config error. Relative to the folder of the config file that sets them, or starting `~/` |
+| `gateway.instance_idle_seconds` | `1800` | Up to 86,400; the gateway closes a `project` or `client` instance after this much idle time, and status stops listing a client whose last request is this old |
 
-Changes to `execution`, `session`, `client_hints`, `logging.file` and `logging.format`, and to `shared` on a shared gateway, need a process restart; reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
+Changes to `execution`, `session`, `client_hints`, `gateway`, `logging.file` and `logging.format` need a [gateway restart](../learn/operations.md#restart-and-upgrade); reload refuses them by name. Other changes apply on [reload](../learn/operations.md#reload-the-config).
 
 ## llm
 
@@ -202,11 +201,11 @@ servers:
     share: project
 ```
 
-With a private gateway it is the folder OneTool started in. On a [shared gateway](../learn/operations.md#one-gateway-for-every-client) it is each client's project folder, fixed for the instance's life. So the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A server that uses it and sets no `share` gets `share: project`.
+It is each client's [project folder](../learn/operations.md#project-folders), which the client's URL names, fixed for the instance's life. So the server needs `share: project` or `client`; `share: gateway` and HTTP servers are refused, because one instance serves every project. A server that uses it and sets no `share` gets `share: project`.
 
-A client that sends no project folder gets an error from such a server, and no instance starts. An `ONETOOL_PROJECT` in OneTool's environment is ignored. The folder is never logged.
+A client whose URL names no project folder gets an error from such a server, and no instance starts. An `ONETOOL_PROJECT` in OneTool's environment is ignored. The folder is never logged.
 
-On a shared gateway, `${ONETOOL_CLIENT}` is the attach process's ID, made when it starts; on a private gateway there is one ID per process. It gives the server `share: client` unless it sets `share`. Another `share`, or the variable anywhere but a stdio server's `env`, `args` and `cwd`, is a config error, because one value belongs to one instance. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
+`${ONETOOL_CLIENT}` is the [client's ID](../learn/operations.md#who-a-client-is). It gives the server `share: client` unless it sets `share`. Another `share`, or the variable anywhere but a stdio server's `env`, `args` and `cwd`, is a config error, because one value belongs to one instance. It names a per-agent browser session, for one: see [browser servers](../learn/servers.md#browser-servers).
 
 `${ONETOOL_PORT}` is chosen when OneTool [starts an HTTP server](../learn/servers.md#a-local-http-server-onetool-starts).
 

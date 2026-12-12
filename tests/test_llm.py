@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 from llm_fake import THOUGHT, Fake, fake_llm
-from test_gateway import execute, local, plain_secrets
+from support import execute, local, plain_secrets
 
 from onetool.config import ConfigError, load_config
 from onetool.llm import SYSTEM_PROMPT
@@ -369,7 +369,7 @@ async def test_one_held_client_for_200_calls_replaced_on_reload(tmp_path: Path) 
 
 WARM = """
 import asyncio, sys, time
-from test_gateway import local
+from support import local
 
 async def main():
     data = {"servers": {}, "llm": {"type": "openai", "model": "m", "api_key": "${LLM_KEY}"}}

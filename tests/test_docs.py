@@ -8,9 +8,7 @@ import sys
 from pathlib import Path
 
 import yaml
-from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
-from test_gateway import MODE, connected, execute, stdio
+from support import connected, execute, served, stdio
 
 from onetool.config import load_config
 
@@ -104,17 +102,12 @@ async def test_documented_fixture_config_runs(tmp_path: Path) -> None:
     for example in ("fixtures.yaml", "composed.yaml"):
         text = (ROOT / "examples" / example).read_text()
         (tmp_path / example).write_text(text.replace("cwd: ..", f"cwd: {ROOT}"))
-    config = tmp_path / "composed.yaml"
-    # Pinned private, as every test config is: no background gateway.
-    config.write_text(config.read_text() + "shared:\n  enabled: false\n")
+    composed = (tmp_path / "composed.yaml").read_text()
     env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
-    transport = StdioTransport(
-        sys.executable, ["-m", "onetool", "serve", "--config", str(config)], env=env
-    )
-    try:
-        async with Client(transport, mode=MODE) as client:
-            assert (
-                await execute(client, 'return await call_tool("alpha_add", {"a":2,"b":3})')
-            ).data == {"value": 5}
-    finally:
-        await transport.close()
+    async with (
+        served(tmp_path, composed, env, name="composed") as gateway,
+        gateway.client() as client,
+    ):
+        assert (
+            await execute(client, 'return await call_tool("alpha_add", {"a":2,"b":3})')
+        ).data == {"value": 5}

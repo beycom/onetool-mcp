@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from test_gateway import execute, local, stdio
+from support import execute, local, stdio
 
 from onetool.config import load_config
 from onetool.diagnostics import Identity, Redactor

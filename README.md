@@ -31,17 +31,17 @@ That is the whole idea. Loops, joins and filters happen next to the data, and on
 - **A Python session.** Variables survive between calls, so the agent fetches once and keeps working on the data.
 - **Large results on disk.** A result over the inline cap comes back as a short receipt with a handle and a file path.
 - **Control over what the model sees.** Hide tools, rename them, rewrite their descriptions, or list a few directly with [proxy mode](docs/learn/servers.md#code-mode-or-proxy-mode).
-- **One gateway for every agent.** Sharing is on by default: agents attach to one background gateway, so servers start once rather than once per agent, and browser servers can still give each agent its own session.
+- **One gateway for every agent.** One gateway runs on your computer and every agent connects to its URL, as to any remote MCP server. Servers start once rather than once per agent, and browser servers can still give each agent its own session.
 - **Safe by default.** Python reaches only the configured tools, credentials are masked in logs and errors, and a call whose outcome is unknown is never replayed.
 
 ## Get started
 
-OneTool 4.0.0rc1 is a local release candidate. It is not published yet, so you build it from this checkout. The [quickstart](docs/learn/quickstart.md) takes you from install to a first answer in five steps:
+OneTool 4.0.0rc1 is a local release candidate. It is not published yet, so you build it from this checkout. The [quickstart](docs/learn/quickstart.md) takes you from install to a first answer in six steps:
 
 ```sh
 onetool init                 # write .onetool/onetool.yaml
-onetool check-config         # validate it without starting anything
-claude mcp add ot -- onetool serve --config "$PWD/.onetool/onetool.yaml"
+onetool start                # run the gateway in the background
+onetool connect              # print the URL and header to give each agent
 ```
 
 Then install the `ot` skill so your agent knows when and how to use OneTool:

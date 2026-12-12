@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_gateway import connected, execute, stdio
+from support import connected, execute, stdio
 
 from onetool.config import (
     ConfigError,
@@ -456,6 +456,10 @@ def test_onetool_names_resolve_per_instance(
     assert isinstance(agent, StdioServer)
     assert agent.args == ["--profile", "c0ffee"] and agent.env["SESSION"] == "c0ffee"
     assert agent.on_close == ["close"]
+    # A client ID is no credential, so it is no mask: one for each client the gateway
+    # ever served would grow the redaction pattern for its whole life.
+    loaded.resolve_server("browser", client="a-long-client-id-0123456789")
+    assert loaded.variables is not None and not loaded.variables.masks
     port = loaded.resolve_server("started", port=43210)
     assert isinstance(port, HttpServer)
     assert port.url == "http://localhost:43210/mcp" and port.args == ["--port", "43210"]
@@ -475,9 +479,9 @@ def test_config_errors_say_what_to_write(tmp_path: Path, server: dict, hint: str
         load_config(config)
 
 
-def test_shared_and_stats_keys_get_a_hint(tmp_path: Path) -> None:
+def test_gateway_and_usage_keys_get_a_hint(tmp_path: Path) -> None:
     for data, hint in (
-        ({"shared": {"instance_idle": 5}}, "did you mean instance_idle_seconds?"),
+        ({"gateway": {"instance_idle": 5}}, "did you mean instance_idle_seconds?"),
         ({"usage": {"retention": 5}}, "did you mean retention_days?"),
         ({"fuzzy_rename": True}, "fuzzy_rename: unknown key"),
     ):
@@ -557,17 +561,23 @@ def test_renamed_settings_load_and_the_old_names_fail(tmp_path: Path) -> None:
         "argument_detail": "full",
         "usage": {"retention_days": 3},
         "session": {"idle_seconds": 60},
-        "shared": {"instance_idle_seconds": 60, "gateway_idle_seconds": 60},
+        "gateway": {"instance_idle_seconds": 60, "port": 9001},
     }
     model = load_config(write(tmp_path, {"version": 4, "servers": {}, **new})).model
     assert (model.argument_detail, model.usage.retention_days) == ("full", 3)
-    assert model.shared.gateway_idle_seconds == model.session.idle_seconds == 60
+    assert model.gateway.instance_idle_seconds == model.session.idle_seconds == 60
+    assert model.gateway.port == 9001
+    # With no gateway section, the default port.
+    assert load_config(write(tmp_path, {"version": 4, "servers": {}})).model.gateway.port == 8767
     for old in [
         {"search_return_args": "full"},
         {"stats": {"enabled": False}},
         {"session": {"idle_timeout_seconds": 60}},
-        {"shared": {"idle_timeout_seconds": 60}},
-        {"shared": {"idle_exit_seconds": 60}},
+        {"shared": {"enabled": False}},
+        {"shared": {"instance_idle_seconds": 60}},
+        {"gateway": {"enabled": True}},
+        {"gateway": {"gateway_idle_seconds": 60}},
+        {"gateway": {"token": "x"}},
     ]:
         with pytest.raises(ConfigError, match="unknown key"):
             load_config(write(tmp_path, {"version": 4, "servers": {}, **old}))
@@ -645,7 +655,8 @@ def test_warnings_for_a_missing_command_and_a_builtin_server_name(tmp_path: Path
             {"servers": {"alpha": stdio(env={"ID": "${ONETOOL_CLIENT:-x}"})}},
             "${ONETOOL_CLIENT} takes no default",
         ),
-        ({"shared": {"project_roots": []}}, "project_roots"),
+        ({"gateway": {"project_roots": []}}, "project_roots"),
+        ({"gateway": {"port": 80}}, "gateway.port"),
     ],
 )
 def test_settings_that_cannot_work_are_refused(tmp_path: Path, data: dict, message: str) -> None:

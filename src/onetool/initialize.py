@@ -7,11 +7,10 @@ from pathlib import Path
 
 STARTER = """# OneTool config. https://onetool.beycom.online/reference/config/ describes every key.
 version: 4
-# Every client running `onetool serve` with this file shares one gateway, started when
-# the first needs it and stopped 10 minutes after the last leaves. For one private
-# gateway per client instead:
-# shared:
-#   enabled: false
+# `onetool start` runs one gateway for this file, and every MCP client connects to its
+# URL; `onetool connect` prints the URL and the header. To use another port:
+# gateway:
+#   port: 8767
 servers:
   # A local server OneTool starts over stdio. The description is what the model reads
   # first, so say what the server is for.
@@ -63,7 +62,7 @@ class ConfigExistsError(FileExistsError):
 
 def initialize(path: Path, *, force: bool = False) -> list[str]:
     """Create exclusively; force preserves a regular destination in the first free backup.
-    Messages name the absolute path: an MCP client starts servers from a folder of its own."""
+    Messages name the absolute path, so the commands work from any folder."""
     path = path.absolute()
     messages = []
     backup: Path | None = None
@@ -113,8 +112,9 @@ def initialize(path: Path, *, force: bool = False) -> list[str]:
             f"Created {path}",
             "Next:",
             "  " + shlex.join(["onetool", "check-config", *config]),
-            "  then add OneTool to your MCP client, for example Claude Code:",
-            "  " + shlex.join(["claude", "mcp", "add", "ot", "--", "onetool", "serve", *config]),
+            "  " + shlex.join(["onetool", "start", *config]),
+            "  " + shlex.join(["onetool", "connect", *config]),
+            "  then give each MCP client the URL and header that connect prints",
         ]
     )
     return messages

@@ -62,8 +62,8 @@ from onetool.preflight import (
     references,
 )
 from onetool.results import ACTIONS, safe_value
+from onetool.serving import NOTICE, PRINTED
 from onetool.session import HOST_CALL_LIMIT, PythonSession, hold
-from onetool.shared import NOTICE, PRINTED
 
 if TYPE_CHECKING:
     from onetool.gateway import Gateway
@@ -453,9 +453,11 @@ class Execution:
         self.call = self.guarded(self.call_tool)
 
     async def ensure_catalog(self) -> None:
-        # Stand-in for a FastMCP gap: CodeMode's call_tool reads the whole catalog before
-        # every call; an execution reads it once here. Upgrade check: CodeMode resolving a
-        # known tool name through get_tool, or a catalog snapshot per execution.
+        # Stand-in for a FastMCP gap: CodeMode's call_tool lists the whole catalog before
+        # every call, to find the tool by name. An execution reads the catalog once here,
+        # and call_tool hands CodeMode the one tool it is about to call (gateway.dispatching).
+        # Upgrade check: CodeMode resolving a known tool name through get_tool, or a
+        # catalog snapshot per execution.
         async with self.catalog_lock:
             if not self.catalog_loaded:
                 tools = await Catalog(self.gateway).list_tools()
@@ -592,9 +594,11 @@ class Execution:
             self.state.dispatched += 1
             assert self.upstream is not None
             path = gateway.call_path.set("python")
+            dispatching = gateway.dispatching.set(tools[name])
             try:
                 value = await self.upstream(name, arguments)
             finally:
+                gateway.dispatching.reset(dispatching)
                 gateway.call_path.reset(path)
             # Stand-in: CodeMode's call_tool returns structured content as is, so a wrapped
             # scalar, string or list would arrive as {"result": value}. FastMCP's Client
@@ -1035,6 +1039,20 @@ def monty_binary() -> str | None:
     return str(Path(sys.executable).parent / "_internal" / name)
 
 
+@dataclass
+class Checked:
+    """Code that passed every check before running: its source with missing `await`s
+    added, its tree (None when only Monty can say what is wrong with it), the helper
+    files it loads by pattern, and the names it binds, for its session to remember."""
+
+    source: str
+    tree: ast.Module | None
+    loaded: dict[str, list[HelperFile]] = field(default_factory=dict)
+    names: set[str] = field(default_factory=set)
+    # The names among them bound only by `async def`.
+    functions: set[str] = field(default_factory=set)
+
+
 class OneToolSandbox:
     """Owns one Monty pool for the runtime and, when enabled, one persistent Python session."""
 
@@ -1196,21 +1214,18 @@ class OneToolSandbox:
                 session.record_reset(reason)
             await self.open()
 
-    async def run(
-        self,
-        code: str,
-        *,
-        inputs: dict[str, Any] | None = None,
-        external_functions: dict[str, Callable[..., Any]] | None = None,
-    ) -> Any:
-
+    async def check(self, code: str, current: Execution, held: PythonSession | None) -> Checked:
+        """Parse the code and refuse what cannot run, before any statement has an effect:
+        a bad format, a wrong call to OneTool's own functions, and, when the code names a
+        tool or server, a wrong call to a tool. Reads the helper files it loads."""
+        gateway = self.gateway
         source = prepare(code)
-        # A literal bad format is rejected before any statement can have side effects.
         try:
             tree = ast.parse(source)
         except (SyntaxError, RecursionError, MemoryError):
-            tree = None  # Monty's parser owns syntax diagnostics, deep nesting included.
-        for node in ast.walk(tree) if tree else ():
+            # Monty's parser owns syntax diagnostics, deep nesting included.
+            return Checked(source, None)
+        for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
@@ -1220,52 +1235,53 @@ class OneToolSandbox:
                 and node.args[0].value not in FORMATS
             ):
                 raise ToolError("Unknown format; use " + ", ".join(sorted(FORMATS)))
-        gateway = self.gateway
-        state = self.presentation.get() or Presentation(
-            gateway.config.model.execution.max_output_bytes
-        )
-        current = Execution(gateway, state)
-        persistent = gateway.config.model.session.enabled and not self.throwaway.get()
         # Names the session's earlier executions bound shadow a server, as in Python.
-        selected = self.selected.get()
-        held = self.session(selected) if persistent and selected else None
         earlier = held.names if held else set()
-        # Helper files the code loads run first, in the same session; read and checked now.
-        loaded: dict[str, list[HelperFile]] = {}
         # The names this code binds, walked once for every check below.
-        local = bound_names(tree) if tree else set()
-        if isinstance(tree, ast.Module):
-            patterns = helper_loads(tree, local | earlier)
-            if patterns:
-                loaded = load_helpers(gateway.config.path, patterns, set(gateway.backends))
-        files = [file for group in loaded.values() for file in group]
+        local = bound_names(tree)
+        # Helper files the code loads run first, in the same session; read and checked now.
+        patterns = helper_loads(tree, local | earlier)
+        loaded = (
+            load_helpers(gateway.config.path, patterns, set(gateway.backends)) if patterns else {}
+        )
         loaded_names: set[str] = set()
         loaded_functions: set[str] = set()
-        for file in files:
+        for file in (file for group in loaded.values() for file in group):
             loaded_names |= file.names
             loaded_functions = (loaded_functions - file.names) | file.functions
-        earlier = earlier | loaded_names
-        bound = local | earlier
-        if tree:
-            gateway.preflight.validate_own(tree, bound)
-        if tree and scope_catalog(gateway, tree, bound):
+        bound = local | earlier | loaded_names
+        gateway.preflight.validate_own(tree, bound)
+        if scope_catalog(gateway, tree, bound):
             await current.ensure_catalog()
             gateway.preflight.validate(tree, current.checkable(), bound)
-        if tree:
-            assert isinstance(tree, ast.Module)
-            source, refused = add_awaits(
-                source,
-                tree,
-                set(gateway.backends),
-                bound,
-                ((held.functions if held else set()) - loaded_names) | loaded_functions,
-            )
-            if refused:
-                gateway.preflight.refuse({**refused[0], "kind": "call_in_def"}, {})
-        current.upstream = (external_functions or {})["call_tool"]
-        namespaces = current.namespaces()
+        source, refused = add_awaits(
+            source,
+            tree,
+            set(gateway.backends),
+            bound,
+            ((held.functions if held else set()) - loaded_names) | loaded_functions,
+        )
+        if refused:
+            gateway.preflight.refuse({**refused[0], "kind": "call_in_def"}, {})
+        return Checked(
+            source,
+            tree,
+            loaded,
+            local | loaded_names,
+            (loaded_functions - local) | async_functions(tree),
+        )
+
+    def lookup(
+        self,
+        current: Execution,
+        loaded: dict[str, list[HelperFile]],
+        external_functions: dict[str, Callable[..., Any]] | None,
+    ) -> dict[str, Any]:
+        """Every name the code can reach on the host: the call functions, and one
+        namespace per server and for each of OneTool's own."""
+        gateway = self.gateway
         methods = {
-            **namespaces,
+            **current.namespaces(),
             "results": {action: current.result_action(action) for action in ACTIONS},
             "ot": {
                 name: current.guarded(current.lookup(function), f"ot.{name}")
@@ -1293,7 +1309,7 @@ class OneToolSandbox:
             return found
 
         self.resolve.set(resolve)
-        lookup: dict[str, Any] = {
+        return {
             **(external_functions or {}),
             "call_tool": current.call,
             "call_tools": current.guarded(current.call_tools, "call_tools"),
@@ -1306,6 +1322,27 @@ class OneToolSandbox:
             **{name: Dispatch(name, self.resolve) for name in gateway.backends},
         }
 
+    async def run(
+        self,
+        code: str,
+        *,
+        inputs: dict[str, Any] | None = None,
+        external_functions: dict[str, Callable[..., Any]] | None = None,
+    ) -> Any:
+        """CodeMode's sandbox hook: check the code, run it in its session with the helper
+        files it loads, and turn a failure into a result that says what to write instead."""
+        gateway = self.gateway
+        state = self.presentation.get() or Presentation(
+            gateway.config.model.execution.max_output_bytes
+        )
+        current = Execution(gateway, state)
+        persistent = gateway.config.model.session.enabled and not self.throwaway.get()
+        selected = self.selected.get()
+        held = self.session(selected) if persistent and selected else None
+        checked = await self.check(code, current, held)
+        files = [file for group in checked.loaded.values() for file in group]
+        current.upstream = (external_functions or {})["call_tool"]
+        lookup = self.lookup(current, checked.loaded, external_functions)
         # The feeds of the session this runs in, so an error names a helper file's feed.
         used = Feeds()
 
@@ -1319,7 +1356,7 @@ class OneToolSandbox:
                 )
             feeds.next()
             return await session.feed_run(
-                source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
+                checked.source, inputs=inputs, external_lookup=lookup, print_callback=state.capture
             )
 
         async def feed() -> Any:
@@ -1333,9 +1370,8 @@ class OneToolSandbox:
                 gateway.config.model.session.idle_seconds,
                 lambda session: run_in(session, held.feeds),
                 state.capture,
-                local | loaded_names,
-                (loaded_functions - local)
-                | (async_functions(tree) if isinstance(tree, ast.Module) else set()),
+                checked.names,
+                checked.functions,
             )
 
         # Monty #821 can leave callbacks alive after exit. Keep native provider safety.
@@ -1355,7 +1391,7 @@ class OneToolSandbox:
                     else exc,
                     fallback="config",
                 )
-            message = used.label(error_message(gateway, exc, tree, current.tools))
+            message = used.label(error_message(gateway, exc, checked.tree, current.tools))
             result = ToolResult(content=safe_value(message), is_error=True)
         finally:
             await current.settle()

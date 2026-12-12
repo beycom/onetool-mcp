@@ -9,14 +9,16 @@ from typing import Any
 import pytest
 import yaml
 from mcp.shared.exceptions import MCPError
-from test_gateway import (
+from support import (
     MODE,
     connected,
     eventually,
     execute,
     local,
     plain_secrets,
+    rewrite,
     runtime_of,
+    served,
     stdio,
 )
 
@@ -266,7 +268,7 @@ async def test_reload_reads_a_changed_server_afresh_and_keeps_an_unchanged_ones_
         await client.call_tool("search", {"query": "add"})
         alpha = data["servers"]["alpha"]
         alpha["env"], alpha["include_tools"] = {"ONETOOL_FIXTURE_EXTRA": "1"}, ["add", "extra"]
-        config.write_text(yaml.safe_dump({"version": 4, **data}))
+        rewrite(config, data)
         reload = await client.call_tool("onetool_reload", {})
         assert reload.data["servers"]["changed"] == ["alpha"]
         await client.call_tool("search", {"query": "add"})
@@ -368,7 +370,9 @@ async def test_tightening_include_tools_hides_a_cached_tool_without_a_server(
     assert started(events) == count
 
 
-async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
+async def test_three_gateways_in_one_folder_share_one_log(tmp_path: Path) -> None:
+    """Three configs in one folder are three gateways; each keeps its own cache and usage
+    counts, and all three append to, and rotate, the one log file they name."""
     folder = tmp_path / "shared"
     folder.mkdir()
     logs = folder / "runtime" / "logs"
@@ -376,23 +380,26 @@ async def test_three_processes_share_one_config_folder(tmp_path: Path) -> None:
     # Fill the log to just under its rotation size, so the run forces one rotation.
     (logs / "onetool.log").write_text("x" * (10 * 1024 * 1024 - 2000) + "\n")
     data = {"servers": {"alpha": stdio(proxy_tools=["add"]), "beta": stdio()}, "logging": LOG}
-    config = folder / "config with spaces.yaml"
-    config.write_text(yaml.safe_dump({"version": 4, **data}))
 
     async def agent(index: int) -> None:
-        async with connected(folder, data) as (client, _, _):
+        async with (
+            served(folder, data, name=f"config {index}") as gateway,
+            gateway.client() as client,
+        ):
             for number in range(5):
                 await client.call_tool("alpha_add", {"a": index, "b": number})
                 await execute(client, f"return await beta.add(a={index}, b={number})")
             await client.call_tool("onetool_manage_servers", {"action": "refresh"})
 
     await asyncio.gather(*(agent(index) for index in range(3)))
-    for server in ("alpha", "beta"):
-        assert json.loads(cache_file(folder, server).read_text())["tools"]
-    days = sorted((runtime_of(folder) / "usage").glob("usage-*.jsonl"))
-    records = [json.loads(line) for day in days for line in day.read_text().splitlines()]
-    assert sum(record.get("type") == "call" for record in records) == 30
-    assert all(record["client"] for record in records if record.get("type") == "call")
+    for index in range(3):
+        name = f"config {index}"
+        for server in ("alpha", "beta"):
+            assert json.loads(cache_file(folder, server, name).read_text())["tools"]
+        days = sorted((runtime_of(folder, name) / "usage").glob("usage-*.jsonl"))
+        records = [json.loads(line) for day in days for line in day.read_text().splitlines()]
+        assert sum(record.get("type") == "call" for record in records) == 10
+        assert all(record["client"] for record in records if record.get("type") == "call")
     assert (logs / "onetool.log.1").exists(), "the run rotated the log once"
     lines = (logs / "onetool.log").read_text().splitlines()
     pids = {line.split(" | pid=")[1].split(" |")[0] for line in lines if " | pid=" in line}
