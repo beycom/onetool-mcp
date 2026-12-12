@@ -48,11 +48,6 @@ from onetool.backend import answers
 from onetool.config import load_config
 from onetool.serving import START_SECONDS
 
-# These tests start gateway subprocesses, which miss their start waits when they compete with
-# each other on every worker; `--dist loadgroup` runs them one after another on one worker
-# while the rest of the suite stays parallel.
-pytestmark = pytest.mark.xdist_group("gateways")
-
 INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 1,

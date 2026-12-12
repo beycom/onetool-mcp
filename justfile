@@ -16,19 +16,18 @@ lint:
 typecheck:
     uv run mypy src scripts
 
-# All tests, in parallel. Pass pytest arguments to pick files or tests. The tests that start
-# gateway subprocesses share one xdist_group, so they run one after another on one worker.
+# All tests, in parallel. Pass pytest arguments to pick files or tests.
 test *args:
-    uv run pytest -n auto --dist loadgroup {{ args }}
+    uv run pytest -n auto {{ args }}
 
 # Only the tests that start no gateway or MCP client: config, secrets, CLI and docs checks
 test-quick *args:
-    uv run pytest -n auto --dist loadgroup -m "not mcp" {{ args }}
+    uv run pytest -n auto -m "not mcp" {{ args }}
 
 # Run the real-client tests on the 2025-11-25 handshake era as well as the default
 test-eras *args:
-    uv run pytest -n auto --dist loadgroup {{ args }}
-    ONETOOL_TEST_MODE=legacy uv run pytest -n auto --dist loadgroup {{ args }}
+    uv run pytest -n auto {{ args }}
+    ONETOOL_TEST_MODE=legacy uv run pytest -n auto {{ args }}
 
 # Install the built wheel outside the checkout and run the installed-artifact tests
 test-installed python="3.12":

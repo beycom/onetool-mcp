@@ -18,7 +18,7 @@ dependencies = [
     "jmespath>=1.1,<2",
     "regex>=2026.11.18,<2027",
     "uvicorn>=0.55,<1",
-    "any-llm-sdk>=1.57,<1.58",
+    "any-llm-sdk>=1.58,<1.59",
 ]
 
 [project.scripts]
