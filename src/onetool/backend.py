@@ -981,12 +981,19 @@ class Backend:
                 server=self.name,
             )
 
+    def refuse_while_changing(self) -> None:
+        if not self.enabled or not self.accepting:
+            raise ToolError(f"{self.name}: server is disabled or changing; not dispatched")
+
     async def resolve(self, name: str, version: Any = None) -> Tool | None:
         """The live tool behind a listed name, connecting the server if needed.
 
         On the first connect after a start from the cache, the server's version decides
         whether its list is read again before this call goes ahead.
         """
+        # A draining server, or one a reload is about to discard, has closed: reading its
+        # tools here would start it again only to stop it, and fail the call half way.
+        self.refuse_while_changing()
         listed = await self.read_catalog()  # Names map back from it.
         tool = await self.provider.get_tool(name, version)
         if self.cached is not None:
@@ -1320,8 +1327,7 @@ class BackendCalls(Middleware):
             "server": backend.name,
             "tool": context.message.name,
         }
-        if not backend.enabled or not backend.accepting:
-            raise ToolError(f"{backend.name}: server is disabled or changing; not dispatched")
+        backend.refuse_while_changing()
         task = asyncio.current_task()
         assert task is not None
         key = backend.active[task] = backend.instance()

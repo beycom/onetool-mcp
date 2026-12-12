@@ -143,6 +143,7 @@ class Listed(Provider):
         backend = self.gateway.backends[server]
         if not self.lists(backend):
             return None
+        backend.refuse_while_changing()  # Before any read: see Backend.resolve.
         await backend.read_catalog()
         if not self.listed(backend, name):
             return None

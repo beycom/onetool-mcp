@@ -687,6 +687,7 @@ async def test_a_call_during_reload_never_reopens_a_discarded_backend(tmp_path: 
         await slow
         if during.is_error:
             assert "not dispatched" in str(during.content)
+            assert starts(fast_events) == [old], "a refused call starts no server"
         # A child the call started on the new backend may run; every older one is gone.
         children = starts(fast_events)
         assert all(gone(pid) for pid in children[: len(children) - (not during.is_error)])
